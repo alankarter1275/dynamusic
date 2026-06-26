@@ -1,0 +1,402 @@
+window { background: transparent; }
+#bg_catcher { background: transparent; }
+
+/* Aggressively kill native GTK dotted focus rings globally */
+* { outline: none; box-shadow: none; }
+
+#morph_box {
+    background-color: #282c34; 
+    border: 1px solid rgba(0, 0, 0, 0.4); 
+    border-radius: 50px;
+    padding: 0px; 
+    min-width: 27px;
+    
+    transition: min-width 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
+                min-height 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
+                border-radius 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
+                padding-left 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
+                padding-right 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+
+#morph_box.music-playing {
+    min-width: 180px;
+    padding-top: 0px;
+    padding-bottom: 0px;
+    padding-left: 12px; 
+    padding-right: 12px;
+}
+
+#morph_box.expanded {
+    min-width: 530px;
+    min-height: 400px;
+    border-radius: 15px;
+    padding: 0px;
+}
+
+/* --- THE MINI-PILL ANIMATIONS --- */
+
+.arch-logo {
+    color: #61afef;
+    font-size: 13px; 
+    font-weight: bold;
+    font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo';
+    margin-top: 2px; 
+    padding: 0;
+    opacity: 1.0;
+    transform: scale(1.0);
+    transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.arch-logo.hide-mini { opacity: 0.0; transform: scale(0.5); }
+.arch-logo.show-mini-prep { opacity: 0.0; transform: scale(0.5); transition: none; }
+
+.mini-song-title { 
+    font-family: "Adwaita Sans", sans-serif; 
+    font-size: 12px; 
+    font-weight: bold; 
+    color: #ffffff; 
+    margin-left: 0px; 
+    opacity: 1.0;
+    transform: translateX(0px);
+    transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+
+.mini-visualizer {
+    opacity: 1.0;
+    transform: translateX(0px);
+    transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+
+.music-view { opacity: 1.0; }
+
+.music-view.hide-mini .mini-song-title { opacity: 0.0; transform: translateX(-20px); }
+.music-view.hide-mini .mini-visualizer { opacity: 0.0; transform: translateX(20px); }
+
+.music-view.show-mini-prep .mini-song-title { opacity: 0.0; transform: translateX(-20px); transition: none; }
+.music-view.show-mini-prep .mini-visualizer { opacity: 0.0; transform: translateX(20px); transition: none; }
+
+/* ------------------------------------ */
+
+#main_container { min-width: 530px; min-height: 400px; opacity: 1.0; transition: opacity 150ms ease-out; padding: 0px; margin: 0px; }
+#main_container.ui-hide { opacity: 0.0; transition: opacity 100ms ease-in; }
+
+.song-title { font-size: 18px; font-weight: bold; color: #ffffff; }
+.song-artist { font-size: 14px; color: #abb2bf; }
+.time-label { font-size: 14px; font-weight: bold; color: #abb2bf; }
+
+/* --- Player Controls --- */
+
+.btn-play { 
+    font-size: 34px; 
+    color: #ffffff; 
+    min-width: 64px; 
+    min-height: 64px; 
+    padding: 0; 
+    background: transparent; 
+    border: none; 
+    box-shadow: none; 
+    border-radius: 50%; 
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0); 
+}
+.btn-play:hover { background: rgba(255, 255, 255, 0.1); }
+.btn-play:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
+
+.btn-skip { 
+    font-size: 26px; 
+    color: #ffffff; 
+    min-width: 72px; 
+    min-height: 52px; 
+    padding: 0; 
+    background: transparent; 
+    border: none; 
+    box-shadow: none; 
+    border-radius: 26px; 
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0); 
+}
+.btn-skip:hover { background: rgba(255, 255, 255, 0.1); }
+.btn-skip:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
+
+.btn-toggle { 
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif; 
+    font-size: 20px; 
+    color: #abb2bf; 
+    min-width: 50px; 
+    min-height: 50px; 
+    padding: 0; 
+    background: transparent; 
+    border: none; 
+    box-shadow: none; 
+    border-radius: 50%; 
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0); 
+}
+.btn-toggle:hover { color: #ffffff; background: rgba(255, 255, 255, 0.1); }
+.btn-toggle:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
+.btn-toggle.active { color: #61afef; }
+
+.album-art-bg { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; }
+.album-art-icon { font-family: "JetBrainsMono Nerd Font Propo", sans-serif; font-size: 90px; color: #61afef; }
+
+/* --- QUEUE PANEL STYLING --- */
+
+.queue-btn {
+    background: rgba(255, 255, 255, 0.05);
+    color: #abb2bf;
+    border-radius: 20px;
+    padding: 6px 14px;
+    font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-weight: bold;
+    font-size: 13px;
+    border: none;
+    box-shadow: none;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.queue-btn:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
+.queue-btn:active { background: rgba(255, 255, 255, 0.15); transform: scale(0.92); }
+
+.queue-search-wrapper {
+    background-color: rgba(255, 255, 255, 0.05);
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    padding: 2px 4px; 
+    min-height: 28px; 
+    transition: all 150ms ease;
+}
+.queue-search-wrapper:focus-within {
+    border-color: rgba(97, 175, 239, 0.5); 
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+entry.queue-search-input {
+    background: transparent;
+    color: #ffffff;
+    border: none;
+    box-shadow: none;
+    padding: 0px 10px; 
+    margin: 0px;
+    min-height: 24px; 
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+}
+entry.queue-search-input:focus {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.queue-scope-pill {
+    background: rgba(97, 175, 239, 0.15); 
+    color: #61afef; 
+    border-radius: 16px; 
+    padding: 0px 12px;
+    margin: 0px;
+    min-height: 24px; 
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: bold;
+    border: none;
+    box-shadow: none;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.queue-scope-pill:hover {
+    background: rgba(224, 108, 117, 0.2); 
+    color: #e06c75; 
+}
+.queue-scope-pill:active {
+    transform: scale(0.92);
+}
+
+.inline-filter-btn {
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 12px;
+    padding: 12px 24px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    min-width: 140px;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.inline-filter-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(97, 175, 239, 0.3);
+}
+.inline-filter-btn:active {
+    background: rgba(97, 175, 239, 0.15);
+    transform: scale(0.95);
+}
+
+.filter-num {
+    color: #61afef;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-weight: bold;
+    font-size: 16px;
+    margin-right: 8px;
+}
+.filter-text {
+    color: #abb2bf;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-weight: bold;
+    font-size: 14px;
+    transition: color 150ms ease;
+}
+.inline-filter-btn:hover .filter-text {
+    color: #ffffff;
+}
+
+.queue-list { background: transparent; }
+
+scrolledwindow overshoot.top,
+scrolledwindow overshoot.bottom,
+scrolledwindow undershoot.top,
+scrolledwindow undershoot.bottom {
+    background: none;
+    box-shadow: none;
+}
+
+scrollbar, scrollbar contents, scrollbar slider {
+    min-width: 0px;
+    min-height: 0px;
+    background-color: transparent;
+    border: none;
+    opacity: 0.0;
+    margin: 0px;
+    padding: 0px;
+}
+
+.queue-row {
+    background: transparent;
+    border-radius: 8px;
+    transition: background 150ms ease;
+}
+.queue-row:hover { background: rgba(255, 255, 255, 0.04); }
+.queue-row:selected { background: rgba(97, 175, 239, 0.12); }
+.queue-row.playing-row { background: rgba(97, 175, 239, 0.05); }
+
+.drag-hover {
+    border-top: 2px solid #61afef;
+    background: rgba(97, 175, 239, 0.1);
+}
+
+.queue-pill { background: transparent; border-radius: 2px; }
+.queue-pill.active { background: #61afef; }
+
+.queue-title { 
+    color: #abb2bf; 
+    font-size: 14px; 
+    font-weight: bold;
+    font-family: 'Adwaita Sans', sans-serif; 
+    transition: color 150ms ease;
+    margin-bottom: 2px; 
+}
+.queue-row:hover .queue-title, .queue-row:selected .queue-title { color: #ffffff; }
+.playing-row .queue-title { color: #61afef; }
+
+.queue-artist {
+    color: #5c6370;
+    font-size: 11px;
+    font-style: italic;
+    font-family: 'Adwaita Sans', sans-serif;
+    transition: color 150ms ease;
+    margin-top: 2px; 
+}
+.queue-row:hover .queue-artist, .queue-row:selected .queue-artist { color: #7f848e; }
+.playing-row .queue-artist { color: #4b89c5; }
+
+.queue-duration { 
+    color: #5c6370; 
+    font-size: 15px; 
+    font-family: 'Adwaita Sans', sans-serif; 
+}
+
+.row-actions { 
+    opacity: 0.0; 
+    margin-right: 8px;
+    transition: opacity 150ms ease; 
+}
+.queue-row:hover .row-actions, .queue-row:selected .row-actions { opacity: 1.0; }
+
+.row-action-btn {
+    background: transparent; border: none; box-shadow: none; color: #abb2bf;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif; font-size: 18px; 
+    padding: 0; min-width: 32px;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.row-action-btn:hover { color: #61afef; }
+.row-action-btn:active { transform: scale(0.85); }
+.row-action-btn.trash-btn:hover { color: #e06c75; }
+
+.queue-circle-btn {
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 16px; 
+    color: #abb2bf;
+    background: rgba(255, 255, 255, 0.05); 
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    border-radius: 50%; 
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.queue-circle-btn:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
+.queue-circle-btn:active { background: rgba(255, 255, 255, 0.15); transform: scale(0.85); }
+
+/* --- OPTICAL BALANCING FOR SPECIFIC ICONS --- */
+.shuffle-off-icon { font-size: 26px; }
+.row-action-btn.add-btn { font-size: 24px; }
+
+/* --- SAVE QUEUE UI STYLING --- */
+
+entry.save-entry {
+    background: rgba(255, 255, 255, 0.05);
+    color: #ffffff;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 4px 12px; 
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    min-height: 32px; 
+    box-shadow: none;
+}
+entry.save-entry:focus {
+    border-color: rgba(97, 175, 239, 0.6);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.save-title {
+    color: #abb2bf;
+    font-size: 14px;
+    font-weight: bold;
+    font-family: 'Adwaita Sans', sans-serif;
+}
+
+/* FIX: Styling for the new lightweight count label */
+.save-track-count {
+    color: #7f848e;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-style: italic;
+    margin-bottom: 8px;
+}
+
+.save-action-btn {
+    font-family: 'Adwaita Sans', sans-serif;
+    font-weight: bold;
+    font-size: 13px;
+    border-radius: 8px;
+    padding: 4px 12px; 
+    min-height: 32px;
+    border: none;
+    box-shadow: none;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.save-action-btn.confirm {
+    background: #61afef;
+    color: #282c34;
+}
+.save-action-btn.confirm:hover { background: #7abcf2; }
+.save-action-btn.confirm:active { transform: scale(0.95); }
+
+.save-action-btn.cancel {
+    background: rgba(255, 255, 255, 0.08);
+    color: #abb2bf;
+}
+.save-action-btn.cancel:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.save-action-btn.cancel:active { transform: scale(0.95); }
+

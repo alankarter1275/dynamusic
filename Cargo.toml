@@ -1,0 +1,20 @@
+[package]
+name = "wayland-widget"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+gtk4 = { version = "0.11.0", package = "gtk4", features = ["v4_10"] }
+gtk4-layer-shell = "0.8.0"
+glib-unix = "0.22.0"
+mpd = "0.1.0"
+async-channel = "2.5.0"
+signal-hook = "0.4.4"
+mimalloc = "0.1.34"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
