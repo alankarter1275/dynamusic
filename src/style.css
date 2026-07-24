@@ -5,12 +5,12 @@ window { background: transparent; }
 * { outline: none; box-shadow: none; }
 
 #morph_box {
-    background-color: #282c34; 
-    border: 1px solid rgba(0, 0, 0, 0.4); 
+    background-color: #282c34;
+    border: 1px solid rgba(0, 0, 0, 0.4);
     border-radius: 50px;
-    padding: 0px; 
+    padding: 0px;
     min-width: 27px;
-    
+
     transition: min-width 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
                 min-height 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
                 border-radius 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
@@ -22,7 +22,7 @@ window { background: transparent; }
     min-width: 180px;
     padding-top: 0px;
     padding-bottom: 0px;
-    padding-left: 12px; 
+    padding-left: 12px;
     padding-right: 12px;
 }
 
@@ -37,10 +37,10 @@ window { background: transparent; }
 
 .arch-logo {
     color: #61afef;
-    font-size: 13px; 
+    font-size: 13px;
     font-weight: bold;
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo';
-    margin-top: 2px; 
+    margin-top: 2px;
     padding: 0;
     opacity: 1.0;
     transform: scale(1.0);
@@ -49,12 +49,12 @@ window { background: transparent; }
 .arch-logo.hide-mini { opacity: 0.0; transform: scale(0.5); }
 .arch-logo.show-mini-prep { opacity: 0.0; transform: scale(0.5); transition: none; }
 
-.mini-song-title { 
-    font-family: "Adwaita Sans", sans-serif; 
-    font-size: 12px; 
-    font-weight: bold; 
-    color: #ffffff; 
-    margin-left: 0px; 
+.mini-song-title {
+    font-family: "Adwaita Sans", sans-serif;
+    font-size: 12px;
+    font-weight: bold;
+    color: #ffffff;
+    margin-left: 0px;
     opacity: 1.0;
     transform: translateX(0px);
     transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
@@ -85,48 +85,48 @@ window { background: transparent; }
 
 /* --- Player Controls --- */
 
-.btn-play { 
-    font-size: 34px; 
-    color: #ffffff; 
-    min-width: 64px; 
-    min-height: 64px; 
-    padding: 0; 
-    background: transparent; 
-    border: none; 
-    box-shadow: none; 
-    border-radius: 50%; 
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0); 
+.btn-play {
+    font-size: 34px;
+    color: #ffffff;
+    min-width: 64px;
+    min-height: 64px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 50%;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .btn-play:hover { background: rgba(255, 255, 255, 0.1); }
 .btn-play:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
 
-.btn-skip { 
-    font-size: 26px; 
-    color: #ffffff; 
-    min-width: 72px; 
-    min-height: 52px; 
-    padding: 0; 
-    background: transparent; 
-    border: none; 
-    box-shadow: none; 
-    border-radius: 26px; 
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0); 
+.btn-skip {
+    font-size: 26px;
+    color: #ffffff;
+    min-width: 72px;
+    min-height: 52px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 26px;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .btn-skip:hover { background: rgba(255, 255, 255, 0.1); }
 .btn-skip:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
 
-.btn-toggle { 
-    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif; 
-    font-size: 20px; 
-    color: #abb2bf; 
-    min-width: 50px; 
-    min-height: 50px; 
-    padding: 0; 
-    background: transparent; 
-    border: none; 
-    box-shadow: none; 
-    border-radius: 50%; 
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0); 
+.btn-toggle {
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 20px;
+    color: #abb2bf;
+    min-width: 50px;
+    min-height: 50px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 50%;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .btn-toggle:hover { color: #ffffff; background: rgba(255, 255, 255, 0.1); }
 .btn-toggle:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
@@ -156,12 +156,12 @@ window { background: transparent; }
     background-color: rgba(255, 255, 255, 0.05);
     border-radius: 20px;
     border: 1px solid rgba(255, 255, 255, 0.05);
-    padding: 2px 4px; 
-    min-height: 28px; 
+    padding: 2px 4px;
+    min-height: 28px;
     transition: all 150ms ease;
 }
 .queue-search-wrapper:focus-within {
-    border-color: rgba(97, 175, 239, 0.5); 
+    border-color: rgba(97, 175, 239, 0.5);
     background-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -170,9 +170,9 @@ entry.queue-search-input {
     color: #ffffff;
     border: none;
     box-shadow: none;
-    padding: 0px 10px; 
+    padding: 0px 10px;
     margin: 0px;
-    min-height: 24px; 
+    min-height: 24px;
     font-family: 'Adwaita Sans', sans-serif;
     font-size: 13px;
 }
@@ -183,12 +183,12 @@ entry.queue-search-input:focus {
 }
 
 .queue-scope-pill {
-    background: rgba(97, 175, 239, 0.15); 
-    color: #61afef; 
-    border-radius: 16px; 
+    background: rgba(97, 175, 239, 0.15);
+    color: #61afef;
+    border-radius: 16px;
     padding: 0px 12px;
     margin: 0px;
-    min-height: 24px; 
+    min-height: 24px;
     font-family: 'Adwaita Sans', sans-serif;
     font-size: 12px;
     font-weight: bold;
@@ -197,8 +197,8 @@ entry.queue-search-input:focus {
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .queue-scope-pill:hover {
-    background: rgba(224, 108, 117, 0.2); 
-    color: #e06c75; 
+    background: rgba(224, 108, 117, 0.2);
+    color: #e06c75;
 }
 .queue-scope-pill:active {
     transform: scale(0.92);
@@ -276,13 +276,13 @@ scrollbar, scrollbar contents, scrollbar slider {
 .queue-pill { background: transparent; border-radius: 2px; }
 .queue-pill.active { background: #61afef; }
 
-.queue-title { 
-    color: #abb2bf; 
-    font-size: 14px; 
+.queue-title {
+    color: #abb2bf;
+    font-size: 14px;
     font-weight: bold;
-    font-family: 'Adwaita Sans', sans-serif; 
+    font-family: 'Adwaita Sans', sans-serif;
     transition: color 150ms ease;
-    margin-bottom: 2px; 
+    margin-bottom: 2px;
 }
 .queue-row:hover .queue-title, .queue-row:selected .queue-title { color: #ffffff; }
 .playing-row .queue-title { color: #61afef; }
@@ -293,27 +293,27 @@ scrollbar, scrollbar contents, scrollbar slider {
     font-style: italic;
     font-family: 'Adwaita Sans', sans-serif;
     transition: color 150ms ease;
-    margin-top: 2px; 
+    margin-top: 2px;
 }
 .queue-row:hover .queue-artist, .queue-row:selected .queue-artist { color: #7f848e; }
 .playing-row .queue-artist { color: #4b89c5; }
 
-.queue-duration { 
-    color: #5c6370; 
-    font-size: 15px; 
-    font-family: 'Adwaita Sans', sans-serif; 
+.queue-duration {
+    color: #5c6370;
+    font-size: 15px;
+    font-family: 'Adwaita Sans', sans-serif;
 }
 
-.row-actions { 
-    opacity: 0.0; 
+.row-actions {
+    opacity: 0.0;
     margin-right: 8px;
-    transition: opacity 150ms ease; 
+    transition: opacity 150ms ease;
 }
 .queue-row:hover .row-actions, .queue-row:selected .row-actions { opacity: 1.0; }
 
 .row-action-btn {
     background: transparent; border: none; box-shadow: none; color: #abb2bf;
-    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif; font-size: 18px; 
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif; font-size: 18px;
     padding: 0; min-width: 32px;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
@@ -323,15 +323,15 @@ scrollbar, scrollbar contents, scrollbar slider {
 
 .queue-circle-btn {
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
-    font-size: 16px; 
+    font-size: 16px;
     color: #abb2bf;
-    background: rgba(255, 255, 255, 0.05); 
+    background: rgba(255, 255, 255, 0.05);
     min-width: 38px;
     min-height: 38px;
     padding: 0;
     border: none;
     box-shadow: none;
-    border-radius: 50%; 
+    border-radius: 50%;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .queue-circle-btn:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
@@ -348,10 +348,10 @@ entry.save-entry {
     color: #ffffff;
     border-radius: 8px;
     border: 1px solid rgba(255, 255, 255, 0.1);
-    padding: 4px 12px; 
+    padding: 4px 12px;
     font-family: 'Adwaita Sans', sans-serif;
     font-size: 13px;
-    min-height: 32px; 
+    min-height: 32px;
     box-shadow: none;
 }
 entry.save-entry:focus {
@@ -380,7 +380,7 @@ entry.save-entry:focus {
     font-weight: bold;
     font-size: 13px;
     border-radius: 8px;
-    padding: 4px 12px; 
+    padding: 4px 12px;
     min-height: 32px;
     border: none;
     box-shadow: none;

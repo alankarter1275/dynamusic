@@ -1,6 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{EventControllerScroll, GestureClick, GestureDrag};
-use gtk4_layer_shell::{Edge, LayerShell}; 
+use gtk4_layer_shell::{Edge, LayerShell};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -29,14 +29,14 @@ struct MpdSyncState {
     artist: String,
     queue_data: Vec<TrackData>,
     curr_idx: u32,
-    total_queue_len: usize, 
+    total_queue_len: usize,
 }
 
 struct AppState {
     visualizer_current: RefCell<[f64; 8]>,
     current_volume: Cell<f64>,
     visual_volume: Cell<f64>,
-    last_unmuted_volume: Cell<f64>, 
+    last_unmuted_volume: Cell<f64>,
     volume_alpha: Cell<f64>,
     volume_timer: Cell<f64>,
     is_expanded: Cell<bool>,
@@ -61,7 +61,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         visualizer_current: RefCell::new([3.0; 8]),
         current_volume: Cell::new(50.0),
         visual_volume: Cell::new(50.0),
-        last_unmuted_volume: Cell::new(50.0), 
+        last_unmuted_volume: Cell::new(50.0),
         volume_alpha: Cell::new(0.0),
         volume_timer: Cell::new(0.0),
         is_expanded: Cell::new(false),
@@ -100,7 +100,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         for i in 0..8 {
             let h = bars[i].clamp(3.0, 15.0);
-            let x = (i as f64 * 5.0) + 1.5; 
+            let x = (i as f64 * 5.0) + 1.5;
             cr.move_to(x, 7.5 - (h / 2.0) + 1.5);
             cr.line_to(x, 7.5 + (h / 2.0) - 1.5);
             let _ = cr.stroke();
@@ -136,7 +136,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
         let vol = s_vol_draw.visual_volume.get().clamp(0.0, 100.0);
         if vol > 0.0 {
-            let start = -std::f64::consts::FRAC_PI_2; 
+            let start = -std::f64::consts::FRAC_PI_2;
             cr.set_source_rgba(0.380, 0.686, 0.937, alpha);
             cr.arc(center_x, center_y, 92.0, start, start + (vol / 100.0) * 2.0 * std::f64::consts::PI);
             let _ = cr.stroke();
@@ -149,14 +149,14 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     art_scroll.connect_scroll(move |_, _, dy| {
         let new_vol = (s_vol_scroll.current_volume.get() + (-dy * 1.5)).clamp(0.0, 100.0);
         s_vol_scroll.current_volume.set(new_vol);
-        s_vol_scroll.volume_timer.set(1.5); 
+        s_vol_scroll.volume_timer.set(1.5);
         let _ = vol_tx_scroll.send_blocking(new_vol);
         gtk4::glib::Propagation::Stop
     });
     widgets.art_volume_overlay.add_controller(art_scroll);
 
     let art_right_click = GestureClick::new();
-    art_right_click.set_button(3); 
+    art_right_click.set_button(3);
     let s_mute = state.clone();
     let vol_tx_mute = vol_tx.clone();
     art_right_click.connect_released(move |_, _, _, _| {
@@ -182,47 +182,47 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         let curr = s_prog.cairo_visual_curr.get();
         let tot = s_prog.cairo_total.get().max(0.1);
         let pct = (curr / tot).clamp(0.0, 1.0);
-        
+
         const THUMB_RADIUS: f64 = 7.0;
-        const VISIBLE_GAP: f64 = 9.0; 
-        let right_gap_offset = THUMB_RADIUS + VISIBLE_GAP; 
-        let padding = THUMB_RADIUS + 2.0; 
-        
+        const VISIBLE_GAP: f64 = 9.0;
+        let right_gap_offset = THUMB_RADIUS + VISIBLE_GAP;
+        let padding = THUMB_RADIUS + 2.0;
+
         let drawable_width = width - padding * 2.0;
         let current_pos = padding + drawable_width * pct;
-        
+
         let center_y = height / 2.0;
         let base_amplitude = s_prog.cairo_anim_amp.get();
         const WAVE_FREQUENCY: f64 = 0.22;
         let phase = s_prog.cairo_anim_phase.get();
 
-        let transition_pct = (base_amplitude / 3.5).clamp(0.0, 1.0); 
-        let right_width = 8.0; 
-        let left_playing_width = 4.0; 
+        let transition_pct = (base_amplitude / 3.5).clamp(0.0, 1.0);
+        let right_width = 8.0;
+        let left_playing_width = 4.0;
         let left_width = right_width + transition_pct * (left_playing_width - right_width);
-        let stretch_val = s_prog.cairo_pill_stretch.get(); 
+        let stretch_val = s_prog.cairo_pill_stretch.get();
 
         let right_start = current_pos + right_gap_offset;
         if right_start < width - padding {
             cr.move_to(right_start, center_y);
             cr.line_to(width - padding, center_y);
             cr.set_source_rgb(0.24, 0.26, 0.31);
-            cr.set_line_width(right_width); 
+            cr.set_line_width(right_width);
             cr.set_line_cap(gtk4::cairo::LineCap::Round);
             let _ = cr.stroke();
         }
 
-        let bleed_compensation = stretch_val * 4.0; 
+        let bleed_compensation = stretch_val * 4.0;
         let left_track_end = (current_pos - bleed_compensation).max(padding);
-        
+
         if left_track_end > padding + 1.0 {
             cr.new_path();
             cr.move_to(padding, center_y);
             let start_ramp_px = 12.0;
-            let thumb_ramp_px = 25.0; 
+            let thumb_ramp_px = 25.0;
             for x in (padding.floor() as i32)..=left_track_end.floor() as i32 {
                 let x_f = x as f64;
-                let wave_x = x_f - padding; 
+                let wave_x = x_f - padding;
                 let mut amplitude = base_amplitude;
                 if wave_x < start_ramp_px { amplitude *= wave_x / start_ramp_px; }
                 if x_f > current_pos - thumb_ramp_px {
@@ -232,38 +232,38 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 let wave_y = center_y + amplitude * (wave_x * WAVE_FREQUENCY + phase).sin();
                 cr.line_to(x_f, wave_y);
             }
-            cr.line_to(left_track_end, center_y); 
+            cr.line_to(left_track_end, center_y);
             cr.set_source_rgb(0.38, 0.68, 0.93);
-            cr.set_line_width(left_width); 
+            cr.set_line_width(left_width);
             cr.set_line_cap(gtk4::cairo::LineCap::Round);
             let _ = cr.stroke();
         }
 
-        let max_vertical_stretch = 10.5; 
+        let max_vertical_stretch = 10.5;
         let current_stretch = stretch_val * max_vertical_stretch;
         let base_width = THUMB_RADIUS * 2.0;
         let thin_width = 4.0;
         let current_width = base_width - (stretch_val * (base_width - thin_width));
-        
+
         cr.new_path();
         cr.move_to(current_pos, center_y - current_stretch);
         cr.line_to(current_pos, center_y + current_stretch);
         cr.set_source_rgb(0.38, 0.68, 0.93);
-        cr.set_line_width(current_width); 
+        cr.set_line_width(current_width);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         let _ = cr.stroke();
     });
 
     let click_seek = GestureClick::new();
     let drag_seek = GestureDrag::new();
-    
+
     let s_click_p = state.clone();
     click_seek.connect_pressed(move |gesture, _, x, _| {
-        s_click_p.cairo_dragging.set(true); 
-        s_click_p.cairo_manual_seek.set(true); 
+        s_click_p.cairo_dragging.set(true);
+        s_click_p.cairo_manual_seek.set(true);
         if let Some(w) = gesture.widget() {
             let pct = ((x - 9.0) / (w.allocated_width() as f64 - 18.0).max(1.0)).clamp(0.0, 1.0);
-            s_click_p.cairo_current.set(pct * s_click_p.cairo_total.get()); 
+            s_click_p.cairo_current.set(pct * s_click_p.cairo_total.get());
         }
     });
 
@@ -275,7 +275,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         if let Some(w) = gesture.widget() {
             let pct = ((x - 9.0) / (w.allocated_width() as f64 - 18.0).max(1.0)).clamp(0.0, 1.0);
             let target = pct * s_click_r.cairo_total.get();
-            s_click_r.cairo_current.set(target); 
+            s_click_r.cairo_current.set(target);
             let _ = cmd_seek.send_blocking(BackendCommand::Seek(target));
         }
     });
@@ -288,8 +288,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             if let (Some(w), Some((start_x, _))) = (gesture.widget(), gesture.start_point()) {
                 let pct = (((start_x + offset_x) - 9.0) / (w.allocated_width() as f64 - 18.0).max(1.0)).clamp(0.0, 1.0);
                 let target = pct * s_drag.cairo_total.get();
-                s_drag.cairo_current.set(target); 
-                s_drag.cairo_visual_curr.set(target); 
+                s_drag.cairo_current.set(target);
+                s_drag.cairo_visual_curr.set(target);
                 area_mot.queue_draw();
                 time_mot.set_label(&format!("{}:{:02}", (target / 60.0) as i32, (target % 60.0).floor() as i32));
             }
@@ -319,18 +319,18 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let s_next = state.clone();
     let tx_next = cmd_tx.clone();
     widgets.btn_next.connect_clicked(move |_| {
-        s_next.cairo_manual_seek.set(false); 
+        s_next.cairo_manual_seek.set(false);
         s_next.cairo_dragging.set(false);
-        s_next.cairo_pill_stretch.set(0.0); 
+        s_next.cairo_pill_stretch.set(0.0);
         let _ = tx_next.send_blocking(BackendCommand::Next);
     });
 
     let s_prev = state.clone();
     let tx_prev = cmd_tx.clone();
     widgets.btn_prev.connect_clicked(move |_| {
-        s_prev.cairo_manual_seek.set(false); 
+        s_prev.cairo_manual_seek.set(false);
         s_prev.cairo_dragging.set(false);
-        s_prev.cairo_pill_stretch.set(0.0); 
+        s_prev.cairo_pill_stretch.set(0.0);
         let _ = tx_prev.send_blocking(BackendCommand::Prev);
     });
 
@@ -393,7 +393,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let main_paused_vis = widgets.paused_vis_area.clone();
     let main_volume_ring = widgets.volume_ring_area.clone();
     let main_bar_targets = bar_targets.clone();
-    
+
     let last_sec = Rc::new(Cell::new(-1));
     let last_time = Rc::new(Cell::new(0.0f64));
 
@@ -401,7 +401,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         let current_time = frame_clock.frame_time() as f64 / 1_000_000.0;
         let dt = (current_time - last_time.get()).max(0.016).min(0.024);
         last_time.set(current_time);
-        
+
         let mpd_state = s_clock.current_mpd_state.get();
         let mut current_bars = s_clock.visualizer_current.borrow_mut();
         let targets = *main_bar_targets.lock().unwrap();
@@ -409,7 +409,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         for i in 0..8 {
             current_bars[i] += ((if mpd_state == MpdState::Playing { targets[i] } else { 3.0 }) - current_bars[i]) * (dt * if mpd_state == MpdState::Playing { 45.0 } else { 15.0 }).clamp(0.0, 1.0);
         }
-        
+
         if mpd_state == MpdState::Playing {
             main_playing_vis.queue_draw();
         } else if mpd_state == MpdState::Paused {
@@ -425,15 +425,15 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         let mut v_vis = s_clock.visual_volume.get();
         v_vis += (s_clock.current_volume.get() - v_vis) * (dt * 20.0).clamp(0.0, 1.0);
         s_clock.visual_volume.set(v_vis);
-        
+
         if v_alpha > 0.01 { main_volume_ring.queue_draw(); }
 
         let target_time = s_clock.cairo_current.get();
         let mut visual_time = s_clock.cairo_visual_curr.get();
         let mut is_gliding = false;
 
-        if s_clock.anim_playing.get() && !s_clock.cairo_dragging.get() { 
-            s_clock.cairo_current.set(target_time + dt); 
+        if s_clock.anim_playing.get() && !s_clock.cairo_dragging.get() {
+            s_clock.cairo_current.set(target_time + dt);
         }
 
         let dist = target_time - visual_time;
@@ -462,19 +462,19 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
         let current_stretch = s_clock.cairo_pill_stretch.get();
         let target_stretch = if is_gliding || s_clock.cairo_dragging.get() { 1.0 } else { 0.0 };
-        
+
         s_clock.cairo_pill_stretch.set(
             current_stretch + (target_stretch - current_stretch) * (dt * 20.0).clamp(0.0, 1.0)
         );
 
         let target_amp = if s_clock.anim_playing.get() { 3.5 } else { 0.0 };
         let mut current_amp = s_clock.cairo_anim_amp.get();
-        if current_amp != target_amp { 
-            current_amp = if current_amp < target_amp { (current_amp + dt * 3.5).min(target_amp) } else { (current_amp - dt * 3.5).max(target_amp) }; 
-            s_clock.cairo_anim_amp.set(current_amp); 
+        if current_amp != target_amp {
+            current_amp = if current_amp < target_amp { (current_amp + dt * 3.5).min(target_amp) } else { (current_amp - dt * 3.5).max(target_amp) };
+            s_clock.cairo_anim_amp.set(current_amp);
         }
-        if current_amp > 0.01 { 
-            s_clock.cairo_anim_phase.set(s_clock.cairo_anim_phase.get() - dt * 4.0 * (current_amp / 3.5).clamp(0.2, 1.0)); 
+        if current_amp > 0.01 {
+            s_clock.cairo_anim_phase.set(s_clock.cairo_anim_phase.get() - dt * 4.0 * (current_amp / 3.5).clamp(0.2, 1.0));
         }
 
         widget.queue_draw();
@@ -491,23 +491,23 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let large_art_stack_receiver = widgets.large_art_stack.clone();
     let art_provider_a_mpd = widgets.art_provider_a.clone();
     let art_provider_b_mpd = widgets.art_provider_b.clone();
-    
+
     // FIX: Grab a reference to the main window to force graphical refreshes
-    let window_for_art = widgets.window.clone(); 
+    let window_for_art = widgets.window.clone();
 
     gtk4::glib::spawn_future_local(async move {
         while let Ok((success, path, target_is_b)) = art_receiver.recv().await {
             if success {
                 let css = format!("#dynamic-art-box-{} {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", if target_is_b {"b"} else {"a"}, path);
-                if target_is_b { 
-                    art_provider_b_mpd.load_from_data(css.as_str()); 
-                    large_art_stack_receiver.set_visible_child_name("art_b"); 
-                } else { 
-                    art_provider_a_mpd.load_from_data(css.as_str()); 
-                    large_art_stack_receiver.set_visible_child_name("art_a"); 
+                if target_is_b {
+                    art_provider_b_mpd.load_from_data(css.as_str());
+                    large_art_stack_receiver.set_visible_child_name("art_b");
+                } else {
+                    art_provider_a_mpd.load_from_data(css.as_str());
+                    large_art_stack_receiver.set_visible_child_name("art_a");
                 }
                 large_art_stack_receiver.queue_draw();
-                
+
                 // FIX: GTK4 Nested Stack Transition Bug
                 // Forces the window to recalculate its layout right after the CSS applies,
                 // and again after the transition completes. This automatically replicates
@@ -516,9 +516,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 let w2 = window_for_art.clone();
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || w1.queue_allocate());
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || w2.queue_allocate());
-                
-            } else { 
-                large_art_stack_receiver.set_visible_child_name("fallback"); 
+
+            } else {
+                large_art_stack_receiver.set_visible_child_name("fallback");
                 large_art_stack_receiver.queue_draw();
             }
         }
@@ -526,7 +526,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
     let use_box_b_sync = Rc::new(Cell::new(false));
     let track_generation = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    
+
     std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
         while let Ok(_) = mpd_receiver.recv_blocking() {
             if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") {
@@ -548,7 +548,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                         artist: String::new(),
                         queue_data: Vec::new(),
                         curr_idx: 0,
-                        total_queue_len: 0, 
+                        total_queue_len: 0,
                     };
 
                     if let Ok(Some(song)) = client.currentsong() {
@@ -560,8 +560,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                     }
 
                     if let Ok(queue) = client.queue() {
-                        sync_state.total_queue_len = queue.len(); 
-                        
+                        sync_state.total_queue_len = queue.len();
+
                         let start = sync_state.curr_idx.saturating_sub(3) as usize;
                         let end = (sync_state.curr_idx + 27).min(queue.len() as u32) as usize;
                         for i in start..end {
@@ -569,7 +569,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                             let dur_secs = s.duration.map(|d| d.as_secs()).unwrap_or(0);
                             sync_state.queue_data.push(TrackData {
                                 title: s.title.clone().unwrap_or_else(|| s.file.split('/').last().unwrap_or("Unknown").to_string()),
-                                artist: s.artist.clone().unwrap_or_else(|| "Unknown Artist".to_string()), 
+                                artist: s.artist.clone().unwrap_or_else(|| "Unknown Artist".to_string()),
                                 duration: format!("{}:{:02}", dur_secs / 60, dur_secs % 60),
                                 file_uri: s.file.clone(),
                                 is_playing: (i as u32) == sync_state.curr_idx,
@@ -595,24 +595,24 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     gtk4::glib::spawn_future_local(async move {
         while let Ok(data) = ui_sync_rx.recv().await {
             s_sync.anim_playing.set(data.state == MpdState::Playing);
-            
-            if data.volume >= 0.0 && s_sync.volume_timer.get() <= 0.0 && (s_sync.current_volume.get() - data.volume).abs() > 1.0 { 
-                s_sync.current_volume.set(data.volume); 
+
+            if data.volume >= 0.0 && s_sync.volume_timer.get() <= 0.0 && (s_sync.current_volume.get() - data.volume).abs() > 1.0 {
+                s_sync.current_volume.set(data.volume);
             }
-            
-            if data.state == MpdState::Stopped { 
-                s_sync.cairo_manual_seek.set(false); 
-                s_sync.cairo_current.set(0.0); 
+
+            if data.state == MpdState::Stopped {
+                s_sync.cairo_manual_seek.set(false);
+                s_sync.cairo_current.set(0.0);
             }
 
             s_sync.cairo_total.set(data.duration);
             let now = gtk4::glib::monotonic_time() as f64 / 1_000_000.0;
-            
+
             if now - s_sync.last_seek_time.get() > 1.5 {
                 if !s_sync.cairo_dragging.get() && (s_sync.cairo_current.get() - data.elapsed).abs() > 1.5 {
                     s_sync.cairo_current.set(data.elapsed);
-                    if !s_sync.cairo_manual_seek.get() && (s_sync.cairo_visual_curr.get() - data.elapsed).abs() > 3.0 { 
-                        s_sync.cairo_visual_curr.set(data.elapsed); 
+                    if !s_sync.cairo_manual_seek.get() && (s_sync.cairo_visual_curr.get() - data.elapsed).abs() > 3.0 {
+                        s_sync.cairo_visual_curr.set(data.elapsed);
                     }
                     progress_area_sync.queue_draw();
                 }
@@ -621,9 +621,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
             s_sync.current_mpd_state.set(data.state);
             match data.state {
-                MpdState::Stopped => { 
-                    mpd_w.content_stack.set_visible_child_name("idle"); 
-                    mpd_w.morph_box.remove_css_class("music-playing"); 
+                MpdState::Stopped => {
+                    mpd_w.content_stack.set_visible_child_name("idle");
+                    mpd_w.morph_box.remove_css_class("music-playing");
                 }
                 MpdState::Playing | MpdState::Paused => {
                     mpd_w.btn_play.set_label(if data.state == MpdState::Playing { "" } else { "" });
@@ -635,10 +635,10 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                             *s_sync.current_playing_file.borrow_mut() = data.file.clone();
                             use_box_b_sync.set(!use_box_b_sync.get());
                             s_sync.cairo_current.set(0.0);
-                            
+
                             s_sync.cairo_manual_seek.set(false);
                             s_sync.cairo_rewind_speed.set(s_sync.cairo_visual_curr.get() / 0.25);
-                            
+
                             mpd_w.mini_title.set_label(&data.title); mpd_w.paused_title.set_label(&data.title);
                             mpd_w.title_label.set_label(&data.title); mpd_w.artist_label.set_label(&data.artist);
                             backend::fetch_album_art(data.file, track_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, track_generation.clone(), art_sender.clone(), use_box_b_sync.get());
@@ -648,7 +648,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                         mpd_w.mini_title.set_label("Not Playing"); mpd_w.paused_title.set_label("Not Playing");
                         mpd_w.title_label.set_label("No Music Playing"); mpd_w.artist_label.set_label("Queue Empty");
                         mpd_w.large_art_stack.set_visible_child_name("fallback");
-                        mpd_w.large_art_stack.queue_draw(); 
+                        mpd_w.large_art_stack.queue_draw();
                     }
 
                     mpd_w.content_stack.set_visible_child_name(if data.state == MpdState::Playing { "playing" } else { "paused" });
@@ -658,12 +658,12 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
             let search_empty = q_panel_sync.search_bar.text().trim().is_empty();
             let scope = q_panel_sync.current_scope.borrow().as_str().to_string();
-            
+
             if search_empty && scope == "any" {
                 *q_panel_sync.current_playback_index.borrow_mut() = data.curr_idx;
                 q_panel_sync.update(data.queue_data, false, data.total_queue_len);
             }
-            
+
             if s_sync.is_expanded.get() {
                 mpd_w.idle_view.add_css_class("hide-mini"); mpd_w.playing_view.add_css_class("hide-mini"); mpd_w.paused_view.add_css_class("hide-mini");
             } else {
@@ -685,7 +685,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let open_gesture = GestureClick::new();
     open_gesture.set_button(1);
     open_gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    
+
     let g_w = widgets.clone();
     let s_open = state.clone();
     open_gesture.connect_pressed(move |gesture, _, _, _| {
@@ -739,7 +739,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let s_key = state.clone();
     let search_bar_ref = q_panel_rc.search_bar.clone();
     let qp_clone = q_panel_rc.clone();
-    
+
     global_key_ctrl.connect_key_pressed(move |_, keyval, _, state_mask| {
         if keyval == gtk4::gdk::Key::s && state_mask.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
             if s_key.is_expanded.get() {
@@ -747,7 +747,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 return gtk4::glib::Propagation::Stop;
             }
         }
-    
+
         if keyval == gtk4::gdk::Key::Escape {
             if s_key.is_expanded.get() && !s_key.is_animating.get() {
                 s_key.is_expanded.set(false); s_key.is_animating.set(true);
@@ -756,7 +756,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 w_key.paused_view.remove_css_class("hide-mini"); w_key.paused_view.add_css_class("show-mini-prep");
                 w_key.morph_box.remove_css_class("expanded"); w_key.main_container.add_css_class("ui-hide");
                 if s_key.current_mpd_state.get() != MpdState::Stopped { w_key.morph_box.add_css_class("music-playing"); }
-                
+
                 let win_c = w_key.window.clone(); let i_c = w_key.idle_view.clone(); let pl_c = w_key.playing_view.clone(); let pa_c = w_key.paused_view.clone(); let s_close_c = s_key.clone();
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
                     i_c.remove_css_class("show-mini-prep"); pl_c.remove_css_class("show-mini-prep"); pa_c.remove_css_class("show-mini-prep");
@@ -769,7 +769,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 w_key.view_stack.set_visible_child_name("queue_page");
                 search_bar_ref.grab_focus();
                 search_bar_ref.set_text("/");
-                search_bar_ref.set_position(-1); 
+                search_bar_ref.set_position(-1);
                 return gtk4::glib::Propagation::Stop;
             }
         }
@@ -781,7 +781,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let w_sig = widgets.clone();
     let s_sig = state.clone();
     let (sig_tx, sig_rx) = async_channel::bounded::<()>(1);
-    
+
     std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
         if let Ok(mut signals) = signal_hook::iterator::Signals::new(&[signal_hook::consts::SIGUSR1]) {
             for _ in signals.forever() {
@@ -793,7 +793,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     gtk4::glib::spawn_future_local(async move {
         while let Ok(_) = sig_rx.recv().await {
             if s_sig.is_animating.get() { continue; }
-            
+
             if s_sig.is_expanded.get() {
                 s_sig.is_expanded.set(false); s_sig.is_animating.set(true);
                 w_sig.idle_view.remove_css_class("hide-mini"); w_sig.idle_view.add_css_class("show-mini-prep");
@@ -848,8 +848,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
         let mut last_vol = -1.0;
         while let Ok(mut vol) = vol_rx.recv_blocking() {
-            std::thread::sleep(std::time::Duration::from_millis(50)); 
-            while let Ok(v) = vol_rx.try_recv() { vol = v; } 
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            while let Ok(v) = vol_rx.try_recv() { vol = v; }
             if (vol - last_vol).abs() >= 1.0 {
                 let _ = std::process::Command::new("mpc").args(["volume", &vol.round().to_string()]).spawn();
                 last_vol = vol;
@@ -862,7 +862,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         while let Ok((mut scope, mut query)) = search_rx.recv_blocking() {
             std::thread::sleep(std::time::Duration::from_millis(150));
             while let Ok((s, q)) = search_rx.try_recv() { scope = s; query = q; }
-            
+
             let search_empty = query.trim().is_empty();
 
             if search_empty && scope == "any" {
@@ -874,18 +874,18 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 let _ = search_res_tx.send_blocking(Vec::new());
                 continue;
             }
-            
+
             let mut results = Vec::new();
             let active_scope = if scope == "any" { "any" } else { scope.as_str() };
-            
+
             if let Ok(mut stream) = std::net::TcpStream::connect("127.0.0.1:6600") {
                 if let Ok(stream_clone) = stream.try_clone() {
                     use std::io::{BufRead, BufReader, Write};
-                    
+
                     let mut reader = BufReader::new(stream_clone);
                     let mut buf = String::new();
-                    let _ = reader.read_line(&mut buf); 
-                    
+                    let _ = reader.read_line(&mut buf);
+
                     if active_scope == "playlist" {
                         results.push(TrackData {
                             title: "󱍙 Master Library (All Songs)".to_string(),
@@ -897,14 +897,14 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                             track_count: None,
                             album: None,
                         });
-                        
+
                         if stream.write_all(b"lsplaylists\n").is_ok() {
                             loop {
                                 buf.clear();
                                 if reader.read_line(&mut buf).is_err() || buf.is_empty() { break; }
                                 let line = buf.trim();
                                 if line == "OK" || line.starts_with("ACK") { break; }
-                                
+
                                 if line.starts_with("playlist: ") {
                                     let pl_name = line[10..].to_string();
                                     if search_empty || pl_name.to_lowercase().contains(&query.trim().to_lowercase()) {
@@ -940,9 +940,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                                 buf.clear();
                                 if reader.read_line(&mut buf).is_err() || buf.is_empty() { break; }
                                 let line = buf.trim();
-                                
-                                if line == "OK" || line.starts_with("ACK") { 
-                                    if let Some(mut track) = current_track.take() { 
+
+                                if line == "OK" || line.starts_with("ACK") {
+                                    if let Some(mut track) = current_track.take() {
                                         if track.title == "Unknown" { track.title = track.file_uri.split('/').last().unwrap_or("Unknown").to_string(); }
                                         if active_scope == "album" {
                                             if !current_album.is_empty() {
@@ -950,14 +950,14 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                                                 entry.track_count = Some(entry.track_count.unwrap() + 1);
                                             }
                                         } else {
-                                            results.push(track); 
+                                            results.push(track);
                                         }
                                     }
-                                    break; 
+                                    break;
                                 }
-                                
+
                                 if line.starts_with("file: ") {
-                                    if let Some(mut track) = current_track.take() { 
+                                    if let Some(mut track) = current_track.take() {
                                         if track.title == "Unknown" { track.title = track.file_uri.split('/').last().unwrap_or("Unknown").to_string(); }
                                         if active_scope == "album" {
                                             if !current_album.is_empty() {
@@ -965,8 +965,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                                                 entry.track_count = Some(entry.track_count.unwrap() + 1);
                                             }
                                         } else {
-                                            results.push(track); 
-                                            if !search_empty && results.len() >= 40 { break; } 
+                                            results.push(track);
+                                            if !search_empty && results.len() >= 40 { break; }
                                         }
                                     }
                                     current_album = String::new();
@@ -982,7 +982,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                                     });
                                 } else if line.starts_with("Title: ") {
                                     if let Some(track) = current_track.as_mut() { track.title = line[7..].to_string(); }
-                                } else if line.starts_with("Artist: ") { 
+                                } else if line.starts_with("Artist: ") {
                                     if let Some(track) = current_track.as_mut() { track.artist = line[8..].to_string(); }
                                 } else if line.starts_with("Album: ") {
                                     current_album = line[7..].to_string();
@@ -993,14 +993,14 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                                     }
                                 }
                             }
-                            
+
                             if active_scope == "album" {
                                 let mut albums: Vec<TrackData> = album_map.into_values().collect();
                                 albums.sort_by(|a, b| a.title.cmp(&b.title));
                                 if search_empty { albums.truncate(30); }
                                 results.extend(albums);
                             }
-                            
+
                             if active_scope == "title" && search_empty {
                                 results.reverse();
                                 results.truncate(30);
@@ -1022,7 +1022,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         let _ = std::fs::write(config_path, config_content);
         if let Ok(mut child) = std::process::Command::new("cava").arg("-p").arg(config_path).stdout(std::process::Stdio::piped()).spawn() {
             if let Some(mut stdout) = child.stdout.take() {
-                let mut buffer = [0u8; 16]; 
+                let mut buffer = [0u8; 16];
                 use std::io::Read;
                 while stdout.read_exact(&mut buffer).is_ok() {
                     if let Ok(mut t) = bar_targets.lock() {

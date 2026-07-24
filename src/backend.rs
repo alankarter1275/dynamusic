@@ -15,13 +15,13 @@ pub enum BackendCommand {
     MoveQueue(u32, u32),
     DeleteQueue(u32),
     SmartInsert(String, u32),
-    PlayNext(String),             
+    PlayNext(String),
     ClearAndPlayAlbum(String),
-    CropAndLoadMaster,            
+    CropAndLoadMaster,
     CropAndLoadPlaylist(String),
-    InsertAlbumNext(String),      
-    AppendAlbumEnd(String),       
-    SaveQueue(String),            
+    InsertAlbumNext(String),
+    AppendAlbumEnd(String),
+    SaveQueue(String),
 }
 
 fn send_raw_mpd_cmd(cmd: &str) {
@@ -29,10 +29,10 @@ fn send_raw_mpd_cmd(cmd: &str) {
         if let Ok(clone) = stream.try_clone() {
             let mut reader = BufReader::new(clone);
             let mut buf = String::new();
-            let _ = reader.read_line(&mut buf); 
-            
+            let _ = reader.read_line(&mut buf);
+
             let _ = stream.write_all(format!("{}\n", cmd).as_bytes());
-            
+
             buf.clear();
             let _ = reader.read_line(&mut buf);
         }
@@ -50,11 +50,11 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                         }
                     }
                 }
-                BackendCommand::Next => { 
-                    if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") { let _ = client.next(); } 
+                BackendCommand::Next => {
+                    if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") { let _ = client.next(); }
                 }
-                BackendCommand::Prev => { 
-                    if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") { let _ = client.prev(); } 
+                BackendCommand::Prev => {
+                    if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") { let _ = client.prev(); }
                 }
                 BackendCommand::Seek(time) => {
                     if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") {
@@ -113,7 +113,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                         let current_pos = status.as_ref().and_then(|s| s.song).map(|p| p.pos).unwrap_or(0);
                         let state = status.as_ref().map(|s| s.state).unwrap_or(mpd::State::Stop);
                         let target_pos = if state == mpd::State::Stop { 0 } else { current_pos + 1 };
-                        
+
                         send_raw_mpd_cmd(&format!("addid \"{}\"", uri.replace("\"", "\\\"")));
                         if let Ok(queue) = client.queue() {
                             let last_pos = queue.len().saturating_sub(1);
@@ -148,7 +148,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                         let current_pos = status.as_ref().and_then(|s| s.song).map(|p| p.pos).unwrap_or(0);
                         let state = status.as_ref().map(|s| s.state).unwrap_or(mpd::State::Stop);
                         let target_pos = if state == mpd::State::Stop { 0 } else { current_pos + 1 };
-                        
+
                         let queue_len_before = client.queue().map(|q| q.len()).unwrap_or(0);
 
                         send_raw_mpd_cmd(&format!("findadd album \"{}\"", album_name.replace("\"", "\\\"")));
@@ -166,7 +166,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                 }
                 BackendCommand::SaveQueue(name) => {
                     let safe_name = name.replace("\"", "\\\"");
-                    send_raw_mpd_cmd(&format!("rm \"{}\"", safe_name)); 
+                    send_raw_mpd_cmd(&format!("rm \"{}\"", safe_name));
                     send_raw_mpd_cmd(&format!("save \"{}\"", safe_name));
                 }
             }
@@ -178,7 +178,7 @@ pub fn start_idle_watcher(sender: async_channel::Sender<()>) {
     std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
         use mpd::Idle;
         loop {
-            let _ = sender.send_blocking(()); 
+            let _ = sender.send_blocking(());
             if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") {
                 loop {
                     match client.idle(&[]) {
@@ -187,10 +187,10 @@ pub fn start_idle_watcher(sender: async_channel::Sender<()>) {
                                 Ok(events) => {
                                     if !events.is_empty() { let _ = sender.send_blocking(()); }
                                 }
-                                Err(_) => break, 
+                                Err(_) => break,
                             }
                         }
-                        Err(_) => break, 
+                        Err(_) => break,
                     }
                 }
             }
@@ -232,22 +232,22 @@ pub fn fetch_album_art(
         if gen_clone.load(std::sync::atomic::Ordering::SeqCst) != current_gen { return; }
 
         let extract_and_resize = |output: std::process::Output| -> bool {
-            if !output.stdout.is_empty() { 
+            if !output.stdout.is_empty() {
                 let temp_path = format!("{}_temp.jpg", cover_path);
-                let _ = std::fs::write(&temp_path, &output.stdout); 
-                
+                let _ = std::fs::write(&temp_path, &output.stdout);
+
                 let resize_status = Command::new("magick")
                     .args([&temp_path, "-resize", "180x180^", "-gravity", "center", "-extent", "180x180", &cover_path])
                     .status();
-                
+
                 if resize_status.is_err() || !resize_status.unwrap().success() {
                     let _ = std::fs::rename(&temp_path, &cover_path);
                 } else {
                     let _ = std::fs::remove_file(temp_path);
                 }
 
-                std::thread::sleep(std::time::Duration::from_millis(15)); 
-                let _ = art_sender.send_blocking((true, cover_path.clone(), next_is_b)); 
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                let _ = art_sender.send_blocking((true, cover_path.clone(), next_is_b));
                 return true;
             }
             false

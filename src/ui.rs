@@ -14,7 +14,7 @@ pub struct AppWidgets {
     pub main_container: Box,
     pub content_stack: Stack,
     pub view_stack: Stack,
-    
+
     pub idle_view: Label,
     pub playing_view: Box,
     pub paused_view: Box,
@@ -22,19 +22,19 @@ pub struct AppWidgets {
     pub paused_title: Label,
     pub playing_vis_area: DrawingArea,
     pub paused_vis_area: DrawingArea,
-    
+
     pub art_volume_overlay: Overlay,
     pub large_art_stack: Stack,
     pub art_provider_a: CssProvider,
     pub art_provider_b: CssProvider,
     pub volume_ring_area: DrawingArea,
-    
+
     pub title_label: Label,
     pub artist_label: Label,
     pub time_elapsed: Label,
     pub time_total: Label,
     pub progress_area: DrawingArea,
-    
+
     pub btn_play: Button,
     pub btn_shuffle: Button,
     pub btn_repeat: Button,
@@ -42,14 +42,14 @@ pub struct AppWidgets {
     pub btn_next: Button,
     pub shuffle_stack: Stack,
     pub repeat_stack: Stack,
-    
+
     pub queue_btn: Button,
 }
 
 pub fn build(app: &Application) -> AppWidgets {
     // --- DYNAMIC CSS LOADING ---
     let css_provider = CssProvider::new();
-    
+
     let config_dir = std::env::var("XDG_CONFIG_HOME")
         .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_else(|_| "".to_string())));
     let custom_css_path = format!("{}/wayland-widget/style.css", config_dir);
@@ -59,7 +59,7 @@ pub fn build(app: &Application) -> AppWidgets {
         css_provider.load_from_path(&custom_css_path);
     } else {
         css_provider.load_from_data(include_str!("style.css"));
-        
+
         // Auto-create the directory and default file for the user to edit later
         if let Ok(_) = std::fs::create_dir_all(format!("{}/wayland-widget", config_dir)) {
             let _ = std::fs::write(&custom_css_path, include_str!("style.css"));
@@ -76,7 +76,7 @@ pub fn build(app: &Application) -> AppWidgets {
         .application(app)
         .title("Dynamic Island")
         .build();
-        
+
     window.init_layer_shell();
     window.set_namespace(Some("control_center"));
     window.set_layer(Layer::Top);
@@ -86,9 +86,9 @@ pub fn build(app: &Application) -> AppWidgets {
     window.set_anchor(Edge::Bottom, false);
     window.set_anchor(Edge::Left, false);
     window.set_anchor(Edge::Right, false);
-    
+
     // FIX: Set hardcoded margin to 0. You can now use CSS `margin-top` on #morph_box to position it!
-    window.set_margin(Edge::Top, 0); 
+    window.set_margin(Edge::Top, 0);
 
     let bg_catcher = Box::new(Orientation::Vertical, 0);
     bg_catcher.set_widget_name("bg_catcher");
@@ -123,7 +123,7 @@ pub fn build(app: &Application) -> AppWidgets {
     // --- PLAYING STATE ---
     let playing_view = Box::new(Orientation::Horizontal, 0);
     playing_view.set_halign(Align::Fill);
-    playing_view.set_valign(Align::Fill); 
+    playing_view.set_valign(Align::Fill);
     playing_view.add_css_class("music-view");
 
     let mini_title = Label::new(Some("Not Playing"));
@@ -137,10 +137,10 @@ pub fn build(app: &Application) -> AppWidgets {
     let visualizer_box = Box::new(Orientation::Horizontal, 0);
     visualizer_box.set_halign(Align::End);
     visualizer_box.set_valign(Align::Center);
-    visualizer_box.add_css_class("mini-visualizer"); 
+    visualizer_box.add_css_class("mini-visualizer");
 
     let playing_vis_area = DrawingArea::new();
-    playing_vis_area.set_size_request(39, 15); 
+    playing_vis_area.set_size_request(39, 15);
     visualizer_box.append(&playing_vis_area);
 
     playing_view.append(&mini_title);
@@ -163,8 +163,8 @@ pub fn build(app: &Application) -> AppWidgets {
     let dots_box = Box::new(Orientation::Horizontal, 0);
     dots_box.set_halign(Align::End);
     dots_box.set_valign(Align::Center);
-    dots_box.add_css_class("mini-visualizer"); 
-    
+    dots_box.add_css_class("mini-visualizer");
+
     let paused_vis_area = DrawingArea::new();
     paused_vis_area.set_size_request(39, 15);
     dots_box.append(&paused_vis_area);
@@ -201,16 +201,16 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let large_art_stack = Stack::new();
     large_art_stack.set_transition_type(StackTransitionType::Crossfade);
-    large_art_stack.set_transition_duration(350); 
+    large_art_stack.set_transition_duration(350);
     large_art_stack.set_halign(Align::Center);
-    
+
     let art_bg_large = Box::new(Orientation::Vertical, 0);
     art_bg_large.add_css_class("album-art-bg");
     art_bg_large.set_halign(Align::Center);
     art_bg_large.set_valign(Align::Center);
     art_bg_large.set_size_request(180, 180);
-    
-    let art_icon_large = Label::new(Some("󰽰")); 
+
+    let art_icon_large = Label::new(Some("󰽰"));
     art_icon_large.add_css_class("album-art-icon");
     art_icon_large.set_hexpand(true);
     art_icon_large.set_vexpand(true);
@@ -250,7 +250,7 @@ pub fn build(app: &Application) -> AppWidgets {
     art_volume_overlay.set_child(Some(&large_art_stack));
 
     let volume_ring_area = DrawingArea::new();
-    volume_ring_area.set_size_request(200, 200); 
+    volume_ring_area.set_size_request(200, 200);
     volume_ring_area.set_halign(Align::Center);
     volume_ring_area.set_valign(Align::Center);
     art_volume_overlay.add_overlay(&volume_ring_area);
@@ -269,7 +269,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let text_box = Box::new(Orientation::Vertical, 2);
     text_box.set_halign(Align::Center);
-    text_box.set_margin_bottom(16); 
+    text_box.set_margin_bottom(16);
     text_box.append(&title_label);
     text_box.append(&artist_label);
 
@@ -318,22 +318,22 @@ pub fn build(app: &Application) -> AppWidgets {
     let btn_prev = Button::with_label("");
     btn_prev.add_css_class("btn-skip");
     btn_prev.set_valign(Align::Center);
-    btn_prev.set_can_focus(false); 
+    btn_prev.set_can_focus(false);
 
     let btn_play = Button::with_label("");
     btn_play.add_css_class("btn-play");
     btn_play.set_valign(Align::Center);
-    btn_play.set_can_focus(false); 
+    btn_play.set_can_focus(false);
 
     let btn_next = Button::with_label("");
     btn_next.add_css_class("btn-skip");
     btn_next.set_valign(Align::Center);
-    btn_next.set_can_focus(false); 
+    btn_next.set_can_focus(false);
 
     let btn_repeat = Button::new();
     btn_repeat.add_css_class("btn-toggle");
     btn_repeat.set_valign(Align::Center);
-    btn_repeat.set_can_focus(false); 
+    btn_repeat.set_can_focus(false);
 
     let repeat_stack = Stack::new();
     repeat_stack.set_transition_type(StackTransitionType::Crossfade);
@@ -363,7 +363,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let queue_btn = Button::with_label("");
     queue_btn.set_css_classes(&["queue-circle-btn"]);
-    queue_btn.set_can_focus(false); 
+    queue_btn.set_can_focus(false);
     queue_btn_container.append(&queue_btn);
     player_overlay.add_overlay(&queue_btn_container);
 

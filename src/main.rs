@@ -31,7 +31,7 @@ fn main() {
         engine::start(widgets.clone(), q_panel_rc, cmd_tx);
 
         // 5. Sway Input Region Fix
-        // Delaying the initial presentation by 300ms ensures the Wayland compositor 
+        // Delaying the initial presentation by 300ms ensures the Wayland compositor
         // has fully settled, guaranteeing clicking works immediately on login.
         let initial_window = widgets.window.clone();
         gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
