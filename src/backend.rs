@@ -1,4 +1,4 @@
-use mpd::{Client, Query, Song, Term};
+use mpd::{Client, Query, Term};
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime};
 
 pub enum BackendCommand {
     TogglePlay,
