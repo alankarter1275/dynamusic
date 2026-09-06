@@ -451,8 +451,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
         let dist = target_time - visual_time;
         if dist.abs() > 0.1 {
-            is_gliding = s_clock.cairo_manual_seek.get();
-            if is_gliding {
+            is_gliding = s_clock.cairo_manual_seek.get() || dist < -1.0;
+            if s_clock.cairo_manual_seek.get() {
                 let speed = (dist.abs() * 15.0).clamp(s_clock.cairo_total.get() * 0.5, s_clock.cairo_total.get() * 2.0);
                 let step = dist.signum() * speed * dt;
                 if step.abs() >= dist.abs() {
@@ -461,7 +461,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                     visual_time += step;
                 }
             } else if dist < -0.5 {
-                visual_time = (visual_time - s_clock.cairo_rewind_speed.get() * dt).max(target_time);
+                let speed = s_clock.cairo_rewind_speed.get().max(dist.abs() / 0.30);
+                visual_time = (visual_time - speed * dt).max(target_time);
             } else {
                 visual_time += dist * (dt * 15.0).clamp(0.0, 1.0);
             }
@@ -624,8 +625,11 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             if now - s_sync.last_seek_time.get() > 1.5 {
                 if !s_sync.cairo_dragging.get() && (s_sync.cairo_current.get() - data.elapsed).abs() > 1.5 {
                     s_sync.cairo_current.set(data.elapsed);
-                    if !s_sync.cairo_manual_seek.get() && (s_sync.cairo_visual_curr.get() - data.elapsed).abs() > 3.0 {
+                    let diff = s_sync.cairo_visual_curr.get() - data.elapsed;
+                    if diff < -3.0 {
                         s_sync.cairo_visual_curr.set(data.elapsed);
+                    } else if diff > 1.5 {
+                        s_sync.cairo_rewind_speed.set(diff / 0.30);
                     }
                     progress_area_sync.queue_draw();
                 }
