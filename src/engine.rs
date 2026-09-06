@@ -641,7 +641,7 @@ pub fn start(
         .stack_size(128 * 1024)
         .spawn(move || {
             while mpd_receiver.recv_blocking().is_ok() {
-                if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") {
+                if let Ok(mut client) = backend::connect_mpd() {
                     if let Ok(status) = client.status() {
                         let mut sync_state = MpdSyncState {
                             state: match status.state {
@@ -1194,16 +1194,16 @@ pub fn start(
     std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            let mut last_vol = -1.0;
+            let mut last_vol = -1.0f64;
             while let Ok(mut vol) = vol_rx.recv_blocking() {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 while let Ok(v) = vol_rx.try_recv() {
                     vol = v;
                 }
                 if (vol - last_vol).abs() >= 1.0 {
-                    let _ = std::process::Command::new("mpc")
-                        .args(["volume", &vol.round().to_string()])
-                        .spawn();
+                    if let Ok(mut client) = backend::connect_mpd() {
+                        let _ = client.volume(vol.round() as i8);
+                    }
                     last_vol = vol;
                 }
             }
@@ -1240,208 +1240,233 @@ pub fn start(
                     scope.as_str()
                 };
 
-                if let Ok(mut stream) = std::net::TcpStream::connect("127.0.0.1:6600") {
-                    if let Ok(stream_clone) = stream.try_clone() {
-                        use std::io::{BufRead, BufReader, Write};
+                let addr = backend::get_mpd_address();
+                let (stream_result, stream_clone_result): (
+                    Option<Box<dyn std::io::Read>>,
+                    Option<Box<dyn std::io::Write>>,
+                ) = if addr.starts_with('/') {
+                    use std::os::unix::net::UnixStream;
+                    if let Ok(s) = UnixStream::connect(&addr) {
+                        if let Ok(c) = s.try_clone() {
+                            (Some(Box::new(s)), Some(Box::new(c)))
+                        } else {
+                            (None, None)
+                        }
+                    } else {
+                        (None, None)
+                    }
+                } else {
+                    if let Ok(s) = std::net::TcpStream::connect(&addr) {
+                        if let Ok(c) = s.try_clone() {
+                            (Some(Box::new(s)), Some(Box::new(c)))
+                        } else {
+                            (None, None)
+                        }
+                    } else {
+                        (None, None)
+                    }
+                };
+                if let (Some(stream_read), Some(mut stream_write)) =
+                    (stream_result, stream_clone_result)
+                {
+                    use std::io::{BufRead, BufReader, Write};
 
-                        let mut reader = BufReader::new(stream_clone);
-                        let mut buf = String::new();
-                        let _ = reader.read_line(&mut buf);
+                    let mut reader = BufReader::new(stream_read);
+                    let mut buf = String::new();
+                    let _ = reader.read_line(&mut buf);
 
-                        if active_scope == "playlist" {
-                            results.push(TrackData {
-                                title: "󱍙 Master Library (All Songs)".to_string(),
-                                artist: "Entire Music Collection".to_string(),
-                                duration: "".to_string(),
-                                file_uri: "master".to_string(),
-                                is_playing: false,
-                                queue_pos: None,
-                                track_count: None,
-                                album: None,
-                            });
+                    if active_scope == "playlist" {
+                        results.push(TrackData {
+                            title: "󱍙 Master Library (All Songs)".to_string(),
+                            artist: "Entire Music Collection".to_string(),
+                            duration: "".to_string(),
+                            file_uri: "master".to_string(),
+                            is_playing: false,
+                            queue_pos: None,
+                            track_count: None,
+                            album: None,
+                        });
 
-                            if stream.write_all(b"lsplaylists\n").is_ok() {
-                                loop {
-                                    buf.clear();
-                                    if reader.read_line(&mut buf).is_err() || buf.is_empty() {
-                                        break;
-                                    }
-                                    let line = buf.trim();
-                                    if line == "OK" || line.starts_with("ACK") {
-                                        break;
-                                    }
+                        if stream_write.write_all(b"lsplaylists\n").is_ok() {
+                            loop {
+                                buf.clear();
+                                if reader.read_line(&mut buf).is_err() || buf.is_empty() {
+                                    break;
+                                }
+                                let line = buf.trim();
+                                if line == "OK" || line.starts_with("ACK") {
+                                    break;
+                                }
 
-                                    if line.starts_with("playlist: ") {
-                                        let pl_name = line[10..].to_string();
-                                        if search_empty
-                                            || pl_name
-                                                .to_lowercase()
-                                                .contains(&query.trim().to_lowercase())
-                                        {
-                                            results.push(TrackData {
-                                                title: pl_name,
-                                                artist: "Saved Playlist".to_string(),
-                                                duration: "".to_string(),
-                                                file_uri: "playlist".to_string(),
-                                                is_playing: false,
-                                                queue_pos: None,
-                                                track_count: None,
-                                                album: None,
-                                            });
-                                        }
+                                if line.starts_with("playlist: ") {
+                                    let pl_name = line[10..].to_string();
+                                    if search_empty
+                                        || pl_name
+                                            .to_lowercase()
+                                            .contains(&query.trim().to_lowercase())
+                                    {
+                                        results.push(TrackData {
+                                            title: pl_name,
+                                            artist: "Saved Playlist".to_string(),
+                                            duration: "".to_string(),
+                                            file_uri: "playlist".to_string(),
+                                            is_playing: false,
+                                            queue_pos: None,
+                                            track_count: None,
+                                            album: None,
+                                        });
                                     }
                                 }
                             }
-                        } else {
-                            let cmd = if search_empty {
-                                if active_scope == "album" {
-                                    "search album \"\"\n".to_string()
-                                } else if active_scope == "title" {
-                                    "search title \"\"\n".to_string()
-                                } else {
-                                    format!(
-                                        "search {} \"{}\"\n",
-                                        active_scope,
-                                        query.replace("\"", "\\\"")
-                                    )
-                                }
+                        }
+                    } else {
+                        let cmd = if search_empty {
+                            if active_scope == "album" {
+                                "search album \"\"\n".to_string()
+                            } else if active_scope == "title" {
+                                "search title \"\"\n".to_string()
                             } else {
                                 format!(
                                     "search {} \"{}\"\n",
                                     active_scope,
                                     query.replace("\"", "\\\"")
                                 )
-                            };
+                            }
+                        } else {
+                            format!(
+                                "search {} \"{}\"\n",
+                                active_scope,
+                                query.replace("\"", "\\\"")
+                            )
+                        };
 
-                            if stream.write_all(cmd.as_bytes()).is_ok() {
-                                let mut current_track: Option<TrackData> = None;
-                                let mut current_album = String::new();
-                                let mut album_map: std::collections::HashMap<String, TrackData> =
-                                    std::collections::HashMap::new();
+                        if stream_write.write_all(cmd.as_bytes()).is_ok() {
+                            let mut current_track: Option<TrackData> = None;
+                            let mut current_album = String::new();
+                            let mut album_map: std::collections::HashMap<String, TrackData> =
+                                std::collections::HashMap::new();
 
-                                loop {
-                                    buf.clear();
-                                    if reader.read_line(&mut buf).is_err() || buf.is_empty() {
-                                        break;
+                            loop {
+                                buf.clear();
+                                if reader.read_line(&mut buf).is_err() || buf.is_empty() {
+                                    break;
+                                }
+                                let line = buf.trim();
+
+                                if line == "OK" || line.starts_with("ACK") {
+                                    if let Some(mut track) = current_track.take() {
+                                        if track.title == "Unknown" {
+                                            track.title = track
+                                                .file_uri
+                                                .split('/')
+                                                .next_back()
+                                                .unwrap_or("Unknown")
+                                                .to_string();
+                                        }
+                                        if active_scope == "album" {
+                                            if !current_album.is_empty() {
+                                                let entry = album_map
+                                                    .entry(current_album.clone())
+                                                    .or_insert(TrackData {
+                                                        title: current_album.clone(),
+                                                        artist: track.artist.clone(),
+                                                        duration: "".to_string(),
+                                                        file_uri: "".to_string(),
+                                                        is_playing: false,
+                                                        queue_pos: None,
+                                                        track_count: Some(0),
+                                                        album: Some(current_album.clone()),
+                                                    });
+                                                entry.track_count =
+                                                    Some(entry.track_count.unwrap() + 1);
+                                            }
+                                        } else {
+                                            results.push(track);
+                                        }
                                     }
-                                    let line = buf.trim();
+                                    break;
+                                }
 
-                                    if line == "OK" || line.starts_with("ACK") {
-                                        if let Some(mut track) = current_track.take() {
-                                            if track.title == "Unknown" {
-                                                track.title = track
-                                                    .file_uri
-                                                    .split('/')
-                                                    .next_back()
-                                                    .unwrap_or("Unknown")
-                                                    .to_string();
+                                if line.starts_with("file: ") {
+                                    if let Some(mut track) = current_track.take() {
+                                        if track.title == "Unknown" {
+                                            track.title = track
+                                                .file_uri
+                                                .split('/')
+                                                .next_back()
+                                                .unwrap_or("Unknown")
+                                                .to_string();
+                                        }
+                                        if active_scope == "album" {
+                                            if !current_album.is_empty() {
+                                                let entry = album_map
+                                                    .entry(current_album.clone())
+                                                    .or_insert(TrackData {
+                                                        title: current_album.clone(),
+                                                        artist: track.artist.clone(),
+                                                        duration: "".to_string(),
+                                                        file_uri: "".to_string(),
+                                                        is_playing: false,
+                                                        queue_pos: None,
+                                                        track_count: Some(0),
+                                                        album: Some(current_album.clone()),
+                                                    });
+                                                entry.track_count =
+                                                    Some(entry.track_count.unwrap() + 1);
                                             }
-                                            if active_scope == "album" {
-                                                if !current_album.is_empty() {
-                                                    let entry = album_map
-                                                        .entry(current_album.clone())
-                                                        .or_insert(TrackData {
-                                                            title: current_album.clone(),
-                                                            artist: track.artist.clone(),
-                                                            duration: "".to_string(),
-                                                            file_uri: "".to_string(),
-                                                            is_playing: false,
-                                                            queue_pos: None,
-                                                            track_count: Some(0),
-                                                            album: Some(current_album.clone()),
-                                                        });
-                                                    entry.track_count =
-                                                        Some(entry.track_count.unwrap() + 1);
-                                                }
-                                            } else {
-                                                results.push(track);
+                                        } else {
+                                            results.push(track);
+                                            if !search_empty && results.len() >= 40 {
+                                                break;
                                             }
                                         }
-                                        break;
                                     }
-
-                                    if line.starts_with("file: ") {
-                                        if let Some(mut track) = current_track.take() {
-                                            if track.title == "Unknown" {
-                                                track.title = track
-                                                    .file_uri
-                                                    .split('/')
-                                                    .next_back()
-                                                    .unwrap_or("Unknown")
-                                                    .to_string();
-                                            }
-                                            if active_scope == "album" {
-                                                if !current_album.is_empty() {
-                                                    let entry = album_map
-                                                        .entry(current_album.clone())
-                                                        .or_insert(TrackData {
-                                                            title: current_album.clone(),
-                                                            artist: track.artist.clone(),
-                                                            duration: "".to_string(),
-                                                            file_uri: "".to_string(),
-                                                            is_playing: false,
-                                                            queue_pos: None,
-                                                            track_count: Some(0),
-                                                            album: Some(current_album.clone()),
-                                                        });
-                                                    entry.track_count =
-                                                        Some(entry.track_count.unwrap() + 1);
-                                                }
-                                            } else {
-                                                results.push(track);
-                                                if !search_empty && results.len() >= 40 {
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        current_album = String::new();
-                                        current_track = Some(TrackData {
-                                            title: "Unknown".to_string(),
-                                            artist: "Unknown Artist".to_string(),
-                                            duration: "0:00".to_string(),
-                                            file_uri: line[6..].to_string(),
-                                            is_playing: false,
-                                            queue_pos: None,
-                                            track_count: None,
-                                            album: None,
-                                        });
-                                    } else if line.starts_with("Title: ") {
-                                        if let Some(track) = current_track.as_mut() {
-                                            track.title = line[7..].to_string();
-                                        }
-                                    } else if line.starts_with("Artist: ") {
-                                        if let Some(track) = current_track.as_mut() {
-                                            track.artist = line[8..].to_string();
-                                        }
-                                    } else if line.starts_with("Album: ") {
-                                        current_album = line[7..].to_string();
-                                        if let Some(track) = current_track.as_mut() {
-                                            track.album = Some(current_album.clone());
-                                        }
-                                    } else if line.starts_with("Time: ") {
-                                        if let Some(track) = current_track.as_mut() {
-                                            if let Ok(secs) = line[6..].parse::<u32>() {
-                                                track.duration =
-                                                    format!("{}:{:02}", secs / 60, secs % 60);
-                                            }
+                                    current_album = String::new();
+                                    current_track = Some(TrackData {
+                                        title: "Unknown".to_string(),
+                                        artist: "Unknown Artist".to_string(),
+                                        duration: "0:00".to_string(),
+                                        file_uri: line[6..].to_string(),
+                                        is_playing: false,
+                                        queue_pos: None,
+                                        track_count: None,
+                                        album: None,
+                                    });
+                                } else if line.starts_with("Title: ") {
+                                    if let Some(track) = current_track.as_mut() {
+                                        track.title = line[7..].to_string();
+                                    }
+                                } else if line.starts_with("Artist: ") {
+                                    if let Some(track) = current_track.as_mut() {
+                                        track.artist = line[8..].to_string();
+                                    }
+                                } else if line.starts_with("Album: ") {
+                                    current_album = line[7..].to_string();
+                                    if let Some(track) = current_track.as_mut() {
+                                        track.album = Some(current_album.clone());
+                                    }
+                                } else if line.starts_with("Time: ") {
+                                    if let Some(track) = current_track.as_mut() {
+                                        if let Ok(secs) = line[6..].parse::<u32>() {
+                                            track.duration =
+                                                format!("{}:{:02}", secs / 60, secs % 60);
                                         }
                                     }
                                 }
+                            }
 
-                                if active_scope == "album" {
-                                    let mut albums: Vec<TrackData> =
-                                        album_map.into_values().collect();
-                                    albums.sort_by(|a, b| a.title.cmp(&b.title));
-                                    if search_empty {
-                                        albums.truncate(30);
-                                    }
-                                    results.extend(albums);
+                            if active_scope == "album" {
+                                let mut albums: Vec<TrackData> = album_map.into_values().collect();
+                                albums.sort_by(|a, b| a.title.cmp(&b.title));
+                                if search_empty {
+                                    albums.truncate(30);
                                 }
+                                results.extend(albums);
+                            }
 
-                                if active_scope == "title" && search_empty {
-                                    results.reverse();
-                                    results.truncate(30);
-                                }
+                            if active_scope == "title" && search_empty {
+                                results.reverse();
+                                results.truncate(30);
                             }
                         }
                     }
