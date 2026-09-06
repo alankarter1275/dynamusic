@@ -25,6 +25,8 @@ pub struct AppWidgets {
 
     pub art_volume_overlay: Overlay,
     pub large_art_stack: Stack,
+    pub art_box_a: Box,
+    pub art_box_b: Box,
     pub art_provider_a: CssProvider,
     pub art_provider_b: CssProvider,
     pub volume_ring_area: DrawingArea,
@@ -415,6 +417,8 @@ pub fn build(app: &Application) -> AppWidgets {
         paused_vis_area,
         art_volume_overlay,
         large_art_stack,
+        art_box_a,
+        art_box_b,
         art_provider_a,
         art_provider_b,
         volume_ring_area,

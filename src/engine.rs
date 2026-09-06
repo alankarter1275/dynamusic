@@ -525,10 +525,10 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
 // --- MPD UI SYNC ---
     let large_art_stack_receiver = widgets.large_art_stack.clone();
+    let art_box_a_receiver = widgets.art_box_a.clone();
+    let art_box_b_receiver = widgets.art_box_b.clone();
     let art_provider_a_mpd = widgets.art_provider_a.clone();
     let art_provider_b_mpd = widgets.art_provider_b.clone();
-
-    // FIX: Grab a reference to the main window to force graphical refreshes
     let window_for_art = widgets.window.clone();
 
     gtk4::glib::spawn_future_local(async move {
@@ -537,17 +537,22 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 let css = format!("#dynamic-art-box-{} {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", if target_is_b {"b"} else {"a"}, path);
                 if target_is_b {
                     art_provider_b_mpd.load_from_data(css.as_str());
+                    art_box_b_receiver.queue_draw();
                     large_art_stack_receiver.set_visible_child_name("art_b");
                 } else {
                     art_provider_a_mpd.load_from_data(css.as_str());
+                    art_box_a_receiver.queue_draw();
                     large_art_stack_receiver.set_visible_child_name("art_a");
                 }
+                art_box_a_receiver.queue_draw();
+                art_box_b_receiver.queue_draw();
                 large_art_stack_receiver.queue_draw();
+                window_for_art.queue_allocate();
 
                 let w1 = window_for_art.clone();
                 let w2 = window_for_art.clone();
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || w1.queue_allocate());
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || w2.queue_allocate());
+                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || w2.queue_allocate());
 
             } else {
                 large_art_stack_receiver.set_visible_child_name("fallback");
@@ -729,6 +734,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         if s_open.is_expanded.get() || s_open.is_animating.get() { return; }
         gesture.set_state(gtk4::EventSequenceState::Claimed);
         s_open.is_expanded.set(true); s_open.is_animating.set(true);
+        g_w.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
+        g_w.window.present();
         g_w.morph_box.remove_css_class("music-playing");
         g_w.view_stack.set_visible_child_name(if s_open.current_mpd_state.get() == MpdState::Stopped { "queue_page" } else { "player_page" });
         g_w.idle_view.add_css_class("hide-mini"); g_w.playing_view.add_css_class("hide-mini"); g_w.paused_view.add_css_class("hide-mini");
@@ -738,6 +745,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             win_c.set_visible(false); win_c.set_anchor(Edge::Bottom, true); win_c.set_anchor(Edge::Left, true); win_c.set_anchor(Edge::Right, true);
             gtk4::glib::idle_add_local_once(move || {
                 win_c.queue_allocate(); win_c.set_visible(true); box_c.add_css_class("expanded");
+                win_c.present();
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || main_c.remove_css_class("ui-hide"));
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(260), move || s_open_c.is_animating.set(false));
             });
@@ -755,6 +763,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         if let Some(widget) = gesture.widget() { if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) { if picked == ignore_box || picked.is_ancestor(&ignore_box) { return; } } }
         gesture.set_state(gtk4::EventSequenceState::Claimed);
         s_close.is_expanded.set(false); s_close.is_animating.set(true);
+        g_w_close.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
 
         g_w_close.idle_view.remove_css_class("hide-mini"); g_w_close.idle_view.add_css_class("show-mini-prep");
         g_w_close.playing_view.remove_css_class("hide-mini"); g_w_close.playing_view.add_css_class("show-mini-prep");
@@ -788,6 +797,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         if keyval == gtk4::gdk::Key::Escape {
             if s_key.is_expanded.get() && !s_key.is_animating.get() {
                 s_key.is_expanded.set(false); s_key.is_animating.set(true);
+                w_key.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
                 w_key.idle_view.remove_css_class("hide-mini"); w_key.idle_view.add_css_class("show-mini-prep");
                 w_key.playing_view.remove_css_class("hide-mini"); w_key.playing_view.add_css_class("show-mini-prep");
                 w_key.paused_view.remove_css_class("hide-mini"); w_key.paused_view.add_css_class("show-mini-prep");
@@ -833,6 +843,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
             if s_sig.is_expanded.get() {
                 s_sig.is_expanded.set(false); s_sig.is_animating.set(true);
+                w_sig.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
                 w_sig.idle_view.remove_css_class("hide-mini"); w_sig.idle_view.add_css_class("show-mini-prep");
                 w_sig.playing_view.remove_css_class("hide-mini"); w_sig.playing_view.add_css_class("show-mini-prep");
                 w_sig.paused_view.remove_css_class("hide-mini"); w_sig.paused_view.add_css_class("show-mini-prep");
@@ -846,6 +857,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                 });
             } else {
                 s_sig.is_expanded.set(true); s_sig.is_animating.set(true);
+                w_sig.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
+                w_sig.window.present();
                 w_sig.morph_box.remove_css_class("music-playing");
                 w_sig.view_stack.set_visible_child_name(if s_sig.current_mpd_state.get() == MpdState::Stopped { "queue_page" } else { "player_page" });
                 w_sig.idle_view.add_css_class("hide-mini"); w_sig.playing_view.add_css_class("hide-mini"); w_sig.paused_view.add_css_class("hide-mini");
@@ -855,6 +868,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                     win_c.set_visible(false); win_c.set_anchor(Edge::Bottom, true); win_c.set_anchor(Edge::Left, true); win_c.set_anchor(Edge::Right, true);
                     gtk4::glib::idle_add_local_once(move || {
                         win_c.queue_allocate(); win_c.set_visible(true); box_c.add_css_class("expanded");
+                        win_c.present();
                         gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || main_c.remove_css_class("ui-hide"));
                         gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(260), move || s_open_c.is_animating.set(false));
                     });
