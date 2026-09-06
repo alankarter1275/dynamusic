@@ -1044,14 +1044,40 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         } else { false };
 
         if !cava_spawned {
-            let mut phase = 0.0f64;
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                phase += 0.15;
-                if let Ok(mut t) = bar_targets.lock() {
-                    for i in 0..8 {
-                        let wave = ((phase + (i as f64 * 0.7)).sin() * 0.5 + 0.5) * 8.0 + 4.0;
-                        t[i] = wave;
+            if let Ok(mut child) = std::process::Command::new("parec")
+                .args(["--channels=1", "--rate=44100", "--format=s16le"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+            {
+                if let Some(mut stdout) = child.stdout.take() {
+                    use std::io::Read;
+                    let mut pcm_buf = [0u8; 1024];
+                    let center_freqs: [f64; 8] = [70.0, 160.0, 380.0, 850.0, 1800.0, 3800.0, 7500.0, 13000.0];
+                    let angles: Vec<f64> = center_freqs.iter().map(|f| 2.0 * std::f64::consts::PI * f / 44100.0).collect();
+
+                    while stdout.read_exact(&mut pcm_buf).is_ok() {
+                        let mut re = [0.0f64; 8];
+                        let mut im = [0.0f64; 8];
+                        let mut samples_count = 0;
+
+                        for chunk in pcm_buf.chunks_exact(2) {
+                            let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
+                            let n = samples_count as f64;
+                            samples_count += 1;
+                            for i in 0..8 {
+                                let angle = n * angles[i];
+                                re[i] += sample * angle.cos();
+                                im[i] += sample * angle.sin();
+                            }
+                        }
+
+                        if let Ok(mut t) = bar_targets.lock() {
+                            for i in 0..8 {
+                                let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() / (samples_count as f64 * 0.5);
+                                let bar_val = (mag * 60.0).clamp(0.0, 12.0) + 3.0;
+                                t[i] += (bar_val - t[i]) * 0.6;
+                            }
+                        }
                     }
                 }
             }

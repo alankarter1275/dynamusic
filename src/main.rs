@@ -11,6 +11,10 @@ use gtk4::Application;
 use std::rc::Rc;
 
 fn main() {
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        std::env::set_var("GSK_RENDERER", "cairo");
+    }
+
     let app = Application::builder()
         .application_id("com.kunalsingh.dynamicisland")
         .build();

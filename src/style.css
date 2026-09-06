@@ -133,6 +133,7 @@ window { background: transparent; }
 .btn-toggle.active { color: #61afef; }
 
 .album-art-bg { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; }
+.album-art-container { border-radius: 50%; min-width: 180px; min-height: 180px; }
 .album-art-pic { border-radius: 50%; min-width: 180px; min-height: 180px; }
 .album-art-icon { font-family: "JetBrainsMono Nerd Font Propo", sans-serif; font-size: 90px; color: #61afef; }
 

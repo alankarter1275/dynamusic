@@ -225,6 +225,14 @@ pub fn build(app: &Application) -> AppWidgets {
     art_pic_a.set_halign(Align::Center);
     art_pic_a.set_valign(Align::Center);
 
+    let art_box_a = Box::new(Orientation::Vertical, 0);
+    art_box_a.set_size_request(180, 180);
+    art_box_a.set_overflow(gtk4::Overflow::Hidden);
+    art_box_a.add_css_class("album-art-container");
+    art_box_a.set_halign(Align::Center);
+    art_box_a.set_valign(Align::Center);
+    art_box_a.append(&art_pic_a);
+
     let art_pic_b = Picture::new();
     art_pic_b.set_size_request(180, 180);
     art_pic_b.set_content_fit(gtk4::ContentFit::Cover);
@@ -232,9 +240,17 @@ pub fn build(app: &Application) -> AppWidgets {
     art_pic_b.set_halign(Align::Center);
     art_pic_b.set_valign(Align::Center);
 
+    let art_box_b = Box::new(Orientation::Vertical, 0);
+    art_box_b.set_size_request(180, 180);
+    art_box_b.set_overflow(gtk4::Overflow::Hidden);
+    art_box_b.add_css_class("album-art-container");
+    art_box_b.set_halign(Align::Center);
+    art_box_b.set_valign(Align::Center);
+    art_box_b.append(&art_pic_b);
+
     large_art_stack.add_named(&art_bg_large, Some("fallback"));
-    large_art_stack.add_named(&art_pic_a, Some("art_a"));
-    large_art_stack.add_named(&art_pic_b, Some("art_b"));
+    large_art_stack.add_named(&art_box_a, Some("art_a"));
+    large_art_stack.add_named(&art_box_b, Some("art_b"));
     large_art_stack.set_visible_child_name("fallback");
 
     art_volume_overlay.set_child(Some(&large_art_stack));
@@ -336,6 +352,7 @@ pub fn build(app: &Application) -> AppWidgets {
     controls_box.append(&btn_play);
     controls_box.append(&btn_next);
     controls_box.append(&btn_repeat);
+    controls_box.set_margin_bottom(24);
 
     player_box.append(&art_volume_overlay);
     player_box.append(&text_box);
