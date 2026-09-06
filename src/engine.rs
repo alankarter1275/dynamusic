@@ -787,7 +787,7 @@ pub fn start(
 
                         let mw = mpd_w.clone();
                         gtk4::glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(80),
+                            std::time::Duration::from_millis(150),
                             move || {
                                 // Beat 2: Pill snaps down from 180px to 27px
                                 mw.morph_box.remove_css_class("music-playing");
@@ -797,7 +797,7 @@ pub fn start(
 
                                 let mw2 = mw.clone();
                                 gtk4::glib::timeout_add_local_once(
-                                    std::time::Duration::from_millis(150),
+                                    std::time::Duration::from_millis(220),
                                     move || {
                                         // Beat 3: Arch logo springs/blooms outward!
                                         mw2.idle_view.remove_css_class("show-mini-prep");
@@ -885,7 +885,7 @@ pub fn start(
 
                         let mw = mpd_w.clone();
                         gtk4::glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(70),
+                            std::time::Duration::from_millis(140),
                             move || {
                                 // Beat 2: Pill stretches horizontally to 180px
                                 mw.content_stack.set_visible_child_name(target_child);
@@ -893,7 +893,7 @@ pub fn start(
 
                                 let mw2 = mw.clone();
                                 gtk4::glib::timeout_add_local_once(
-                                    std::time::Duration::from_millis(130),
+                                    std::time::Duration::from_millis(200),
                                     move || {
                                         // Beat 3: Title and visualizer slide outward into place
                                         mw2.playing_view.remove_css_class("show-mini-prep");
