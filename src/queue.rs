@@ -497,8 +497,13 @@ impl QueuePanel {
         });
 
         let click_gesture = gtk4::GestureClick::new();
-        let row_click_clone = row.clone();
-        click_gesture.connect_released(move |_, _, _, _| { row_click_clone.activate(); });
+        click_gesture.connect_released(move |gesture, _, _, _| {
+            if let Some(widget) = gesture.widget() {
+                if let Ok(r) = widget.downcast::<ListBoxRow>() {
+                    r.activate();
+                }
+            }
+        });
         row.add_controller(click_gesture);
 
         if is_search {

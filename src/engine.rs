@@ -477,7 +477,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             s_clock.cairo_anim_phase.set(s_clock.cairo_anim_phase.get() - dt * 4.0 * (current_amp / 3.5).clamp(0.2, 1.0));
         }
 
-        widget.queue_draw();
+        if s_clock.is_expanded.get() {
+            widget.queue_draw();
+        }
 
         let current_sec = s_clock.cairo_visual_curr.get().floor() as i32;
         if current_sec != last_sec.get() {
@@ -489,8 +491,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
 // --- MPD UI SYNC ---
     let large_art_stack_receiver = widgets.large_art_stack.clone();
-    let art_provider_a_mpd = widgets.art_provider_a.clone();
-    let art_provider_b_mpd = widgets.art_provider_b.clone();
+    let art_pic_a_mpd = widgets.art_pic_a.clone();
+    let art_pic_b_mpd = widgets.art_pic_b.clone();
 
     // FIX: Grab a reference to the main window to force graphical refreshes
     let window_for_art = widgets.window.clone();
@@ -498,20 +500,16 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     gtk4::glib::spawn_future_local(async move {
         while let Ok((success, path, target_is_b)) = art_receiver.recv().await {
             if success {
-                let css = format!("#dynamic-art-box-{} {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", if target_is_b {"b"} else {"a"}, path);
                 if target_is_b {
-                    art_provider_b_mpd.load_from_data(css.as_str());
+                    art_pic_b_mpd.set_filename(Some(&path));
                     large_art_stack_receiver.set_visible_child_name("art_b");
                 } else {
-                    art_provider_a_mpd.load_from_data(css.as_str());
+                    art_pic_a_mpd.set_filename(Some(&path));
                     large_art_stack_receiver.set_visible_child_name("art_a");
                 }
                 large_art_stack_receiver.queue_draw();
 
                 // FIX: GTK4 Nested Stack Transition Bug
-                // Forces the window to recalculate its layout right after the CSS applies,
-                // and again after the transition completes. This automatically replicates
-                // your manual "close and reopen" fix so the art never gets stuck blank!
                 let w1 = window_for_art.clone();
                 let w2 = window_for_art.clone();
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || w1.queue_allocate());
@@ -1017,16 +1015,43 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     backend::start_idle_watcher(mpd_sender);
 
     std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
+        let input_config = if std::path::Path::new("/tmp/mpd.fifo").exists() {
+            "[input]\nmethod = fifo\nsource = /tmp/mpd.fifo\n"
+        } else {
+            "[input]\nmethod = pipewire\n"
+        };
+
         let config_path = "/tmp/dynamic_island_cava.conf";
-        let config_content = "[general]\nbars = 8\nframerate = 60\n[input]\nmethod = fifo\nsource = /tmp/mpd.fifo\n[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = binary\nbit_format = 16bit\nchannels = mono\n[smoothing]\nmonstercat = 1\nintegral = 90\ngravity = 100\nnoise_reduction = 85\n";
-        let _ = std::fs::write(config_path, config_content);
-        if let Ok(mut child) = std::process::Command::new("cava").arg("-p").arg(config_path).stdout(std::process::Stdio::piped()).spawn() {
+        let config_content = format!(
+            "[general]\nbars = 8\nframerate = 60\n{}\n[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = binary\nbit_format = 16bit\nchannels = mono\n[smoothing]\nmonstercat = 1\nintegral = 90\ngravity = 100\nnoise_reduction = 85\n",
+            input_config
+        );
+        let _ = std::fs::write(config_path, &config_content);
+
+        let cava_spawned = if let Ok(mut child) = std::process::Command::new("cava").arg("-p").arg(config_path).stdout(std::process::Stdio::piped()).spawn() {
             if let Some(mut stdout) = child.stdout.take() {
                 let mut buffer = [0u8; 16];
                 use std::io::Read;
+                let mut read_ok = false;
                 while stdout.read_exact(&mut buffer).is_ok() {
+                    read_ok = true;
                     if let Ok(mut t) = bar_targets.lock() {
                         for i in 0..8 { t[i] = (u16::from_ne_bytes([buffer[i * 2], buffer[i * 2 + 1]]) as f64 / 4500.0) + 3.0; }
+                    }
+                }
+                read_ok
+            } else { false }
+        } else { false };
+
+        if !cava_spawned {
+            let mut phase = 0.0f64;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                phase += 0.15;
+                if let Ok(mut t) = bar_targets.lock() {
+                    for i in 0..8 {
+                        let wave = ((phase + (i as f64 * 0.7)).sin() * 0.5 + 0.5) * 8.0 + 4.0;
+                        t[i] = wave;
                     }
                 }
             }
