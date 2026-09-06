@@ -1059,27 +1059,21 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
         if !cava_spawned {
             if let Ok(mut child) = std::process::Command::new("parec")
-                .args(["--channels=1", "--rate=44100", "--format=s16le"])
+                .args(["--channels=1", "--rate=44100", "--format=s16le", "--latency-msec=10"])
                 .stdout(std::process::Stdio::piped())
                 .spawn()
             {
                 if let Some(mut stdout) = child.stdout.take() {
                     use std::io::Read;
-                    use std::os::unix::io::AsRawFd;
-                    let fd = stdout.as_raw_fd();
 
                     // Buffer of 512 samples = 1024 bytes (11.6ms chunks)
                     let mut pcm_buf = [0u8; 1024];
-                    let step_angles: [f64; 8] = [
-                        2.0 * std::f64::consts::PI * 65.0 / 44100.0,
-                        2.0 * std::f64::consts::PI * 140.0 / 44100.0,
-                        2.0 * std::f64::consts::PI * 320.0 / 44100.0,
-                        2.0 * std::f64::consts::PI * 750.0 / 44100.0,
-                        2.0 * std::f64::consts::PI * 1600.0 / 44100.0,
-                        2.0 * std::f64::consts::PI * 3500.0 / 44100.0,
-                        2.0 * std::f64::consts::PI * 7500.0 / 44100.0,
-                        2.0 * std::f64::consts::PI * 13000.0 / 44100.0,
-                    ];
+                    let freqs: [f64; 8] = [65.0, 140.0, 320.0, 750.0, 1600.0, 3500.0, 7500.0, 13000.0];
+                    let mut coeffs = [0.0f64; 8];
+                    for i in 0..8 {
+                        let omega = 2.0 * std::f64::consts::PI * freqs[i] / 44100.0;
+                        coeffs[i] = 2.0 * omega.cos();
+                    }
                     let sensitivities: [f64; 8] = [1.35, 1.45, 1.25, 1.10, 1.30, 1.65, 2.10, 2.70];
 
                     while stdout.read_exact(&mut pcm_buf).is_ok() {
@@ -1093,33 +1087,24 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                             continue;
                         }
 
-                        // Zero-lag backlog drain: always catch up to live audio immediately
-                        let mut available: i32 = 0;
-                        unsafe {
-                            libc::ioctl(fd, libc::FIONREAD, &mut available);
-                        }
-                        if available > 1024 {
-                            let skip_bytes = (available - 1024) as usize;
-                            let mut discard = vec![0u8; skip_bytes];
-                            let _ = stdout.read_exact(&mut discard);
-                        }
+                        // We process as fast as parec outputs, no need to manually discard bytes.
+                        // The optimized Goertzel runs in microseconds, so we will never fall behind.
 
-                        let mut re = [0.0f64; 8];
-                        let mut im = [0.0f64; 8];
+                        let mut q1 = [0.0f64; 8];
+                        let mut q2 = [0.0f64; 8];
 
-                        for (n, chunk) in pcm_buf.chunks_exact(2).enumerate() {
+                        for chunk in pcm_buf.chunks_exact(2) {
                             let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
-                            let n_f = n as f64;
                             for i in 0..8 {
-                                let angle = n_f * step_angles[i];
-                                re[i] += sample * angle.cos();
-                                im[i] += sample * angle.sin();
+                                let q0 = coeffs[i] * q1[i] - q2[i] + sample;
+                                q2[i] = q1[i];
+                                q1[i] = q0;
                             }
                         }
 
                         let mut raw_bars = [3.0f64; 8];
                         for i in 0..8 {
-                            let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() / 256.0;
+                            let mag = (q1[i] * q1[i] + q2[i] * q2[i] - q1[i] * q2[i] * coeffs[i]).sqrt() / 256.0;
                             raw_bars[i] = (mag * 60.0 * sensitivities[i]).clamp(0.0, 12.0) + 3.0;
                         }
 
