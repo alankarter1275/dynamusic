@@ -261,19 +261,39 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let drag_seek = GestureDrag::new();
 
     let s_click_p = state.clone();
-    click_seek.connect_pressed(move |gesture, _, x, _| {
-        s_click_p.cairo_dragging.set(true);
-        s_click_p.cairo_manual_seek.set(true);
+    let cmd_seek_pressed = cmd_tx.clone();
+    click_seek.connect_pressed(move |gesture, n_press, x, _| {
         if let Some(w) = gesture.widget() {
-            let pct = ((x - 9.0) / (w.allocated_width() as f64 - 18.0).max(1.0)).clamp(0.0, 1.0);
+            let width = w.allocated_width() as f64;
+            const THUMB_RADIUS: f64 = 7.0;
+            let padding = THUMB_RADIUS + 2.0;
+            let drawable_width = (width - padding * 2.0).max(1.0);
+            let pct = (s_click_p.cairo_visual_curr.get() / s_click_p.cairo_total.get().max(0.1)).clamp(0.0, 1.0);
+            let current_pos = padding + drawable_width * pct;
+
+            // Double-click on the circular indicator (thumb) to restart track
+            if n_press == 2 && (x - current_pos).abs() <= 20.0 {
+                s_click_p.cairo_manual_seek.set(false);
+                s_click_p.cairo_current.set(0.0);
+                s_click_p.cairo_rewind_speed.set(s_click_p.cairo_visual_curr.get() / 0.30);
+                let _ = cmd_seek_pressed.send_blocking(BackendCommand::Seek(0.0));
+                return;
+            }
+
+            s_click_p.cairo_dragging.set(true);
+            s_click_p.cairo_manual_seek.set(true);
+            let pct = ((x - 9.0) / (width - 18.0).max(1.0)).clamp(0.0, 1.0);
             s_click_p.cairo_current.set(pct * s_click_p.cairo_total.get());
         }
     });
 
     let s_click_r = state.clone();
     let cmd_seek = cmd_tx.clone();
-    click_seek.connect_released(move |gesture, _, x, _| {
+    click_seek.connect_released(move |gesture, n_press, x, _| {
         s_click_r.cairo_dragging.set(false);
+        if n_press == 2 {
+            return;
+        }
         s_click_r.last_seek_time.set(gtk4::glib::monotonic_time() as f64 / 1_000_000.0);
         if let Some(w) = gesture.widget() {
             let pct = ((x - 9.0) / (w.allocated_width() as f64 - 18.0).max(1.0)).clamp(0.0, 1.0);
@@ -312,12 +332,12 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             s_play.current_mpd_state.set(MpdState::Paused);
             s_play.anim_playing.set(false);
             is_mpd_playing_play.store(false, std::sync::atomic::Ordering::Relaxed);
-            btn_play_opt.set_label("");
+            btn_play_opt.set_label("󰐊");
         } else {
             s_play.current_mpd_state.set(MpdState::Playing);
             s_play.anim_playing.set(true);
             is_mpd_playing_play.store(true, std::sync::atomic::Ordering::Relaxed);
-            btn_play_opt.set_label("");
+            btn_play_opt.set_label("󰏤");
         }
         let _ = tx_play.send_blocking(BackendCommand::TogglePlay);
     });
@@ -643,7 +663,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                     mpd_w.morph_box.remove_css_class("music-playing");
                 }
                 MpdState::Playing | MpdState::Paused => {
-                    mpd_w.btn_play.set_label(if data.state == MpdState::Playing { "" } else { "" });
+                    mpd_w.btn_play.set_label(if data.state == MpdState::Playing { "󰏤" } else { "󰐊" });
                     if data.random { mpd_w.btn_shuffle.add_css_class("active"); mpd_w.shuffle_stack.set_visible_child_name("on"); } else { mpd_w.btn_shuffle.remove_css_class("active"); mpd_w.shuffle_stack.set_visible_child_name("off"); }
                     if data.single { mpd_w.btn_repeat.add_css_class("active"); mpd_w.repeat_stack.set_visible_child_name("on"); } else { mpd_w.btn_repeat.remove_css_class("active"); mpd_w.repeat_stack.set_visible_child_name("off"); }
 

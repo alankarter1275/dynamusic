@@ -289,6 +289,7 @@ pub fn build(app: &Application) -> AppWidgets {
     progress_area.set_size_request(-1, 24);
     progress_area.set_hexpand(true);
     progress_area.set_valign(Align::Center);
+    progress_area.set_tooltip_text(Some("Click to seek • Double-click indicator to restart"));
 
     let progress_box = Box::new(Orientation::Horizontal, 8);
     progress_box.set_halign(Align::Fill);
@@ -306,39 +307,47 @@ pub fn build(app: &Application) -> AppWidgets {
     btn_shuffle.add_css_class("btn-toggle");
     btn_shuffle.set_valign(Align::Center);
     btn_shuffle.set_can_focus(false);
+    btn_shuffle.set_tooltip_text(Some("Toggle Shuffle"));
 
     let shuffle_stack = Stack::new();
     shuffle_stack.set_transition_type(StackTransitionType::Crossfade);
     let lbl_shuffle_off = Label::new(Some("󰒞"));
     lbl_shuffle_off.add_css_class("shuffle-off-icon");
+    let lbl_shuffle_on = Label::new(Some("󰒏"));
     shuffle_stack.add_named(&lbl_shuffle_off, Some("off"));
-    shuffle_stack.add_named(&Label::new(Some("")), Some("on"));
+    shuffle_stack.add_named(&lbl_shuffle_on, Some("on"));
     btn_shuffle.set_child(Some(&shuffle_stack));
 
-    let btn_prev = Button::with_label("");
+    let btn_prev = Button::with_label("󰒮");
     btn_prev.add_css_class("btn-skip");
     btn_prev.set_valign(Align::Center);
     btn_prev.set_can_focus(false);
+    btn_prev.set_tooltip_text(Some("Previous Track"));
 
-    let btn_play = Button::with_label("");
+    let btn_play = Button::with_label("󰐊");
     btn_play.add_css_class("btn-play");
     btn_play.set_valign(Align::Center);
     btn_play.set_can_focus(false);
+    btn_play.set_tooltip_text(Some("Play / Pause"));
 
-    let btn_next = Button::with_label("");
+    let btn_next = Button::with_label("󰒭");
     btn_next.add_css_class("btn-skip");
     btn_next.set_valign(Align::Center);
     btn_next.set_can_focus(false);
+    btn_next.set_tooltip_text(Some("Next Track"));
 
     let btn_repeat = Button::new();
     btn_repeat.add_css_class("btn-toggle");
     btn_repeat.set_valign(Align::Center);
     btn_repeat.set_can_focus(false);
+    btn_repeat.set_tooltip_text(Some("Toggle Repeat"));
 
     let repeat_stack = Stack::new();
     repeat_stack.set_transition_type(StackTransitionType::Crossfade);
-    repeat_stack.add_named(&Label::new(Some("󰑖")), Some("off"));
-    repeat_stack.add_named(&Label::new(Some("󰑘")), Some("on"));
+    let lbl_repeat_off = Label::new(Some("󰑗"));
+    let lbl_repeat_on = Label::new(Some("󰑖"));
+    repeat_stack.add_named(&lbl_repeat_off, Some("off"));
+    repeat_stack.add_named(&lbl_repeat_on, Some("on"));
     btn_repeat.set_child(Some(&repeat_stack));
 
     controls_box.append(&btn_shuffle);
@@ -362,9 +371,10 @@ pub fn build(app: &Application) -> AppWidgets {
     queue_btn_container.set_margin_top(12);
     queue_btn_container.set_margin_end(12);
 
-    let queue_btn = Button::with_label("");
+    let queue_btn = Button::with_label("󰓄");
     queue_btn.set_css_classes(&["queue-circle-btn"]);
     queue_btn.set_can_focus(false);
+    queue_btn.set_tooltip_text(Some("Open Queue & Search"));
     queue_btn_container.append(&queue_btn);
     player_overlay.add_overlay(&queue_btn_container);
 

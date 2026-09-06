@@ -56,6 +56,7 @@ impl QueuePanel {
         let btn_back = Button::with_label("󰁍 Back");
         btn_back.add_css_class("queue-btn");
         btn_back.set_can_focus(false);
+        btn_back.set_tooltip_text(Some("Back to Player"));
 
         let search_wrapper = Box::new(Orientation::Horizontal, 4);
         search_wrapper.add_css_class("queue-search-wrapper");
@@ -87,6 +88,7 @@ impl QueuePanel {
         let btn_rmpc = Button::with_label("󰎆 rmpc");
         btn_rmpc.add_css_class("queue-btn");
         btn_rmpc.set_can_focus(false);
+        btn_rmpc.set_tooltip_text(Some("Open rmpc Terminal Client"));
 
         header.append(&btn_back);
         header.append(&search_overlay);
