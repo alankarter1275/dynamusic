@@ -400,7 +400,6 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
     let last_sec = Rc::new(Cell::new(-1));
     let last_time = Rc::new(Cell::new(0.0f64));
-    let fall_speeds = Rc::new(RefCell::new([0.0f64; 8]));
 
     anim_area.add_tick_callback(move |widget, frame_clock| {
         let current_time = frame_clock.frame_time() as f64 / 1_000_000.0;
@@ -410,21 +409,17 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         let mpd_state = s_clock.current_mpd_state.get();
         let mut current_bars = s_clock.visualizer_current.borrow_mut();
         let targets = *main_bar_targets.lock().unwrap();
-        let mut falls = *fall_speeds.borrow();
 
         for i in 0..8 {
             let target = if mpd_state == MpdState::Playing { targets[i] } else { 3.0 };
             if target > current_bars[i] {
-                // Instant attack (punchy response to beats)
-                current_bars[i] += (target - current_bars[i]) * (dt * 38.0).clamp(0.0, 1.0);
-                falls[i] = 0.0;
+                // Instant attack (fast punchy response to beats)
+                current_bars[i] += (target - current_bars[i]) * 0.70;
             } else {
-                // Smooth gravity acceleration downwards
-                falls[i] += 42.0 * dt;
-                current_bars[i] = (current_bars[i] - falls[i] * dt).max(target).max(3.0);
+                // Smooth exponential decay (natural audio meter falloff)
+                current_bars[i] = (current_bars[i] * 0.88).max(target).max(3.0);
             }
         }
-        *fall_speeds.borrow_mut() = falls;
 
         if mpd_state == MpdState::Playing {
             main_playing_vis.queue_draw();
@@ -1070,32 +1065,53 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             {
                 if let Some(mut stdout) = child.stdout.take() {
                     use std::io::Read;
-                    let mut pcm_buf = [0u8; 2048];
-                    let center_freqs: [f64; 8] = [60.0, 140.0, 320.0, 750.0, 1600.0, 3500.0, 7500.0, 13000.0];
+                    use std::os::unix::io::AsRawFd;
+                    let fd = stdout.as_raw_fd();
+
+                    // Buffer of 512 samples = 1024 bytes (11.6ms chunks)
+                    let mut pcm_buf = [0u8; 1024];
+                    let step_angles: [f64; 8] = [
+                        2.0 * std::f64::consts::PI * 65.0 / 44100.0,
+                        2.0 * std::f64::consts::PI * 140.0 / 44100.0,
+                        2.0 * std::f64::consts::PI * 320.0 / 44100.0,
+                        2.0 * std::f64::consts::PI * 750.0 / 44100.0,
+                        2.0 * std::f64::consts::PI * 1600.0 / 44100.0,
+                        2.0 * std::f64::consts::PI * 3500.0 / 44100.0,
+                        2.0 * std::f64::consts::PI * 7500.0 / 44100.0,
+                        2.0 * std::f64::consts::PI * 13000.0 / 44100.0,
+                    ];
                     let sensitivities: [f64; 8] = [1.35, 1.45, 1.25, 1.10, 1.30, 1.65, 2.10, 2.70];
-                    let angles: Vec<f64> = center_freqs.iter().map(|f| 2.0 * std::f64::consts::PI * f / 44100.0).collect();
-                    let mut prev_bars = [3.0f64; 8];
 
                     while stdout.read_exact(&mut pcm_buf).is_ok() {
                         if !is_mpd_playing_thread.load(std::sync::atomic::Ordering::Relaxed) {
                             if let Ok(mut t) = bar_targets.lock() {
                                 for i in 0..8 { t[i] = 3.0; }
                             }
-                            prev_bars = [3.0; 8];
                             std::thread::sleep(std::time::Duration::from_millis(50));
+                            let mut drain = [0u8; 4096];
+                            let _ = stdout.read(&mut drain);
                             continue;
+                        }
+
+                        // Zero-lag backlog drain: always catch up to live audio immediately
+                        let mut available: i32 = 0;
+                        unsafe {
+                            libc::ioctl(fd, libc::FIONREAD, &mut available);
+                        }
+                        if available > 1024 {
+                            let skip_bytes = (available - 1024) as usize;
+                            let mut discard = vec![0u8; skip_bytes];
+                            let _ = stdout.read_exact(&mut discard);
                         }
 
                         let mut re = [0.0f64; 8];
                         let mut im = [0.0f64; 8];
-                        let mut samples_count = 0;
 
-                        for chunk in pcm_buf.chunks_exact(2) {
+                        for (n, chunk) in pcm_buf.chunks_exact(2).enumerate() {
                             let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
-                            let n = samples_count as f64;
-                            samples_count += 1;
+                            let n_f = n as f64;
                             for i in 0..8 {
-                                let angle = n * angles[i];
+                                let angle = n_f * step_angles[i];
                                 re[i] += sample * angle.cos();
                                 im[i] += sample * angle.sin();
                             }
@@ -1103,24 +1119,22 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
                         let mut raw_bars = [3.0f64; 8];
                         for i in 0..8 {
-                            let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() / (samples_count as f64 * 0.5);
-                            raw_bars[i] = (mag * 65.0 * sensitivities[i]).clamp(0.0, 12.0) + 3.0;
+                            let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() / 256.0;
+                            raw_bars[i] = (mag * 60.0 * sensitivities[i]).clamp(0.0, 12.0) + 3.0;
                         }
 
                         // Monstercat wave smoothing
                         let mut smoothed = raw_bars;
                         for _ in 0..2 {
                             for i in 0..8 {
-                                if i > 0 { smoothed[i] = smoothed[i].max(smoothed[i - 1] * 0.72); }
-                                if i < 7 { smoothed[i] = smoothed[i].max(smoothed[i + 1] * 0.72); }
+                                if i > 0 { smoothed[i] = smoothed[i].max(smoothed[i - 1] * 0.70); }
+                                if i < 7 { smoothed[i] = smoothed[i].max(smoothed[i + 1] * 0.70); }
                             }
                         }
 
-                        // Integral time dampening
                         if let Ok(mut t) = bar_targets.lock() {
                             for i in 0..8 {
-                                prev_bars[i] = prev_bars[i] * 0.35 + smoothed[i] * 0.65;
-                                t[i] = prev_bars[i];
+                                t[i] = smoothed[i];
                             }
                         }
                     }

@@ -15,10 +15,13 @@ fn main() {
         std::env::set_var("GSK_RENDERER", "cairo");
     }
     if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
-        std::env::set_var("MALLOC_ARENA_MAX", "2");
+        std::env::set_var("MALLOC_ARENA_MAX", "1");
     }
     if std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() {
-        std::env::set_var("MALLOC_TRIM_THRESHOLD_", "131072");
+        std::env::set_var("MALLOC_TRIM_THRESHOLD_", "65536");
+    }
+    if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
+        std::env::set_var("MALLOC_MMAP_THRESHOLD_", "65536");
     }
 
     let app = Application::builder()
@@ -41,11 +44,16 @@ fn main() {
         engine::start(widgets.clone(), q_panel_rc, cmd_tx);
 
         // 5. Sway Input Region Fix
-        // Delaying the initial presentation by 300ms ensures the Wayland compositor
-        // has fully settled, guaranteeing clicking works immediately on login.
         let initial_window = widgets.window.clone();
         gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
             initial_window.present();
+        });
+
+        // 6. Periodic Memory Purge: aggressively returns freed heap pages to OS
+        gtk4::glib::timeout_add_seconds_local(45, || {
+            extern "C" { fn malloc_trim(pad: usize) -> i32; }
+            unsafe { malloc_trim(0); }
+            gtk4::glib::ControlFlow::Continue
         });
     });
 
