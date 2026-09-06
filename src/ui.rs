@@ -313,24 +313,24 @@ pub fn build(app: &Application) -> AppWidgets {
     shuffle_stack.set_transition_type(StackTransitionType::Crossfade);
     let lbl_shuffle_off = Label::new(Some("󰒞"));
     lbl_shuffle_off.add_css_class("shuffle-off-icon");
-    let lbl_shuffle_on = Label::new(Some("󰒏"));
+    let lbl_shuffle_on = Label::new(Some(""));
     shuffle_stack.add_named(&lbl_shuffle_off, Some("off"));
     shuffle_stack.add_named(&lbl_shuffle_on, Some("on"));
     btn_shuffle.set_child(Some(&shuffle_stack));
 
-    let btn_prev = Button::with_label("󰒮");
+    let btn_prev = Button::with_label("");
     btn_prev.add_css_class("btn-skip");
     btn_prev.set_valign(Align::Center);
     btn_prev.set_can_focus(false);
     btn_prev.set_tooltip_text(Some("Previous Track"));
 
-    let btn_play = Button::with_label("󰐊");
+    let btn_play = Button::with_label("");
     btn_play.add_css_class("btn-play");
     btn_play.set_valign(Align::Center);
     btn_play.set_can_focus(false);
     btn_play.set_tooltip_text(Some("Play / Pause"));
 
-    let btn_next = Button::with_label("󰒭");
+    let btn_next = Button::with_label("");
     btn_next.add_css_class("btn-skip");
     btn_next.set_valign(Align::Center);
     btn_next.set_can_focus(false);
@@ -371,7 +371,7 @@ pub fn build(app: &Application) -> AppWidgets {
     queue_btn_container.set_margin_top(12);
     queue_btn_container.set_margin_end(12);
 
-    let queue_btn = Button::with_label("󰓄");
+    let queue_btn = Button::with_label("");
     queue_btn.set_css_classes(&["queue-circle-btn"]);
     queue_btn.set_can_focus(false);
     queue_btn.set_tooltip_text(Some("Open Queue & Search"));

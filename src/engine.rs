@@ -332,12 +332,12 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             s_play.current_mpd_state.set(MpdState::Paused);
             s_play.anim_playing.set(false);
             is_mpd_playing_play.store(false, std::sync::atomic::Ordering::Relaxed);
-            btn_play_opt.set_label("󰐊");
+            btn_play_opt.set_label("");
         } else {
             s_play.current_mpd_state.set(MpdState::Playing);
             s_play.anim_playing.set(true);
             is_mpd_playing_play.store(true, std::sync::atomic::Ordering::Relaxed);
-            btn_play_opt.set_label("󰏤");
+            btn_play_opt.set_label("");
         }
         let _ = tx_play.send_blocking(BackendCommand::TogglePlay);
     });
@@ -663,7 +663,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                     mpd_w.morph_box.remove_css_class("music-playing");
                 }
                 MpdState::Playing | MpdState::Paused => {
-                    mpd_w.btn_play.set_label(if data.state == MpdState::Playing { "󰏤" } else { "󰐊" });
+                    mpd_w.btn_play.set_label(if data.state == MpdState::Playing { "" } else { "" });
                     if data.random { mpd_w.btn_shuffle.add_css_class("active"); mpd_w.shuffle_stack.set_visible_child_name("on"); } else { mpd_w.btn_shuffle.remove_css_class("active"); mpd_w.shuffle_stack.set_visible_child_name("off"); }
                     if data.single { mpd_w.btn_repeat.add_css_class("active"); mpd_w.repeat_stack.set_visible_child_name("on"); } else { mpd_w.btn_repeat.remove_css_class("active"); mpd_w.repeat_stack.set_visible_child_name("off"); }
 
