@@ -1,12 +1,12 @@
+use crate::backend::{self, BackendCommand};
+use crate::queue::{QueuePanel, TrackData};
+use crate::ui::AppWidgets;
 use gtk4::prelude::*;
 use gtk4::{EventControllerScroll, GestureClick, GestureDrag};
 use gtk4_layer_shell::{Edge, LayerShell};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use crate::ui::AppWidgets;
-use crate::queue::{QueuePanel, TrackData};
-use crate::backend::{self, BackendCommand};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum MpdState {
@@ -57,7 +57,11 @@ struct AppState {
     anim_playing: Cell<bool>,
 }
 
-pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_channel::Sender<BackendCommand>) {
+pub fn start(
+    widgets: AppWidgets,
+    q_panel_rc: Rc<QueuePanel>,
+    cmd_tx: async_channel::Sender<BackendCommand>,
+) {
     let state = Rc::new(AppState {
         visualizer_current: RefCell::new([3.0; 8]),
         visualizer_velocity: RefCell::new([0.0; 8]),
@@ -126,25 +130,35 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     });
 
     let s_vol_draw = state.clone();
-    widgets.volume_ring_area.set_draw_func(move |_, cr, width, height| {
-        let alpha = s_vol_draw.volume_alpha.get();
-        if alpha <= 0.01 { return; }
-        let center_x = width as f64 / 2.0;
-        let center_y = height as f64 / 2.0;
-        cr.set_source_rgba(0.24, 0.26, 0.31, alpha * 0.4);
-        cr.set_line_width(4.0);
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        cr.arc(center_x, center_y, 92.0, 0.0, 2.0 * std::f64::consts::PI);
-        let _ = cr.stroke();
-
-        let vol = s_vol_draw.visual_volume.get().clamp(0.0, 100.0);
-        if vol > 0.0 {
-            let start = -std::f64::consts::FRAC_PI_2;
-            cr.set_source_rgba(0.380, 0.686, 0.937, alpha);
-            cr.arc(center_x, center_y, 92.0, start, start + (vol / 100.0) * 2.0 * std::f64::consts::PI);
+    widgets
+        .volume_ring_area
+        .set_draw_func(move |_, cr, width, height| {
+            let alpha = s_vol_draw.volume_alpha.get();
+            if alpha <= 0.01 {
+                return;
+            }
+            let center_x = width as f64 / 2.0;
+            let center_y = height as f64 / 2.0;
+            cr.set_source_rgba(0.24, 0.26, 0.31, alpha * 0.4);
+            cr.set_line_width(4.0);
+            cr.set_line_cap(gtk4::cairo::LineCap::Round);
+            cr.arc(center_x, center_y, 92.0, 0.0, 2.0 * std::f64::consts::PI);
             let _ = cr.stroke();
-        }
-    });
+
+            let vol = s_vol_draw.visual_volume.get().clamp(0.0, 100.0);
+            if vol > 0.0 {
+                let start = -std::f64::consts::FRAC_PI_2;
+                cr.set_source_rgba(0.380, 0.686, 0.937, alpha);
+                cr.arc(
+                    center_x,
+                    center_y,
+                    92.0,
+                    start,
+                    start + (vol / 100.0) * 2.0 * std::f64::consts::PI,
+                );
+                let _ = cr.stroke();
+            }
+        });
 
     let art_scroll = EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
     let s_vol_scroll = state.clone();
@@ -179,83 +193,87 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     widgets.art_volume_overlay.add_controller(art_right_click);
 
     let s_prog = state.clone();
-    widgets.progress_area.set_draw_func(move |_, cr, width, height| {
-        let width = width as f64;
-        let height = height as f64;
-        let curr = s_prog.cairo_visual_curr.get();
-        let tot = s_prog.cairo_total.get().max(0.1);
-        let pct = (curr / tot).clamp(0.0, 1.0);
+    widgets
+        .progress_area
+        .set_draw_func(move |_, cr, width, height| {
+            let width = width as f64;
+            let height = height as f64;
+            let curr = s_prog.cairo_visual_curr.get();
+            let tot = s_prog.cairo_total.get().max(0.1);
+            let pct = (curr / tot).clamp(0.0, 1.0);
 
-        const THUMB_RADIUS: f64 = 7.0;
-        const VISIBLE_GAP: f64 = 9.0;
-        let right_gap_offset = THUMB_RADIUS + VISIBLE_GAP;
-        let padding = THUMB_RADIUS + 2.0;
+            const THUMB_RADIUS: f64 = 7.0;
+            const VISIBLE_GAP: f64 = 9.0;
+            let right_gap_offset = THUMB_RADIUS + VISIBLE_GAP;
+            let padding = THUMB_RADIUS + 2.0;
 
-        let drawable_width = width - padding * 2.0;
-        let current_pos = padding + drawable_width * pct;
+            let drawable_width = width - padding * 2.0;
+            let current_pos = padding + drawable_width * pct;
 
-        let center_y = height / 2.0;
-        let base_amplitude = s_prog.cairo_anim_amp.get();
-        const WAVE_FREQUENCY: f64 = 0.22;
-        let phase = s_prog.cairo_anim_phase.get();
+            let center_y = height / 2.0;
+            let base_amplitude = s_prog.cairo_anim_amp.get();
+            const WAVE_FREQUENCY: f64 = 0.22;
+            let phase = s_prog.cairo_anim_phase.get();
 
-        let transition_pct = (base_amplitude / 3.5).clamp(0.0, 1.0);
-        let right_width = 8.0;
-        let left_playing_width = 4.0;
-        let left_width = right_width + transition_pct * (left_playing_width - right_width);
-        let stretch_val = s_prog.cairo_pill_stretch.get();
+            let transition_pct = (base_amplitude / 3.5).clamp(0.0, 1.0);
+            let right_width = 8.0;
+            let left_playing_width = 4.0;
+            let left_width = right_width + transition_pct * (left_playing_width - right_width);
+            let stretch_val = s_prog.cairo_pill_stretch.get();
 
-        let right_start = current_pos + right_gap_offset;
-        if right_start < width - padding {
-            cr.move_to(right_start, center_y);
-            cr.line_to(width - padding, center_y);
-            cr.set_source_rgb(0.24, 0.26, 0.31);
-            cr.set_line_width(right_width);
-            cr.set_line_cap(gtk4::cairo::LineCap::Round);
-            let _ = cr.stroke();
-        }
-
-        let bleed_compensation = stretch_val * 4.0;
-        let left_track_end = (current_pos - bleed_compensation).max(padding);
-
-        if left_track_end > padding + 1.0 {
-            cr.new_path();
-            cr.move_to(padding, center_y);
-            let start_ramp_px = 12.0;
-            let thumb_ramp_px = 25.0;
-            for x in (padding.floor() as i32)..=left_track_end.floor() as i32 {
-                let x_f = x as f64;
-                let wave_x = x_f - padding;
-                let mut amplitude = base_amplitude;
-                if wave_x < start_ramp_px { amplitude *= wave_x / start_ramp_px; }
-                if x_f > current_pos - thumb_ramp_px {
-                    let dist_from_thumb = current_pos - x_f;
-                    amplitude *= (dist_from_thumb / thumb_ramp_px).clamp(0.0, 1.0);
-                }
-                let wave_y = center_y + amplitude * (wave_x * WAVE_FREQUENCY + phase).sin();
-                cr.line_to(x_f, wave_y);
+            let right_start = current_pos + right_gap_offset;
+            if right_start < width - padding {
+                cr.move_to(right_start, center_y);
+                cr.line_to(width - padding, center_y);
+                cr.set_source_rgb(0.24, 0.26, 0.31);
+                cr.set_line_width(right_width);
+                cr.set_line_cap(gtk4::cairo::LineCap::Round);
+                let _ = cr.stroke();
             }
-            cr.line_to(left_track_end, center_y);
+
+            let bleed_compensation = stretch_val * 4.0;
+            let left_track_end = (current_pos - bleed_compensation).max(padding);
+
+            if left_track_end > padding + 1.0 {
+                cr.new_path();
+                cr.move_to(padding, center_y);
+                let start_ramp_px = 12.0;
+                let thumb_ramp_px = 25.0;
+                for x in (padding.floor() as i32)..=left_track_end.floor() as i32 {
+                    let x_f = x as f64;
+                    let wave_x = x_f - padding;
+                    let mut amplitude = base_amplitude;
+                    if wave_x < start_ramp_px {
+                        amplitude *= wave_x / start_ramp_px;
+                    }
+                    if x_f > current_pos - thumb_ramp_px {
+                        let dist_from_thumb = current_pos - x_f;
+                        amplitude *= (dist_from_thumb / thumb_ramp_px).clamp(0.0, 1.0);
+                    }
+                    let wave_y = center_y + amplitude * (wave_x * WAVE_FREQUENCY + phase).sin();
+                    cr.line_to(x_f, wave_y);
+                }
+                cr.line_to(left_track_end, center_y);
+                cr.set_source_rgb(0.38, 0.68, 0.93);
+                cr.set_line_width(left_width);
+                cr.set_line_cap(gtk4::cairo::LineCap::Round);
+                let _ = cr.stroke();
+            }
+
+            let max_vertical_stretch = 10.5;
+            let current_stretch = stretch_val * max_vertical_stretch;
+            let base_width = THUMB_RADIUS * 2.0;
+            let thin_width = 4.0;
+            let current_width = base_width - (stretch_val * (base_width - thin_width));
+
+            cr.new_path();
+            cr.move_to(current_pos, center_y - current_stretch);
+            cr.line_to(current_pos, center_y + current_stretch);
             cr.set_source_rgb(0.38, 0.68, 0.93);
-            cr.set_line_width(left_width);
+            cr.set_line_width(current_width);
             cr.set_line_cap(gtk4::cairo::LineCap::Round);
             let _ = cr.stroke();
-        }
-
-        let max_vertical_stretch = 10.5;
-        let current_stretch = stretch_val * max_vertical_stretch;
-        let base_width = THUMB_RADIUS * 2.0;
-        let thin_width = 4.0;
-        let current_width = base_width - (stretch_val * (base_width - thin_width));
-
-        cr.new_path();
-        cr.move_to(current_pos, center_y - current_stretch);
-        cr.line_to(current_pos, center_y + current_stretch);
-        cr.set_source_rgb(0.38, 0.68, 0.93);
-        cr.set_line_width(current_width);
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        let _ = cr.stroke();
-    });
+        });
 
     let click_seek = GestureClick::new();
     let drag_seek = GestureDrag::new();
@@ -268,14 +286,17 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             const THUMB_RADIUS: f64 = 7.0;
             let padding = THUMB_RADIUS + 2.0;
             let drawable_width = (width - padding * 2.0).max(1.0);
-            let pct = (s_click_p.cairo_visual_curr.get() / s_click_p.cairo_total.get().max(0.1)).clamp(0.0, 1.0);
+            let pct = (s_click_p.cairo_visual_curr.get() / s_click_p.cairo_total.get().max(0.1))
+                .clamp(0.0, 1.0);
             let current_pos = padding + drawable_width * pct;
 
             // Double-click on the circular indicator (thumb) to restart track
             if n_press == 2 && (x - current_pos).abs() <= 20.0 {
                 s_click_p.cairo_manual_seek.set(false);
                 s_click_p.cairo_current.set(0.0);
-                s_click_p.cairo_rewind_speed.set(s_click_p.cairo_visual_curr.get() / 0.30);
+                s_click_p
+                    .cairo_rewind_speed
+                    .set(s_click_p.cairo_visual_curr.get() / 0.30);
                 let _ = cmd_seek_pressed.send_blocking(BackendCommand::Seek(0.0));
                 return;
             }
@@ -283,7 +304,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             s_click_p.cairo_dragging.set(true);
             s_click_p.cairo_manual_seek.set(true);
             let pct = ((x - 9.0) / (width - 18.0).max(1.0)).clamp(0.0, 1.0);
-            s_click_p.cairo_current.set(pct * s_click_p.cairo_total.get());
+            s_click_p
+                .cairo_current
+                .set(pct * s_click_p.cairo_total.get());
         }
     });
 
@@ -294,7 +317,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         if n_press == 2 {
             return;
         }
-        s_click_r.last_seek_time.set(gtk4::glib::monotonic_time() as f64 / 1_000_000.0);
+        s_click_r
+            .last_seek_time
+            .set(gtk4::glib::monotonic_time() as f64 / 1_000_000.0);
         if let Some(w) = gesture.widget() {
             let pct = ((x - 9.0) / (w.allocated_width() as f64 - 18.0).max(1.0)).clamp(0.0, 1.0);
             let target = pct * s_click_r.cairo_total.get();
@@ -309,12 +334,18 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     drag_seek.connect_drag_update(move |gesture, offset_x, _| {
         if s_drag.cairo_dragging.get() {
             if let (Some(w), Some((start_x, _))) = (gesture.widget(), gesture.start_point()) {
-                let pct = (((start_x + offset_x) - 9.0) / (w.allocated_width() as f64 - 18.0).max(1.0)).clamp(0.0, 1.0);
+                let pct = (((start_x + offset_x) - 9.0)
+                    / (w.allocated_width() as f64 - 18.0).max(1.0))
+                .clamp(0.0, 1.0);
                 let target = pct * s_drag.cairo_total.get();
                 s_drag.cairo_current.set(target);
                 s_drag.cairo_visual_curr.set(target);
                 area_mot.queue_draw();
-                time_mot.set_label(&format!("{}:{:02}", (target / 60.0) as i32, (target % 60.0).floor() as i32));
+                time_mot.set_label(&format!(
+                    "{}:{:02}",
+                    (target / 60.0) as i32,
+                    (target % 60.0).floor() as i32
+                ));
             }
         }
     });
@@ -393,7 +424,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     widgets.queue_btn.connect_clicked(move |_| {
         vs_queue.set_visible_child_name("queue_page");
         let adj = queue_adj.clone();
-        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || adj.set_value(114.0));
+        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+            adj.set_value(114.0)
+        });
     });
 
     let vs_back = widgets.view_stack.clone();
@@ -434,7 +467,11 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         let targets = *main_bar_targets.lock().unwrap();
 
         for i in 0..8 {
-            let target = if mpd_state == MpdState::Playing { targets[i] } else { 3.0 };
+            let target = if mpd_state == MpdState::Playing {
+                targets[i]
+            } else {
+                3.0
+            };
             // Spring physics: pull toward target, dampen velocity each frame.
             // This gives the fluid, organic Dynamic Island feel — no mode switching,
             // no sudden direction changes, just smooth gliding.
@@ -450,16 +487,22 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         }
 
         let mut v_timer = s_clock.volume_timer.get();
-        if v_timer > 0.0 { v_timer -= dt; s_clock.volume_timer.set(v_timer); }
+        if v_timer > 0.0 {
+            v_timer -= dt;
+            s_clock.volume_timer.set(v_timer);
+        }
         let mut v_alpha = s_clock.volume_alpha.get();
-        v_alpha += ((if v_timer > 0.0 { 1.0 } else { 0.0 }) - v_alpha) * (dt * if v_timer > 0.0 { 15.0 } else { 5.0 }).clamp(0.0, 1.0);
+        v_alpha += ((if v_timer > 0.0 { 1.0 } else { 0.0 }) - v_alpha)
+            * (dt * if v_timer > 0.0 { 15.0 } else { 5.0 }).clamp(0.0, 1.0);
         s_clock.volume_alpha.set(v_alpha);
 
         let mut v_vis = s_clock.visual_volume.get();
         v_vis += (s_clock.current_volume.get() - v_vis) * (dt * 20.0).clamp(0.0, 1.0);
         s_clock.visual_volume.set(v_vis);
 
-        if v_alpha > 0.01 { main_volume_ring.queue_draw(); }
+        if v_alpha > 0.01 {
+            main_volume_ring.queue_draw();
+        }
 
         let target_time = s_clock.cairo_current.get();
         let mut visual_time = s_clock.cairo_visual_curr.get();
@@ -473,7 +516,10 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         if dist.abs() > 0.1 {
             is_gliding = s_clock.cairo_manual_seek.get() || dist < -1.0;
             if s_clock.cairo_manual_seek.get() {
-                let speed = (dist.abs() * 15.0).clamp(s_clock.cairo_total.get() * 0.5, s_clock.cairo_total.get() * 2.0);
+                let speed = (dist.abs() * 15.0).clamp(
+                    s_clock.cairo_total.get() * 0.5,
+                    s_clock.cairo_total.get() * 2.0,
+                );
                 let step = dist.signum() * speed * dt;
                 if step.abs() >= dist.abs() {
                     visual_time = target_time;
@@ -495,20 +541,30 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         }
 
         let current_stretch = s_clock.cairo_pill_stretch.get();
-        let target_stretch = if is_gliding || s_clock.cairo_dragging.get() { 1.0 } else { 0.0 };
+        let target_stretch = if is_gliding || s_clock.cairo_dragging.get() {
+            1.0
+        } else {
+            0.0
+        };
 
         s_clock.cairo_pill_stretch.set(
-            current_stretch + (target_stretch - current_stretch) * (dt * 20.0).clamp(0.0, 1.0)
+            current_stretch + (target_stretch - current_stretch) * (dt * 20.0).clamp(0.0, 1.0),
         );
 
         let target_amp = if s_clock.anim_playing.get() { 3.5 } else { 0.0 };
         let mut current_amp = s_clock.cairo_anim_amp.get();
         if current_amp != target_amp {
-            current_amp = if current_amp < target_amp { (current_amp + dt * 3.5).min(target_amp) } else { (current_amp - dt * 3.5).max(target_amp) };
+            current_amp = if current_amp < target_amp {
+                (current_amp + dt * 3.5).min(target_amp)
+            } else {
+                (current_amp - dt * 3.5).max(target_amp)
+            };
             s_clock.cairo_anim_amp.set(current_amp);
         }
         if current_amp > 0.01 {
-            s_clock.cairo_anim_phase.set(s_clock.cairo_anim_phase.get() - dt * 4.0 * (current_amp / 3.5).clamp(0.2, 1.0));
+            s_clock.cairo_anim_phase.set(
+                s_clock.cairo_anim_phase.get() - dt * 4.0 * (current_amp / 3.5).clamp(0.2, 1.0),
+            );
         }
 
         if s_clock.is_expanded.get() {
@@ -523,7 +579,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         gtk4::glib::ControlFlow::Continue
     });
 
-// --- MPD UI SYNC ---
+    // --- MPD UI SYNC ---
     let large_art_stack_receiver = widgets.large_art_stack.clone();
     let art_box_a_receiver = widgets.art_box_a.clone();
     let art_box_b_receiver = widgets.art_box_b.clone();
@@ -563,9 +619,14 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
                 let w1 = window_for_art.clone();
                 let w2 = window_for_art.clone();
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || w1.queue_allocate());
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || w2.queue_allocate());
-
+                gtk4::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(50),
+                    move || w1.queue_allocate(),
+                );
+                gtk4::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(200),
+                    move || w2.queue_allocate(),
+                );
             } else {
                 large_art_stack_receiver.set_visible_child_name("fallback");
                 large_art_stack_receiver.queue_draw();
@@ -576,64 +637,77 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let use_box_b_sync = Rc::new(Cell::new(false));
     let track_generation = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
-    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-        while let Ok(_) = mpd_receiver.recv_blocking() {
-            if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") {
-                if let Ok(status) = client.status() {
-                    let mut sync_state = MpdSyncState {
-                        state: match status.state {
-                            mpd::State::Stop => MpdState::Stopped,
-                            mpd::State::Play => MpdState::Playing,
-                            mpd::State::Pause => MpdState::Paused,
-                        },
-                        volume: status.volume as f64,
-                        duration: status.duration.map(|d| d.as_secs_f64()).unwrap_or(0.0),
-                        elapsed: status.elapsed.map(|e| e.as_secs_f64()).unwrap_or(0.0),
-                        random: status.random,
-                        single: status.single,
-                        has_song: false,
-                        file: String::new(),
-                        title: String::new(),
-                        artist: String::new(),
-                        queue_data: Vec::new(),
-                        curr_idx: 0,
-                        total_queue_len: 0,
-                    };
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            while let Ok(_) = mpd_receiver.recv_blocking() {
+                if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") {
+                    if let Ok(status) = client.status() {
+                        let mut sync_state = MpdSyncState {
+                            state: match status.state {
+                                mpd::State::Stop => MpdState::Stopped,
+                                mpd::State::Play => MpdState::Playing,
+                                mpd::State::Pause => MpdState::Paused,
+                            },
+                            volume: status.volume as f64,
+                            duration: status.duration.map(|d| d.as_secs_f64()).unwrap_or(0.0),
+                            elapsed: status.elapsed.map(|e| e.as_secs_f64()).unwrap_or(0.0),
+                            random: status.random,
+                            single: status.single,
+                            has_song: false,
+                            file: String::new(),
+                            title: String::new(),
+                            artist: String::new(),
+                            queue_data: Vec::new(),
+                            curr_idx: 0,
+                            total_queue_len: 0,
+                        };
 
-                    if let Ok(Some(song)) = client.currentsong() {
-                        sync_state.has_song = true;
-                        sync_state.file = song.file.clone();
-                        sync_state.title = song.title.clone().unwrap_or_else(|| song.file.split('/').last().unwrap_or("Unknown").to_string());
-                        sync_state.artist = song.artist.clone().unwrap_or_else(|| "Unknown Artist".to_string());
-                        sync_state.curr_idx = song.place.map(|p| p.pos).unwrap_or(0);
-                    }
-
-                    if let Ok(queue) = client.queue() {
-                        sync_state.total_queue_len = queue.len();
-
-                        let start = sync_state.curr_idx.saturating_sub(3) as usize;
-                        let end = (sync_state.curr_idx + 27).min(queue.len() as u32) as usize;
-                        for i in start..end {
-                            let s = &queue[i];
-                            let dur_secs = s.duration.map(|d| d.as_secs()).unwrap_or(0);
-                            sync_state.queue_data.push(TrackData {
-                                title: s.title.clone().unwrap_or_else(|| s.file.split('/').last().unwrap_or("Unknown").to_string()),
-                                artist: s.artist.clone().unwrap_or_else(|| "Unknown Artist".to_string()),
-                                duration: format!("{}:{:02}", dur_secs / 60, dur_secs % 60),
-                                file_uri: s.file.clone(),
-                                is_playing: (i as u32) == sync_state.curr_idx,
-                                queue_pos: Some(i as u32),
-                                track_count: None,
-                                album: None,
+                        if let Ok(Some(song)) = client.currentsong() {
+                            sync_state.has_song = true;
+                            sync_state.file = song.file.clone();
+                            sync_state.title = song.title.clone().unwrap_or_else(|| {
+                                song.file.split('/').last().unwrap_or("Unknown").to_string()
                             });
+                            sync_state.artist = song
+                                .artist
+                                .clone()
+                                .unwrap_or_else(|| "Unknown Artist".to_string());
+                            sync_state.curr_idx = song.place.map(|p| p.pos).unwrap_or(0);
                         }
-                    }
 
-                    let _ = ui_sync_tx.send_blocking(sync_state);
+                        if let Ok(queue) = client.queue() {
+                            sync_state.total_queue_len = queue.len();
+
+                            let start = sync_state.curr_idx.saturating_sub(3) as usize;
+                            let end = (sync_state.curr_idx + 27).min(queue.len() as u32) as usize;
+                            for i in start..end {
+                                let s = &queue[i];
+                                let dur_secs = s.duration.map(|d| d.as_secs()).unwrap_or(0);
+                                sync_state.queue_data.push(TrackData {
+                                    title: s.title.clone().unwrap_or_else(|| {
+                                        s.file.split('/').last().unwrap_or("Unknown").to_string()
+                                    }),
+                                    artist: s
+                                        .artist
+                                        .clone()
+                                        .unwrap_or_else(|| "Unknown Artist".to_string()),
+                                    duration: format!("{}:{:02}", dur_secs / 60, dur_secs % 60),
+                                    file_uri: s.file.clone(),
+                                    is_playing: (i as u32) == sync_state.curr_idx,
+                                    queue_pos: Some(i as u32),
+                                    track_count: None,
+                                    album: None,
+                                });
+                            }
+                        }
+
+                        let _ = ui_sync_tx.send_blocking(sync_state);
+                    }
                 }
             }
-        }
-    }).unwrap();
+        })
+        .unwrap();
 
     let mpd_w = widgets.clone();
     let s_sync = state.clone();
@@ -645,9 +719,15 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     gtk4::glib::spawn_future_local(async move {
         while let Ok(data) = ui_sync_rx.recv().await {
             s_sync.anim_playing.set(data.state == MpdState::Playing);
-            is_mpd_playing_sync.store(data.state == MpdState::Playing, std::sync::atomic::Ordering::Relaxed);
+            is_mpd_playing_sync.store(
+                data.state == MpdState::Playing,
+                std::sync::atomic::Ordering::Relaxed,
+            );
 
-            if data.volume >= 0.0 && s_sync.volume_timer.get() <= 0.0 && (s_sync.current_volume.get() - data.volume).abs() > 1.0 {
+            if data.volume >= 0.0
+                && s_sync.volume_timer.get() <= 0.0
+                && (s_sync.current_volume.get() - data.volume).abs() > 1.0
+            {
                 s_sync.current_volume.set(data.volume);
             }
 
@@ -660,7 +740,9 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             let now = gtk4::glib::monotonic_time() as f64 / 1_000_000.0;
 
             if now - s_sync.last_seek_time.get() > 1.5 {
-                if !s_sync.cairo_dragging.get() && (s_sync.cairo_current.get() - data.elapsed).abs() > 1.5 {
+                if !s_sync.cairo_dragging.get()
+                    && (s_sync.cairo_current.get() - data.elapsed).abs() > 1.5
+                {
                     s_sync.cairo_current.set(data.elapsed);
                     let diff = s_sync.cairo_visual_curr.get() - data.elapsed;
                     if diff < -3.0 {
@@ -671,7 +753,11 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                     progress_area_sync.queue_draw();
                 }
             }
-            time_total_sync.set_label(&format!("{}:{:02}", (data.duration / 60.0) as u64, (data.duration % 60.0) as u64));
+            time_total_sync.set_label(&format!(
+                "{}:{:02}",
+                (data.duration / 60.0) as u64,
+                (data.duration % 60.0) as u64
+            ));
 
             s_sync.current_mpd_state.set(data.state);
             match data.state {
@@ -680,9 +766,27 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                     mpd_w.morph_box.remove_css_class("music-playing");
                 }
                 MpdState::Playing | MpdState::Paused => {
-                    mpd_w.btn_play.set_label(if data.state == MpdState::Playing { "" } else { "" });
-                    if data.random { mpd_w.btn_shuffle.add_css_class("active"); mpd_w.shuffle_stack.set_visible_child_name("on"); } else { mpd_w.btn_shuffle.remove_css_class("active"); mpd_w.shuffle_stack.set_visible_child_name("off"); }
-                    if data.single { mpd_w.btn_repeat.add_css_class("active"); mpd_w.repeat_stack.set_visible_child_name("on"); } else { mpd_w.btn_repeat.remove_css_class("active"); mpd_w.repeat_stack.set_visible_child_name("off"); }
+                    mpd_w
+                        .btn_play
+                        .set_label(if data.state == MpdState::Playing {
+                            ""
+                        } else {
+                            ""
+                        });
+                    if data.random {
+                        mpd_w.btn_shuffle.add_css_class("active");
+                        mpd_w.shuffle_stack.set_visible_child_name("on");
+                    } else {
+                        mpd_w.btn_shuffle.remove_css_class("active");
+                        mpd_w.shuffle_stack.set_visible_child_name("off");
+                    }
+                    if data.single {
+                        mpd_w.btn_repeat.add_css_class("active");
+                        mpd_w.repeat_stack.set_visible_child_name("on");
+                    } else {
+                        mpd_w.btn_repeat.remove_css_class("active");
+                        mpd_w.repeat_stack.set_visible_child_name("off");
+                    }
 
                     if data.has_song {
                         if *s_sync.current_playing_file.borrow() != data.file {
@@ -696,21 +800,40 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                             s_sync.cairo_current.set(0.0);
 
                             s_sync.cairo_manual_seek.set(false);
-                            s_sync.cairo_rewind_speed.set(s_sync.cairo_visual_curr.get() / 0.25);
+                            s_sync
+                                .cairo_rewind_speed
+                                .set(s_sync.cairo_visual_curr.get() / 0.25);
 
-                            mpd_w.mini_title.set_label(&data.title); mpd_w.paused_title.set_label(&data.title);
-                            mpd_w.title_label.set_label(&data.title); mpd_w.artist_label.set_label(&data.artist);
-                            backend::fetch_album_art(data.file, track_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, track_generation.clone(), art_sender.clone(), use_box_b_sync.get());
+                            mpd_w.mini_title.set_label(&data.title);
+                            mpd_w.paused_title.set_label(&data.title);
+                            mpd_w.title_label.set_label(&data.title);
+                            mpd_w.artist_label.set_label(&data.artist);
+                            backend::fetch_album_art(
+                                data.file,
+                                track_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                    + 1,
+                                track_generation.clone(),
+                                art_sender.clone(),
+                                use_box_b_sync.get(),
+                            );
                         }
                     } else {
                         *s_sync.current_playing_file.borrow_mut() = String::new();
-                        mpd_w.mini_title.set_label("Not Playing"); mpd_w.paused_title.set_label("Not Playing");
-                        mpd_w.title_label.set_label("No Music Playing"); mpd_w.artist_label.set_label("Queue Empty");
+                        mpd_w.mini_title.set_label("Not Playing");
+                        mpd_w.paused_title.set_label("Not Playing");
+                        mpd_w.title_label.set_label("No Music Playing");
+                        mpd_w.artist_label.set_label("Queue Empty");
                         mpd_w.large_art_stack.set_visible_child_name("fallback");
                         mpd_w.large_art_stack.queue_draw();
                     }
 
-                    mpd_w.content_stack.set_visible_child_name(if data.state == MpdState::Playing { "playing" } else { "paused" });
+                    mpd_w.content_stack.set_visible_child_name(
+                        if data.state == MpdState::Playing {
+                            "playing"
+                        } else {
+                            "paused"
+                        },
+                    );
                     mpd_w.morph_box.add_css_class("music-playing");
                 }
             }
@@ -724,11 +847,16 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             }
 
             if s_sync.is_expanded.get() {
-                mpd_w.idle_view.add_css_class("hide-mini"); mpd_w.playing_view.add_css_class("hide-mini"); mpd_w.paused_view.add_css_class("hide-mini");
+                mpd_w.idle_view.add_css_class("hide-mini");
+                mpd_w.playing_view.add_css_class("hide-mini");
+                mpd_w.paused_view.add_css_class("hide-mini");
             } else {
-                mpd_w.idle_view.remove_css_class("hide-mini"); mpd_w.idle_view.remove_css_class("show-mini-prep");
-                mpd_w.playing_view.remove_css_class("hide-mini"); mpd_w.playing_view.remove_css_class("show-mini-prep");
-                mpd_w.paused_view.remove_css_class("hide-mini"); mpd_w.paused_view.remove_css_class("show-mini-prep");
+                mpd_w.idle_view.remove_css_class("hide-mini");
+                mpd_w.idle_view.remove_css_class("show-mini-prep");
+                mpd_w.playing_view.remove_css_class("hide-mini");
+                mpd_w.playing_view.remove_css_class("show-mini-prep");
+                mpd_w.paused_view.remove_css_class("hide-mini");
+                mpd_w.paused_view.remove_css_class("show-mini-prep");
             }
         }
     });
@@ -748,23 +876,49 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let g_w = widgets.clone();
     let s_open = state.clone();
     open_gesture.connect_pressed(move |gesture, _, _, _| {
-        if s_open.is_expanded.get() || s_open.is_animating.get() { return; }
+        if s_open.is_expanded.get() || s_open.is_animating.get() {
+            return;
+        }
         gesture.set_state(gtk4::EventSequenceState::Claimed);
-        s_open.is_expanded.set(true); s_open.is_animating.set(true);
-        g_w.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
+        s_open.is_expanded.set(true);
+        s_open.is_animating.set(true);
+        g_w.window
+            .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
         g_w.window.present();
         g_w.morph_box.remove_css_class("music-playing");
-        g_w.view_stack.set_visible_child_name(if s_open.current_mpd_state.get() == MpdState::Stopped { "queue_page" } else { "player_page" });
-        g_w.idle_view.add_css_class("hide-mini"); g_w.playing_view.add_css_class("hide-mini"); g_w.paused_view.add_css_class("hide-mini");
+        g_w.view_stack.set_visible_child_name(
+            if s_open.current_mpd_state.get() == MpdState::Stopped {
+                "queue_page"
+            } else {
+                "player_page"
+            },
+        );
+        g_w.idle_view.add_css_class("hide-mini");
+        g_w.playing_view.add_css_class("hide-mini");
+        g_w.paused_view.add_css_class("hide-mini");
 
-        let win_c = g_w.window.clone(); let box_c = g_w.morph_box.clone(); let main_c = g_w.main_container.clone(); let s_open_c = s_open.clone();
+        let win_c = g_w.window.clone();
+        let box_c = g_w.morph_box.clone();
+        let main_c = g_w.main_container.clone();
+        let s_open_c = s_open.clone();
         gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(16), move || {
-            win_c.set_visible(false); win_c.set_anchor(Edge::Bottom, true); win_c.set_anchor(Edge::Left, true); win_c.set_anchor(Edge::Right, true);
+            win_c.set_visible(false);
+            win_c.set_anchor(Edge::Bottom, true);
+            win_c.set_anchor(Edge::Left, true);
+            win_c.set_anchor(Edge::Right, true);
             gtk4::glib::idle_add_local_once(move || {
-                win_c.queue_allocate(); win_c.set_visible(true); box_c.add_css_class("expanded");
+                win_c.queue_allocate();
+                win_c.set_visible(true);
+                box_c.add_css_class("expanded");
                 win_c.present();
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || main_c.remove_css_class("ui-hide"));
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(260), move || s_open_c.is_animating.set(false));
+                gtk4::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(50),
+                    move || main_c.remove_css_class("ui-hide"),
+                );
+                gtk4::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(260),
+                    move || s_open_c.is_animating.set(false),
+                );
             });
         });
     });
@@ -776,22 +930,50 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let ignore_box = widgets.morph_box.clone();
     let s_close = state.clone();
     close_gesture.connect_released(move |gesture, _, x, y| {
-        if !s_close.is_expanded.get() || s_close.is_animating.get() { return; }
-        if let Some(widget) = gesture.widget() { if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) { if picked == ignore_box || picked.is_ancestor(&ignore_box) { return; } } }
+        if !s_close.is_expanded.get() || s_close.is_animating.get() {
+            return;
+        }
+        if let Some(widget) = gesture.widget() {
+            if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
+                if picked == ignore_box || picked.is_ancestor(&ignore_box) {
+                    return;
+                }
+            }
+        }
         gesture.set_state(gtk4::EventSequenceState::Claimed);
-        s_close.is_expanded.set(false); s_close.is_animating.set(true);
-        g_w_close.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
+        s_close.is_expanded.set(false);
+        s_close.is_animating.set(true);
+        g_w_close
+            .window
+            .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
 
-        g_w_close.idle_view.remove_css_class("hide-mini"); g_w_close.idle_view.add_css_class("show-mini-prep");
-        g_w_close.playing_view.remove_css_class("hide-mini"); g_w_close.playing_view.add_css_class("show-mini-prep");
-        g_w_close.paused_view.remove_css_class("hide-mini"); g_w_close.paused_view.add_css_class("show-mini-prep");
-        g_w_close.morph_box.remove_css_class("expanded"); g_w_close.main_container.add_css_class("ui-hide");
-        if s_close.current_mpd_state.get() != MpdState::Stopped { g_w_close.morph_box.add_css_class("music-playing"); }
+        g_w_close.idle_view.remove_css_class("hide-mini");
+        g_w_close.idle_view.add_css_class("show-mini-prep");
+        g_w_close.playing_view.remove_css_class("hide-mini");
+        g_w_close.playing_view.add_css_class("show-mini-prep");
+        g_w_close.paused_view.remove_css_class("hide-mini");
+        g_w_close.paused_view.add_css_class("show-mini-prep");
+        g_w_close.morph_box.remove_css_class("expanded");
+        g_w_close.main_container.add_css_class("ui-hide");
+        if s_close.current_mpd_state.get() != MpdState::Stopped {
+            g_w_close.morph_box.add_css_class("music-playing");
+        }
 
-        let win_c = g_w_close.window.clone(); let i_c = g_w_close.idle_view.clone(); let pl_c = g_w_close.playing_view.clone(); let pa_c = g_w_close.paused_view.clone(); let s_close_c = s_close.clone();
+        let win_c = g_w_close.window.clone();
+        let i_c = g_w_close.idle_view.clone();
+        let pl_c = g_w_close.playing_view.clone();
+        let pa_c = g_w_close.paused_view.clone();
+        let s_close_c = s_close.clone();
         gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-            i_c.remove_css_class("show-mini-prep"); pl_c.remove_css_class("show-mini-prep"); pa_c.remove_css_class("show-mini-prep");
-            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(210), move || { win_c.set_anchor(Edge::Bottom, false); win_c.set_anchor(Edge::Left, false); win_c.set_anchor(Edge::Right, false); s_close_c.is_animating.set(false); });
+            i_c.remove_css_class("show-mini-prep");
+            pl_c.remove_css_class("show-mini-prep");
+            pa_c.remove_css_class("show-mini-prep");
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(210), move || {
+                win_c.set_anchor(Edge::Bottom, false);
+                win_c.set_anchor(Edge::Left, false);
+                win_c.set_anchor(Edge::Right, false);
+                s_close_c.is_animating.set(false);
+            });
         });
     });
     widgets.bg_catcher.add_controller(close_gesture);
@@ -804,7 +986,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let qp_clone = q_panel_rc.clone();
 
     global_key_ctrl.connect_key_pressed(move |_, keyval, _, state_mask| {
-        if keyval == gtk4::gdk::Key::s && state_mask.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
+        if keyval == gtk4::gdk::Key::s && state_mask.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+        {
             if s_key.is_expanded.get() {
                 qp_clone.show_save_ui();
                 return gtk4::glib::Propagation::Stop;
@@ -813,19 +996,45 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
         if keyval == gtk4::gdk::Key::Escape {
             if s_key.is_expanded.get() && !s_key.is_animating.get() {
-                s_key.is_expanded.set(false); s_key.is_animating.set(true);
-                w_key.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
-                w_key.idle_view.remove_css_class("hide-mini"); w_key.idle_view.add_css_class("show-mini-prep");
-                w_key.playing_view.remove_css_class("hide-mini"); w_key.playing_view.add_css_class("show-mini-prep");
-                w_key.paused_view.remove_css_class("hide-mini"); w_key.paused_view.add_css_class("show-mini-prep");
-                w_key.morph_box.remove_css_class("expanded"); w_key.main_container.add_css_class("ui-hide");
-                if s_key.current_mpd_state.get() != MpdState::Stopped { w_key.morph_box.add_css_class("music-playing"); }
+                s_key.is_expanded.set(false);
+                s_key.is_animating.set(true);
+                w_key
+                    .window
+                    .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
+                w_key.idle_view.remove_css_class("hide-mini");
+                w_key.idle_view.add_css_class("show-mini-prep");
+                w_key.playing_view.remove_css_class("hide-mini");
+                w_key.playing_view.add_css_class("show-mini-prep");
+                w_key.paused_view.remove_css_class("hide-mini");
+                w_key.paused_view.add_css_class("show-mini-prep");
+                w_key.morph_box.remove_css_class("expanded");
+                w_key.main_container.add_css_class("ui-hide");
+                if s_key.current_mpd_state.get() != MpdState::Stopped {
+                    w_key.morph_box.add_css_class("music-playing");
+                }
 
-                let win_c = w_key.window.clone(); let i_c = w_key.idle_view.clone(); let pl_c = w_key.playing_view.clone(); let pa_c = w_key.paused_view.clone(); let s_close_c = s_key.clone();
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-                    i_c.remove_css_class("show-mini-prep"); pl_c.remove_css_class("show-mini-prep"); pa_c.remove_css_class("show-mini-prep");
-                    gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(210), move || { win_c.set_anchor(Edge::Bottom, false); win_c.set_anchor(Edge::Left, false); win_c.set_anchor(Edge::Right, false); s_close_c.is_animating.set(false); });
-                });
+                let win_c = w_key.window.clone();
+                let i_c = w_key.idle_view.clone();
+                let pl_c = w_key.playing_view.clone();
+                let pa_c = w_key.paused_view.clone();
+                let s_close_c = s_key.clone();
+                gtk4::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(50),
+                    move || {
+                        i_c.remove_css_class("show-mini-prep");
+                        pl_c.remove_css_class("show-mini-prep");
+                        pa_c.remove_css_class("show-mini-prep");
+                        gtk4::glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(210),
+                            move || {
+                                win_c.set_anchor(Edge::Bottom, false);
+                                win_c.set_anchor(Edge::Left, false);
+                                win_c.set_anchor(Edge::Right, false);
+                                s_close_c.is_animating.set(false);
+                            },
+                        );
+                    },
+                );
                 return gtk4::glib::Propagation::Stop;
             }
         } else if keyval == gtk4::gdk::Key::slash {
@@ -846,50 +1055,111 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let s_sig = state.clone();
     let (sig_tx, sig_rx) = async_channel::bounded::<()>(1);
 
-    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-        if let Ok(mut signals) = signal_hook::iterator::Signals::new(&[signal_hook::consts::SIGUSR1]) {
-            for _ in signals.forever() {
-                let _ = sig_tx.send_blocking(());
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            if let Ok(mut signals) =
+                signal_hook::iterator::Signals::new(&[signal_hook::consts::SIGUSR1])
+            {
+                for _ in signals.forever() {
+                    let _ = sig_tx.send_blocking(());
+                }
             }
-        }
-    }).unwrap();
+        })
+        .unwrap();
 
     gtk4::glib::spawn_future_local(async move {
         while let Ok(_) = sig_rx.recv().await {
-            if s_sig.is_animating.get() { continue; }
+            if s_sig.is_animating.get() {
+                continue;
+            }
 
             if s_sig.is_expanded.get() {
-                s_sig.is_expanded.set(false); s_sig.is_animating.set(true);
-                w_sig.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
-                w_sig.idle_view.remove_css_class("hide-mini"); w_sig.idle_view.add_css_class("show-mini-prep");
-                w_sig.playing_view.remove_css_class("hide-mini"); w_sig.playing_view.add_css_class("show-mini-prep");
-                w_sig.paused_view.remove_css_class("hide-mini"); w_sig.paused_view.add_css_class("show-mini-prep");
-                w_sig.morph_box.remove_css_class("expanded"); w_sig.main_container.add_css_class("ui-hide");
-                if s_sig.current_mpd_state.get() != MpdState::Stopped { w_sig.morph_box.add_css_class("music-playing"); }
+                s_sig.is_expanded.set(false);
+                s_sig.is_animating.set(true);
+                w_sig
+                    .window
+                    .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
+                w_sig.idle_view.remove_css_class("hide-mini");
+                w_sig.idle_view.add_css_class("show-mini-prep");
+                w_sig.playing_view.remove_css_class("hide-mini");
+                w_sig.playing_view.add_css_class("show-mini-prep");
+                w_sig.paused_view.remove_css_class("hide-mini");
+                w_sig.paused_view.add_css_class("show-mini-prep");
+                w_sig.morph_box.remove_css_class("expanded");
+                w_sig.main_container.add_css_class("ui-hide");
+                if s_sig.current_mpd_state.get() != MpdState::Stopped {
+                    w_sig.morph_box.add_css_class("music-playing");
+                }
 
-                let win_c = w_sig.window.clone(); let i_c = w_sig.idle_view.clone(); let pl_c = w_sig.playing_view.clone(); let pa_c = w_sig.paused_view.clone(); let s_close_c = s_sig.clone();
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-                    i_c.remove_css_class("show-mini-prep"); pl_c.remove_css_class("show-mini-prep"); pa_c.remove_css_class("show-mini-prep");
-                    gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(210), move || { win_c.set_anchor(Edge::Bottom, false); win_c.set_anchor(Edge::Left, false); win_c.set_anchor(Edge::Right, false); s_close_c.is_animating.set(false); });
-                });
+                let win_c = w_sig.window.clone();
+                let i_c = w_sig.idle_view.clone();
+                let pl_c = w_sig.playing_view.clone();
+                let pa_c = w_sig.paused_view.clone();
+                let s_close_c = s_sig.clone();
+                gtk4::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(50),
+                    move || {
+                        i_c.remove_css_class("show-mini-prep");
+                        pl_c.remove_css_class("show-mini-prep");
+                        pa_c.remove_css_class("show-mini-prep");
+                        gtk4::glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(210),
+                            move || {
+                                win_c.set_anchor(Edge::Bottom, false);
+                                win_c.set_anchor(Edge::Left, false);
+                                win_c.set_anchor(Edge::Right, false);
+                                s_close_c.is_animating.set(false);
+                            },
+                        );
+                    },
+                );
             } else {
-                s_sig.is_expanded.set(true); s_sig.is_animating.set(true);
-                w_sig.window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
+                s_sig.is_expanded.set(true);
+                s_sig.is_animating.set(true);
+                w_sig
+                    .window
+                    .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
                 w_sig.window.present();
                 w_sig.morph_box.remove_css_class("music-playing");
-                w_sig.view_stack.set_visible_child_name(if s_sig.current_mpd_state.get() == MpdState::Stopped { "queue_page" } else { "player_page" });
-                w_sig.idle_view.add_css_class("hide-mini"); w_sig.playing_view.add_css_class("hide-mini"); w_sig.paused_view.add_css_class("hide-mini");
+                w_sig.view_stack.set_visible_child_name(
+                    if s_sig.current_mpd_state.get() == MpdState::Stopped {
+                        "queue_page"
+                    } else {
+                        "player_page"
+                    },
+                );
+                w_sig.idle_view.add_css_class("hide-mini");
+                w_sig.playing_view.add_css_class("hide-mini");
+                w_sig.paused_view.add_css_class("hide-mini");
 
-                let win_c = w_sig.window.clone(); let box_c = w_sig.morph_box.clone(); let main_c = w_sig.main_container.clone(); let s_open_c = s_sig.clone();
-                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(16), move || {
-                    win_c.set_visible(false); win_c.set_anchor(Edge::Bottom, true); win_c.set_anchor(Edge::Left, true); win_c.set_anchor(Edge::Right, true);
-                    gtk4::glib::idle_add_local_once(move || {
-                        win_c.queue_allocate(); win_c.set_visible(true); box_c.add_css_class("expanded");
-                        win_c.present();
-                        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || main_c.remove_css_class("ui-hide"));
-                        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(260), move || s_open_c.is_animating.set(false));
-                    });
-                });
+                let win_c = w_sig.window.clone();
+                let box_c = w_sig.morph_box.clone();
+                let main_c = w_sig.main_container.clone();
+                let s_open_c = s_sig.clone();
+                gtk4::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(16),
+                    move || {
+                        win_c.set_visible(false);
+                        win_c.set_anchor(Edge::Bottom, true);
+                        win_c.set_anchor(Edge::Left, true);
+                        win_c.set_anchor(Edge::Right, true);
+                        gtk4::glib::idle_add_local_once(move || {
+                            win_c.queue_allocate();
+                            win_c.set_visible(true);
+                            box_c.add_css_class("expanded");
+                            win_c.present();
+                            gtk4::glib::timeout_add_local_once(
+                                std::time::Duration::from_millis(50),
+                                move || main_c.remove_css_class("ui-hide"),
+                            );
+                            gtk4::glib::timeout_add_local_once(
+                                std::time::Duration::from_millis(260),
+                                move || s_open_c.is_animating.set(false),
+                            );
+                        });
+                    },
+                );
             }
         }
     });
@@ -913,275 +1183,269 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         });
     });
 
-    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-        let mut last_vol = -1.0;
-        while let Ok(mut vol) = vol_rx.recv_blocking() {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            while let Ok(v) = vol_rx.try_recv() { vol = v; }
-            if (vol - last_vol).abs() >= 1.0 {
-                let _ = std::process::Command::new("mpc").args(["volume", &vol.round().to_string()]).spawn();
-                last_vol = vol;
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let mut last_vol = -1.0;
+            while let Ok(mut vol) = vol_rx.recv_blocking() {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                while let Ok(v) = vol_rx.try_recv() {
+                    vol = v;
+                }
+                if (vol - last_vol).abs() >= 1.0 {
+                    let _ = std::process::Command::new("mpc")
+                        .args(["volume", &vol.round().to_string()])
+                        .spawn();
+                    last_vol = vol;
+                }
             }
-        }
-    }).unwrap();
+        })
+        .unwrap();
 
     let mpd_sender_for_search = mpd_sender.clone();
-    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-        while let Ok((mut scope, mut query)) = search_rx.recv_blocking() {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            while let Ok((s, q)) = search_rx.try_recv() { scope = s; query = q; }
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            while let Ok((mut scope, mut query)) = search_rx.recv_blocking() {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                while let Ok((s, q)) = search_rx.try_recv() {
+                    scope = s;
+                    query = q;
+                }
 
-            let search_empty = query.trim().is_empty();
+                let search_empty = query.trim().is_empty();
 
-            if search_empty && scope == "any" {
-                let _ = mpd_sender_for_search.send_blocking(());
-                continue;
-            }
+                if search_empty && scope == "any" {
+                    let _ = mpd_sender_for_search.send_blocking(());
+                    continue;
+                }
 
-            if search_empty && scope == "artist" {
-                let _ = search_res_tx.send_blocking(Vec::new());
-                continue;
-            }
+                if search_empty && scope == "artist" {
+                    let _ = search_res_tx.send_blocking(Vec::new());
+                    continue;
+                }
 
-            let mut results = Vec::new();
-            let active_scope = if scope == "any" { "any" } else { scope.as_str() };
+                let mut results = Vec::new();
+                let active_scope = if scope == "any" {
+                    "any"
+                } else {
+                    scope.as_str()
+                };
 
-            if let Ok(mut stream) = std::net::TcpStream::connect("127.0.0.1:6600") {
-                if let Ok(stream_clone) = stream.try_clone() {
-                    use std::io::{BufRead, BufReader, Write};
+                if let Ok(mut stream) = std::net::TcpStream::connect("127.0.0.1:6600") {
+                    if let Ok(stream_clone) = stream.try_clone() {
+                        use std::io::{BufRead, BufReader, Write};
 
-                    let mut reader = BufReader::new(stream_clone);
-                    let mut buf = String::new();
-                    let _ = reader.read_line(&mut buf);
+                        let mut reader = BufReader::new(stream_clone);
+                        let mut buf = String::new();
+                        let _ = reader.read_line(&mut buf);
 
-                    if active_scope == "playlist" {
-                        results.push(TrackData {
-                            title: "󱍙 Master Library (All Songs)".to_string(),
-                            artist: "Entire Music Collection".to_string(),
-                            duration: "".to_string(),
-                            file_uri: "master".to_string(),
-                            is_playing: false,
-                            queue_pos: None,
-                            track_count: None,
-                            album: None,
-                        });
+                        if active_scope == "playlist" {
+                            results.push(TrackData {
+                                title: "󱍙 Master Library (All Songs)".to_string(),
+                                artist: "Entire Music Collection".to_string(),
+                                duration: "".to_string(),
+                                file_uri: "master".to_string(),
+                                is_playing: false,
+                                queue_pos: None,
+                                track_count: None,
+                                album: None,
+                            });
 
-                        if stream.write_all(b"lsplaylists\n").is_ok() {
-                            loop {
-                                buf.clear();
-                                if reader.read_line(&mut buf).is_err() || buf.is_empty() { break; }
-                                let line = buf.trim();
-                                if line == "OK" || line.starts_with("ACK") { break; }
+                            if stream.write_all(b"lsplaylists\n").is_ok() {
+                                loop {
+                                    buf.clear();
+                                    if reader.read_line(&mut buf).is_err() || buf.is_empty() {
+                                        break;
+                                    }
+                                    let line = buf.trim();
+                                    if line == "OK" || line.starts_with("ACK") {
+                                        break;
+                                    }
 
-                                if line.starts_with("playlist: ") {
-                                    let pl_name = line[10..].to_string();
-                                    if search_empty || pl_name.to_lowercase().contains(&query.trim().to_lowercase()) {
-                                        results.push(TrackData {
-                                            title: pl_name,
-                                            artist: "Saved Playlist".to_string(),
-                                            duration: "".to_string(),
-                                            file_uri: "playlist".to_string(),
+                                    if line.starts_with("playlist: ") {
+                                        let pl_name = line[10..].to_string();
+                                        if search_empty
+                                            || pl_name
+                                                .to_lowercase()
+                                                .contains(&query.trim().to_lowercase())
+                                        {
+                                            results.push(TrackData {
+                                                title: pl_name,
+                                                artist: "Saved Playlist".to_string(),
+                                                duration: "".to_string(),
+                                                file_uri: "playlist".to_string(),
+                                                is_playing: false,
+                                                queue_pos: None,
+                                                track_count: None,
+                                                album: None,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            let cmd = if search_empty {
+                                if active_scope == "album" {
+                                    "search album \"\"\n".to_string()
+                                } else if active_scope == "title" {
+                                    "search title \"\"\n".to_string()
+                                } else {
+                                    format!(
+                                        "search {} \"{}\"\n",
+                                        active_scope,
+                                        query.replace("\"", "\\\"")
+                                    )
+                                }
+                            } else {
+                                format!(
+                                    "search {} \"{}\"\n",
+                                    active_scope,
+                                    query.replace("\"", "\\\"")
+                                )
+                            };
+
+                            if stream.write_all(cmd.as_bytes()).is_ok() {
+                                let mut current_track: Option<TrackData> = None;
+                                let mut current_album = String::new();
+                                let mut album_map: std::collections::HashMap<String, TrackData> =
+                                    std::collections::HashMap::new();
+
+                                loop {
+                                    buf.clear();
+                                    if reader.read_line(&mut buf).is_err() || buf.is_empty() {
+                                        break;
+                                    }
+                                    let line = buf.trim();
+
+                                    if line == "OK" || line.starts_with("ACK") {
+                                        if let Some(mut track) = current_track.take() {
+                                            if track.title == "Unknown" {
+                                                track.title = track
+                                                    .file_uri
+                                                    .split('/')
+                                                    .last()
+                                                    .unwrap_or("Unknown")
+                                                    .to_string();
+                                            }
+                                            if active_scope == "album" {
+                                                if !current_album.is_empty() {
+                                                    let entry = album_map
+                                                        .entry(current_album.clone())
+                                                        .or_insert(TrackData {
+                                                            title: current_album.clone(),
+                                                            artist: track.artist.clone(),
+                                                            duration: "".to_string(),
+                                                            file_uri: "".to_string(),
+                                                            is_playing: false,
+                                                            queue_pos: None,
+                                                            track_count: Some(0),
+                                                            album: Some(current_album.clone()),
+                                                        });
+                                                    entry.track_count =
+                                                        Some(entry.track_count.unwrap() + 1);
+                                                }
+                                            } else {
+                                                results.push(track);
+                                            }
+                                        }
+                                        break;
+                                    }
+
+                                    if line.starts_with("file: ") {
+                                        if let Some(mut track) = current_track.take() {
+                                            if track.title == "Unknown" {
+                                                track.title = track
+                                                    .file_uri
+                                                    .split('/')
+                                                    .last()
+                                                    .unwrap_or("Unknown")
+                                                    .to_string();
+                                            }
+                                            if active_scope == "album" {
+                                                if !current_album.is_empty() {
+                                                    let entry = album_map
+                                                        .entry(current_album.clone())
+                                                        .or_insert(TrackData {
+                                                            title: current_album.clone(),
+                                                            artist: track.artist.clone(),
+                                                            duration: "".to_string(),
+                                                            file_uri: "".to_string(),
+                                                            is_playing: false,
+                                                            queue_pos: None,
+                                                            track_count: Some(0),
+                                                            album: Some(current_album.clone()),
+                                                        });
+                                                    entry.track_count =
+                                                        Some(entry.track_count.unwrap() + 1);
+                                                }
+                                            } else {
+                                                results.push(track);
+                                                if !search_empty && results.len() >= 40 {
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        current_album = String::new();
+                                        current_track = Some(TrackData {
+                                            title: "Unknown".to_string(),
+                                            artist: "Unknown Artist".to_string(),
+                                            duration: "0:00".to_string(),
+                                            file_uri: line[6..].to_string(),
                                             is_playing: false,
                                             queue_pos: None,
                                             track_count: None,
                                             album: None,
                                         });
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        let cmd = if search_empty {
-                            if active_scope == "album" { "search album \"\"\n".to_string() }
-                            else if active_scope == "title" { "search title \"\"\n".to_string() }
-                            else { format!("search {} \"{}\"\n", active_scope, query.replace("\"", "\\\"")) }
-                        } else {
-                            format!("search {} \"{}\"\n", active_scope, query.replace("\"", "\\\""))
-                        };
-
-                        if stream.write_all(cmd.as_bytes()).is_ok() {
-                            let mut current_track: Option<TrackData> = None;
-                            let mut current_album = String::new();
-                            let mut album_map: std::collections::HashMap<String, TrackData> = std::collections::HashMap::new();
-
-                            loop {
-                                buf.clear();
-                                if reader.read_line(&mut buf).is_err() || buf.is_empty() { break; }
-                                let line = buf.trim();
-
-                                if line == "OK" || line.starts_with("ACK") {
-                                    if let Some(mut track) = current_track.take() {
-                                        if track.title == "Unknown" { track.title = track.file_uri.split('/').last().unwrap_or("Unknown").to_string(); }
-                                        if active_scope == "album" {
-                                            if !current_album.is_empty() {
-                                                let entry = album_map.entry(current_album.clone()).or_insert(TrackData { title: current_album.clone(), artist: track.artist.clone(), duration: "".to_string(), file_uri: "".to_string(), is_playing: false, queue_pos: None, track_count: Some(0), album: Some(current_album.clone()) });
-                                                entry.track_count = Some(entry.track_count.unwrap() + 1);
+                                    } else if line.starts_with("Title: ") {
+                                        if let Some(track) = current_track.as_mut() {
+                                            track.title = line[7..].to_string();
+                                        }
+                                    } else if line.starts_with("Artist: ") {
+                                        if let Some(track) = current_track.as_mut() {
+                                            track.artist = line[8..].to_string();
+                                        }
+                                    } else if line.starts_with("Album: ") {
+                                        current_album = line[7..].to_string();
+                                        if let Some(track) = current_track.as_mut() {
+                                            track.album = Some(current_album.clone());
+                                        }
+                                    } else if line.starts_with("Time: ") {
+                                        if let Some(track) = current_track.as_mut() {
+                                            if let Ok(secs) = line[6..].parse::<u32>() {
+                                                track.duration =
+                                                    format!("{}:{:02}", secs / 60, secs % 60);
                                             }
-                                        } else {
-                                            results.push(track);
                                         }
                                     }
-                                    break;
                                 }
 
-                                if line.starts_with("file: ") {
-                                    if let Some(mut track) = current_track.take() {
-                                        if track.title == "Unknown" { track.title = track.file_uri.split('/').last().unwrap_or("Unknown").to_string(); }
-                                        if active_scope == "album" {
-                                            if !current_album.is_empty() {
-                                                let entry = album_map.entry(current_album.clone()).or_insert(TrackData { title: current_album.clone(), artist: track.artist.clone(), duration: "".to_string(), file_uri: "".to_string(), is_playing: false, queue_pos: None, track_count: Some(0), album: Some(current_album.clone()) });
-                                                entry.track_count = Some(entry.track_count.unwrap() + 1);
-                                            }
-                                        } else {
-                                            results.push(track);
-                                            if !search_empty && results.len() >= 40 { break; }
-                                        }
+                                if active_scope == "album" {
+                                    let mut albums: Vec<TrackData> =
+                                        album_map.into_values().collect();
+                                    albums.sort_by(|a, b| a.title.cmp(&b.title));
+                                    if search_empty {
+                                        albums.truncate(30);
                                     }
-                                    current_album = String::new();
-                                    current_track = Some(TrackData {
-                                        title: "Unknown".to_string(),
-                                        artist: "Unknown Artist".to_string(),
-                                        duration: "0:00".to_string(),
-                                        file_uri: line[6..].to_string(),
-                                        is_playing: false,
-                                        queue_pos: None,
-                                        track_count: None,
-                                        album: None,
-                                    });
-                                } else if line.starts_with("Title: ") {
-                                    if let Some(track) = current_track.as_mut() { track.title = line[7..].to_string(); }
-                                } else if line.starts_with("Artist: ") {
-                                    if let Some(track) = current_track.as_mut() { track.artist = line[8..].to_string(); }
-                                } else if line.starts_with("Album: ") {
-                                    current_album = line[7..].to_string();
-                                    if let Some(track) = current_track.as_mut() { track.album = Some(current_album.clone()); }
-                                } else if line.starts_with("Time: ") {
-                                    if let Some(track) = current_track.as_mut() {
-                                        if let Ok(secs) = line[6..].parse::<u32>() { track.duration = format!("{}:{:02}", secs / 60, secs % 60); }
-                                    }
+                                    results.extend(albums);
                                 }
-                            }
 
-                            if active_scope == "album" {
-                                let mut albums: Vec<TrackData> = album_map.into_values().collect();
-                                albums.sort_by(|a, b| a.title.cmp(&b.title));
-                                if search_empty { albums.truncate(30); }
-                                results.extend(albums);
-                            }
-
-                            if active_scope == "title" && search_empty {
-                                results.reverse();
-                                results.truncate(30);
+                                if active_scope == "title" && search_empty {
+                                    results.reverse();
+                                    results.truncate(30);
+                                }
                             }
                         }
                     }
                 }
+                let _ = search_res_tx.send_blocking(results);
             }
-            let _ = search_res_tx.send_blocking(results);
-        }
-    }).unwrap();
+        })
+        .unwrap();
 
     let _ = mpd_sender.send_blocking(());
     backend::start_idle_watcher(mpd_sender);
 
     let is_mpd_playing_thread = is_mpd_playing.clone();
-    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-        let input_config = if std::path::Path::new("/tmp/mpd.fifo").exists() {
-            "[input]\nmethod = fifo\nsource = /tmp/mpd.fifo\n"
-        } else {
-            "[input]\nmethod = pipewire\n"
-        };
-
-        let config_path = "/tmp/dynamic_island_cava.conf";
-        let config_content = format!(
-            "[general]\nbars = 8\nframerate = 60\n{}\n[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = binary\nbit_format = 16bit\nchannels = mono\n[smoothing]\nmonstercat = 1\nintegral = 90\ngravity = 100\nnoise_reduction = 85\n",
-            input_config
-        );
-        let _ = std::fs::write(config_path, &config_content);
-
-        let cava_spawned = if let Ok(mut child) = std::process::Command::new("cava").arg("-p").arg(config_path).stdout(std::process::Stdio::piped()).spawn() {
-            if let Some(mut stdout) = child.stdout.take() {
-                let mut buffer = [0u8; 16];
-                use std::io::Read;
-                let mut read_ok = false;
-                while stdout.read_exact(&mut buffer).is_ok() {
-                    read_ok = true;
-                    if let Ok(mut t) = bar_targets.lock() {
-                        for i in 0..8 { t[i] = (u16::from_ne_bytes([buffer[i * 2], buffer[i * 2 + 1]]) as f64 / 4500.0) + 3.0; }
-                    }
-                }
-                read_ok
-            } else { false }
-        } else { false };
-
-        if !cava_spawned {
-            if let Ok(mut child) = std::process::Command::new("parec")
-                .args(["--channels=1", "--rate=44100", "--format=s16le", "--latency-msec=10"])
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-            {
-                if let Some(mut stdout) = child.stdout.take() {
-                    use std::io::Read;
-
-                    // Buffer of 512 samples = 1024 bytes (11.6ms chunks)
-                    let mut pcm_buf = [0u8; 1024];
-                    let freqs: [f64; 8] = [65.0, 140.0, 320.0, 750.0, 1600.0, 3500.0, 7500.0, 13000.0];
-                    let mut coeffs = [0.0f64; 8];
-                    for i in 0..8 {
-                        let omega = 2.0 * std::f64::consts::PI * freqs[i] / 44100.0;
-                        coeffs[i] = 2.0 * omega.cos();
-                    }
-                    let sensitivities: [f64; 8] = [1.35, 1.45, 1.25, 1.10, 1.30, 1.65, 2.10, 2.70];
-
-                    while stdout.read_exact(&mut pcm_buf).is_ok() {
-                        if !is_mpd_playing_thread.load(std::sync::atomic::Ordering::Relaxed) {
-                            if let Ok(mut t) = bar_targets.lock() {
-                                for i in 0..8 { t[i] = 3.0; }
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(50));
-                            let mut drain = [0u8; 4096];
-                            let _ = stdout.read(&mut drain);
-                            continue;
-                        }
-
-                        // We process as fast as parec outputs, no need to manually discard bytes.
-                        // The optimized Goertzel runs in microseconds, so we will never fall behind.
-
-                        let mut q1 = [0.0f64; 8];
-                        let mut q2 = [0.0f64; 8];
-
-                        for chunk in pcm_buf.chunks_exact(2) {
-                            let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
-                            for i in 0..8 {
-                                let q0 = coeffs[i] * q1[i] - q2[i] + sample;
-                                q2[i] = q1[i];
-                                q1[i] = q0;
-                            }
-                        }
-
-                        let mut raw_bars = [3.0f64; 8];
-                        for i in 0..8 {
-                            let mag = (q1[i] * q1[i] + q2[i] * q2[i] - q1[i] * q2[i] * coeffs[i]).sqrt() / 256.0;
-                            raw_bars[i] = (mag * 60.0 * sensitivities[i]).clamp(0.0, 12.0) + 3.0;
-                        }
-
-                        // Monstercat wave smoothing
-                        let mut smoothed = raw_bars;
-                        for _ in 0..2 {
-                            for i in 0..8 {
-                                if i > 0 { smoothed[i] = smoothed[i].max(smoothed[i - 1] * 0.70); }
-                                if i < 7 { smoothed[i] = smoothed[i].max(smoothed[i + 1] * 0.70); }
-                            }
-                        }
-
-                        if let Ok(mut t) = bar_targets.lock() {
-                            for i in 0..8 {
-                                t[i] = smoothed[i];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }).unwrap();
+    crate::visualizer::spawn_audio_thread(is_mpd_playing_thread, bar_targets.clone());
 }

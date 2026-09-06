@@ -5,12 +5,15 @@ mod backend;
 mod engine;
 mod queue;
 mod ui;
+mod visualizer;
 
 use gtk4::prelude::*;
 use gtk4::Application;
 use std::rc::Rc;
 
 fn main() {
+    backend::cleanup_album_art_cache();
+
     if std::env::var_os("GSK_RENDERER").is_none() {
         std::env::set_var("GSK_RENDERER", "cairo");
     }
@@ -37,8 +40,13 @@ fn main() {
         backend::start_worker(cmd_rx);
 
         // 3. Build the Queue Panel
-        let q_panel_rc = Rc::new(queue::QueuePanel::new(widgets.view_stack.clone(), cmd_tx.clone()));
-        widgets.view_stack.add_named(&q_panel_rc.container, Some("queue_page"));
+        let q_panel_rc = Rc::new(queue::QueuePanel::new(
+            widgets.view_stack.clone(),
+            cmd_tx.clone(),
+        ));
+        widgets
+            .view_stack
+            .add_named(&q_panel_rc.container, Some("queue_page"));
 
         // 4. Attach all logic, physics, and state (Brain)
         engine::start(widgets.clone(), q_panel_rc, cmd_tx);
@@ -51,8 +59,12 @@ fn main() {
 
         // 6. Periodic Memory Purge: aggressively returns freed heap pages to OS
         gtk4::glib::timeout_add_seconds_local(45, || {
-            extern "C" { fn malloc_trim(pad: usize) -> i32; }
-            unsafe { malloc_trim(0); }
+            extern "C" {
+                fn malloc_trim(pad: usize) -> i32;
+            }
+            unsafe {
+                malloc_trim(0);
+            }
             gtk4::glib::ControlFlow::Continue
         });
     });

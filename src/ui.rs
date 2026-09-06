@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box, CssProvider, DrawingArea, Label, Orientation,
-    Overlay, Stack, StackTransitionType, Button
+    Align, Application, ApplicationWindow, Box, Button, CssProvider, DrawingArea, Label,
+    Orientation, Overlay, Stack, StackTransitionType,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use std::path::Path;
@@ -52,8 +52,12 @@ pub fn build(app: &Application) -> AppWidgets {
     // --- DYNAMIC CSS LOADING ---
     let css_provider = CssProvider::new();
 
-    let config_dir = std::env::var("XDG_CONFIG_HOME")
-        .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_else(|_| "".to_string())));
+    let config_dir = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| {
+        format!(
+            "{}/.config",
+            std::env::var("HOME").unwrap_or_else(|_| "".to_string())
+        )
+    });
     let custom_css_path = format!("{}/wayland-widget/style.css", config_dir);
 
     // Load from ~/.config/wayland-widget/style.css if it exists, otherwise use baked-in fallback
@@ -439,4 +443,3 @@ pub fn build(app: &Application) -> AppWidgets {
         queue_btn,
     }
 }
-

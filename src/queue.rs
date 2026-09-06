@@ -1,11 +1,11 @@
+use crate::backend::BackendCommand;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box, Button, Entry, Label, ListBox, ListBoxRow, Orientation,
-    Overlay, ScrolledWindow, SelectionMode, Stack,
+    Align, Box, Button, Entry, Label, ListBox, ListBoxRow, Orientation, Overlay, ScrolledWindow,
+    SelectionMode, Stack,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use crate::backend::BackendCommand;
 
 #[allow(dead_code)]
 #[derive(Clone)]
@@ -109,7 +109,7 @@ impl QueuePanel {
             ("1", "Playlist", "playlist"),
             ("2", "Artist", "artist"),
             ("3", "Album", "album"),
-            ("4", "Title", "title")
+            ("4", "Title", "title"),
         ];
 
         let scope_list_clone = current_scope.clone();
@@ -315,7 +315,10 @@ impl QueuePanel {
                 return gtk4::glib::Propagation::Stop;
             }
 
-            if keyval == gtk4::gdk::Key::BackSpace && bar_key_clone.text().is_empty() && pill_backspace.is_visible() {
+            if keyval == gtk4::gdk::Key::BackSpace
+                && bar_key_clone.text().is_empty()
+                && pill_backspace.is_visible()
+            {
                 *scope_backspace.borrow_mut() = "any".to_string();
                 pill_backspace.set_visible(false);
                 bar_key_clone.set_text(" ");
@@ -339,31 +342,44 @@ impl QueuePanel {
         });
 
         // --- DRAG AND DROP ---
-        let drop_target = gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
+        let drop_target =
+            gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
         let lb_motion = list_box.clone();
         drop_target.connect_motion(move |_, _, y| {
             let mut i = 0;
-            while let Some(r) = lb_motion.row_at_index(i) { r.remove_css_class("drag-hover"); i += 1; }
-            if let Some(row) = lb_motion.row_at_y(y as i32) { row.add_css_class("drag-hover"); }
+            while let Some(r) = lb_motion.row_at_index(i) {
+                r.remove_css_class("drag-hover");
+                i += 1;
+            }
+            if let Some(row) = lb_motion.row_at_y(y as i32) {
+                row.add_css_class("drag-hover");
+            }
             gtk4::gdk::DragAction::MOVE
         });
 
         let lb_leave = list_box.clone();
         drop_target.connect_leave(move |_| {
             let mut i = 0;
-            while let Some(r) = lb_leave.row_at_index(i) { r.remove_css_class("drag-hover"); i += 1; }
+            while let Some(r) = lb_leave.row_at_index(i) {
+                r.remove_css_class("drag-hover");
+                i += 1;
+            }
         });
 
         let lb_drop = list_box.clone();
         let cmd_tx_drop = cmd_tx.clone();
         drop_target.connect_drop(move |_, value, _, y| {
             let mut i = 0;
-            while let Some(r) = lb_drop.row_at_index(i) { r.remove_css_class("drag-hover"); i += 1; }
+            while let Some(r) = lb_drop.row_at_index(i) {
+                r.remove_css_class("drag-hover");
+                i += 1;
+            }
             if let Ok(from_pos_str) = value.get::<String>() {
                 if let Ok(from_pos) = from_pos_str.parse::<u32>() {
                     if let Some(target_row) = lb_drop.row_at_y(y as i32) {
                         if let Ok(to_pos) = target_row.widget_name().to_string().parse::<u32>() {
-                            let _ = cmd_tx_drop.send_blocking(BackendCommand::MoveQueue(from_pos, to_pos));
+                            let _ = cmd_tx_drop
+                                .send_blocking(BackendCommand::MoveQueue(from_pos, to_pos));
                             return true;
                         }
                     }
@@ -400,7 +416,11 @@ impl QueuePanel {
     pub fn show_save_ui(&self) {
         self.save_entry.set_text("");
         let count = self.total_queue_len.get();
-        self.save_count_lbl.set_label(&format!("Saving {} track{}", count, if count == 1 { "" } else { "s" }));
+        self.save_count_lbl.set_label(&format!(
+            "Saving {} track{}",
+            count,
+            if count == 1 { "" } else { "s" }
+        ));
         self.body_stack.set_visible_child_name("save");
         self.save_entry.grab_focus();
     }
@@ -420,11 +440,15 @@ impl QueuePanel {
             self.total_queue_len.set(total_len);
         }
 
-        for track in tracks { self.add_row(track, is_search, curr_idx, &scope_str); }
+        for track in tracks {
+            self.add_row(track, is_search, curr_idx, &scope_str);
+        }
 
         if current_scroll > 0.0 && !is_search {
             let adj_clone = adj.clone();
-            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(10), move || adj_clone.set_value(current_scroll));
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(10), move || {
+                adj_clone.set_value(current_scroll)
+            });
         }
     }
 
@@ -434,24 +458,35 @@ impl QueuePanel {
 
         let row = ListBoxRow::new();
         row.add_css_class("queue-row");
-        if track.is_playing { row.add_css_class("playing-row"); }
+        if track.is_playing {
+            row.add_css_class("playing-row");
+        }
 
         if let Some(pos) = track.queue_pos {
             row.set_widget_name(&pos.to_string());
             let drag_source = gtk4::DragSource::new();
             drag_source.set_actions(gtk4::gdk::DragAction::MOVE);
-            drag_source.connect_prepare(move |_, _, _| Some(gtk4::gdk::ContentProvider::for_value(&pos.to_string().to_value())));
+            drag_source.connect_prepare(move |_, _, _| {
+                Some(gtk4::gdk::ContentProvider::for_value(
+                    &pos.to_string().to_value(),
+                ))
+            });
             row.add_controller(drag_source);
         }
 
         let hbox = Box::new(Orientation::Horizontal, 12);
-        hbox.set_margin_start(8); hbox.set_margin_end(8); hbox.set_margin_top(6); hbox.set_margin_bottom(6);
+        hbox.set_margin_start(8);
+        hbox.set_margin_end(8);
+        hbox.set_margin_top(6);
+        hbox.set_margin_bottom(6);
 
         let pill = Box::new(Orientation::Vertical, 0);
         pill.set_size_request(4, 14);
         pill.set_valign(Align::Center);
         pill.add_css_class("queue-pill");
-        if track.is_playing { pill.add_css_class("active"); }
+        if track.is_playing {
+            pill.add_css_class("active");
+        }
 
         let text_vbox = Box::new(Orientation::Vertical, 0);
         text_vbox.set_valign(Align::Center);
@@ -477,7 +512,10 @@ impl QueuePanel {
 
         let tx_activate = cmd_tx_clone.clone();
         let vs_activate = self.view_stack.clone();
-        let a_name_activate = match &track.album { Some(a) if !a.is_empty() => a.clone(), _ => track.title.clone() };
+        let a_name_activate = match &track.album {
+            Some(a) if !a.is_empty() => a.clone(),
+            _ => track.title.clone(),
+        };
         let uri_activate = track.file_uri.clone();
         let pl_activate = track.title.clone();
         let pos_activate = track.queue_pos;
@@ -485,15 +523,24 @@ impl QueuePanel {
         row.connect_activate(move |_| {
             if is_search {
                 if is_album_scope {
-                    let _ = tx_activate.send_blocking(BackendCommand::ClearAndPlayAlbum(a_name_activate.clone()));
+                    let _ = tx_activate
+                        .send_blocking(BackendCommand::ClearAndPlayAlbum(a_name_activate.clone()));
                 } else if is_playlist_scope {
-                    if uri_activate == "master" { let _ = tx_activate.send_blocking(BackendCommand::CropAndLoadMaster); }
-                    else { let _ = tx_activate.send_blocking(BackendCommand::CropAndLoadPlaylist(pl_activate.clone())); }
+                    if uri_activate == "master" {
+                        let _ = tx_activate.send_blocking(BackendCommand::CropAndLoadMaster);
+                    } else {
+                        let _ = tx_activate.send_blocking(BackendCommand::CropAndLoadPlaylist(
+                            pl_activate.clone(),
+                        ));
+                    }
                 } else {
-                    let _ = tx_activate.send_blocking(BackendCommand::PlayNext(uri_activate.clone()));
+                    let _ =
+                        tx_activate.send_blocking(BackendCommand::PlayNext(uri_activate.clone()));
                 }
             } else {
-                if let Some(pos) = pos_activate { let _ = tx_activate.send_blocking(BackendCommand::PlayQueue(pos)); }
+                if let Some(pos) = pos_activate {
+                    let _ = tx_activate.send_blocking(BackendCommand::PlayQueue(pos));
+                }
             }
             vs_activate.set_visible_child_name("player_page");
         });
@@ -514,27 +561,43 @@ impl QueuePanel {
                 btn_next.add_css_class("row-action-btn");
                 btn_next.set_can_focus(false);
                 let tx_next = cmd_tx_clone.clone();
-                let a_name_next = match &track.album { Some(a) if !a.is_empty() => a.clone(), _ => track.title.clone() };
-                btn_next.connect_clicked(move |_| { let _ = tx_next.send_blocking(BackendCommand::InsertAlbumNext(a_name_next.clone())); });
+                let a_name_next = match &track.album {
+                    Some(a) if !a.is_empty() => a.clone(),
+                    _ => track.title.clone(),
+                };
+                btn_next.connect_clicked(move |_| {
+                    let _ =
+                        tx_next.send_blocking(BackendCommand::InsertAlbumNext(a_name_next.clone()));
+                });
 
                 let btn_add = Button::with_label("󰐒");
                 btn_add.add_css_class("row-action-btn");
                 btn_add.add_css_class("add-btn");
                 btn_add.set_can_focus(false);
                 let tx_add = cmd_tx_clone.clone();
-                let a_name_add = match &track.album { Some(a) if !a.is_empty() => a.clone(), _ => track.title.clone() };
-                btn_add.connect_clicked(move |_| { let _ = tx_add.send_blocking(BackendCommand::AppendAlbumEnd(a_name_add.clone())); });
+                let a_name_add = match &track.album {
+                    Some(a) if !a.is_empty() => a.clone(),
+                    _ => track.title.clone(),
+                };
+                btn_add.connect_clicked(move |_| {
+                    let _ =
+                        tx_add.send_blocking(BackendCommand::AppendAlbumEnd(a_name_add.clone()));
+                });
 
                 action_box.append(&btn_next);
                 action_box.append(&btn_add);
-
             } else if !is_playlist_scope {
                 let btn_next = Button::with_label("");
                 btn_next.add_css_class("row-action-btn");
                 btn_next.set_can_focus(false);
                 let u_next = track.file_uri.clone();
                 let tx_next = cmd_tx_clone.clone();
-                btn_next.connect_clicked(move |_| { let _ = tx_next.send_blocking(BackendCommand::SmartInsert(u_next.clone(), current_playing_idx + 1)); });
+                btn_next.connect_clicked(move |_| {
+                    let _ = tx_next.send_blocking(BackendCommand::SmartInsert(
+                        u_next.clone(),
+                        current_playing_idx + 1,
+                    ));
+                });
 
                 let btn_add = Button::with_label("󰐒");
                 btn_add.add_css_class("row-action-btn");
@@ -542,7 +605,12 @@ impl QueuePanel {
                 btn_add.set_can_focus(false);
                 let u2 = track.file_uri.clone();
                 let tx2 = cmd_tx_clone.clone();
-                btn_add.connect_clicked(move |_| { let _ = tx2.send_blocking(BackendCommand::SmartInsert(u2.clone(), current_playing_idx + 26)); });
+                btn_add.connect_clicked(move |_| {
+                    let _ = tx2.send_blocking(BackendCommand::SmartInsert(
+                        u2.clone(),
+                        current_playing_idx + 26,
+                    ));
+                });
 
                 action_box.append(&btn_next);
                 action_box.append(&btn_add);
@@ -555,7 +623,9 @@ impl QueuePanel {
             if let Some(pos) = track.queue_pos {
                 btn_next.connect_clicked(move |_| {
                     let mut target = current_playing_idx + 1;
-                    if pos < current_playing_idx { target = current_playing_idx; }
+                    if pos < current_playing_idx {
+                        target = current_playing_idx;
+                    }
                     let _ = tx_n.send_blocking(BackendCommand::MoveQueue(pos, target));
                 });
             }
@@ -566,9 +636,12 @@ impl QueuePanel {
             btn_trash.set_can_focus(false);
             let tx_d = cmd_tx_clone.clone();
             if let Some(pos) = track.queue_pos {
-                btn_trash.connect_clicked(move |_| { let _ = tx_d.send_blocking(BackendCommand::DeleteQueue(pos)); });
+                btn_trash.connect_clicked(move |_| {
+                    let _ = tx_d.send_blocking(BackendCommand::DeleteQueue(pos));
+                });
             }
-            action_box.append(&btn_next); action_box.append(&btn_trash);
+            action_box.append(&btn_next);
+            action_box.append(&btn_trash);
         }
 
         let duration_str = if is_album_scope {
