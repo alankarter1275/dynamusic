@@ -413,11 +413,11 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         for i in 0..8 {
             let target = if mpd_state == MpdState::Playing { targets[i] } else { 3.0 };
             if target > current_bars[i] {
-                // Instant attack (fast punchy response to beats)
-                current_bars[i] += (target - current_bars[i]) * 0.70;
+                // Smooth attack: glide up towards peaks instead of snapping
+                current_bars[i] += (target - current_bars[i]) * 0.25;
             } else {
-                // Smooth exponential decay (natural audio meter falloff)
-                current_bars[i] = (current_bars[i] * 0.88).max(target).max(3.0);
+                // Slow, graceful decay
+                current_bars[i] = (current_bars[i] * 0.94).max(target).max(3.0);
             }
         }
 
