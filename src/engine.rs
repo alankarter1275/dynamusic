@@ -724,6 +724,7 @@ pub fn start(
     let progress_area_sync = widgets.progress_area.clone();
     let q_panel_sync = q_panel_rc.clone();
     let is_mpd_playing_sync = is_mpd_playing.clone();
+    let is_first_sync = Cell::new(true);
 
     gtk4::glib::spawn_future_local(async move {
         while let Ok(data) = ui_sync_rx.recv().await {
@@ -767,20 +768,55 @@ pub fn start(
                 (data.duration % 60.0) as u64
             ));
 
-            s_sync.current_mpd_state.set(data.state);
-            match data.state {
+            let prev_state = s_sync.current_mpd_state.get();
+            let new_state = data.state;
+            s_sync.current_mpd_state.set(new_state);
+
+            let first = is_first_sync.get();
+            if first {
+                is_first_sync.set(false);
+            }
+
+            match new_state {
                 MpdState::Stopped => {
-                    mpd_w.content_stack.set_visible_child_name("idle");
-                    mpd_w.morph_box.remove_css_class("music-playing");
+                    if !first && prev_state != MpdState::Stopped && !s_sync.is_expanded.get() {
+                        // Beat 1: Elements suck inward into the center
+                        mpd_w.playing_view.add_css_class("collapse-prep");
+                        mpd_w.paused_view.add_css_class("collapse-prep");
+                        mpd_w.idle_view.add_css_class("show-mini-prep");
+
+                        let mw = mpd_w.clone();
+                        gtk4::glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(80),
+                            move || {
+                                // Beat 2: Pill snaps down from 180px to 27px
+                                mw.morph_box.remove_css_class("music-playing");
+                                mw.content_stack.set_visible_child_name("idle");
+                                mw.playing_view.remove_css_class("collapse-prep");
+                                mw.paused_view.remove_css_class("collapse-prep");
+
+                                let mw2 = mw.clone();
+                                gtk4::glib::timeout_add_local_once(
+                                    std::time::Duration::from_millis(150),
+                                    move || {
+                                        // Beat 3: Arch logo springs/blooms outward!
+                                        mw2.idle_view.remove_css_class("show-mini-prep");
+                                        mw2.idle_view.remove_css_class("hide-mini");
+                                    },
+                                );
+                            },
+                        );
+                    } else {
+                        mpd_w.content_stack.set_visible_child_name("idle");
+                        mpd_w.morph_box.remove_css_class("music-playing");
+                    }
                 }
                 MpdState::Playing | MpdState::Paused => {
-                    mpd_w
-                        .btn_play
-                        .set_label(if data.state == MpdState::Playing {
-                            ""
-                        } else {
-                            ""
-                        });
+                    mpd_w.btn_play.set_label(if new_state == MpdState::Playing {
+                        ""
+                    } else {
+                        ""
+                    });
                     if data.random {
                         mpd_w.btn_shuffle.add_css_class("active");
                         mpd_w.shuffle_stack.set_visible_child_name("on");
@@ -835,14 +871,41 @@ pub fn start(
                         mpd_w.large_art_stack.queue_draw();
                     }
 
-                    mpd_w.content_stack.set_visible_child_name(
-                        if data.state == MpdState::Playing {
-                            "playing"
-                        } else {
-                            "paused"
-                        },
-                    );
-                    mpd_w.morph_box.add_css_class("music-playing");
+                    let target_child = if new_state == MpdState::Playing {
+                        "playing"
+                    } else {
+                        "paused"
+                    };
+
+                    if !first && prev_state == MpdState::Stopped && !s_sync.is_expanded.get() {
+                        // Beat 1: Arch logo sucks into center
+                        mpd_w.idle_view.add_css_class("hide-mini");
+                        mpd_w.playing_view.add_css_class("show-mini-prep");
+                        mpd_w.paused_view.add_css_class("show-mini-prep");
+
+                        let mw = mpd_w.clone();
+                        gtk4::glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(70),
+                            move || {
+                                // Beat 2: Pill stretches horizontally to 180px
+                                mw.content_stack.set_visible_child_name(target_child);
+                                mw.morph_box.add_css_class("music-playing");
+
+                                let mw2 = mw.clone();
+                                gtk4::glib::timeout_add_local_once(
+                                    std::time::Duration::from_millis(130),
+                                    move || {
+                                        // Beat 3: Title and visualizer slide outward into place
+                                        mw2.playing_view.remove_css_class("show-mini-prep");
+                                        mw2.paused_view.remove_css_class("show-mini-prep");
+                                    },
+                                );
+                            },
+                        );
+                    } else {
+                        mpd_w.content_stack.set_visible_child_name(target_child);
+                        mpd_w.morph_box.add_css_class("music-playing");
+                    }
                 }
             }
 

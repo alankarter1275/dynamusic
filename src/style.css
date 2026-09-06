@@ -11,11 +11,11 @@ window { background: transparent; }
     padding: 0px;
     min-width: 27px;
 
-    transition: min-width 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
+    transition: min-width 240ms cubic-bezier(0.25, 1.15, 0.45, 1.0),
                 min-height 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
-                border-radius 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
-                padding-left 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0),
-                padding-right 250ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+                border-radius 240ms cubic-bezier(0.25, 1.15, 0.45, 1.0),
+                padding-left 240ms cubic-bezier(0.25, 1.15, 0.45, 1.0),
+                padding-right 240ms cubic-bezier(0.25, 1.15, 0.45, 1.0);
 }
 
 #morph_box.music-playing {
@@ -44,10 +44,18 @@ window { background: transparent; }
     padding: 0;
     opacity: 1.0;
     transform: scale(1.0);
-    transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: opacity 160ms ease-out, transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.arch-logo.hide-mini { opacity: 0.0; transform: scale(0.5); }
-.arch-logo.show-mini-prep { opacity: 0.0; transform: scale(0.5); transition: none; }
+.arch-logo.hide-mini {
+    opacity: 0.0;
+    transform: scale(0.2);
+    transition: opacity 80ms ease-in, transform 90ms ease-in;
+}
+.arch-logo.show-mini-prep {
+    opacity: 0.0;
+    transform: scale(0.2);
+    transition: none;
+}
 
 .mini-song-title {
     font-family: "Adwaita Sans", sans-serif;
@@ -56,23 +64,44 @@ window { background: transparent; }
     color: #ffffff;
     margin-left: 0px;
     opacity: 1.0;
-    transform: translateX(0px);
-    transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transform: translateX(0px) scale(1.0);
+    transition: opacity 160ms ease-out, transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
 }
 
 .mini-visualizer {
     opacity: 1.0;
-    transform: translateX(0px);
-    transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transform: translateX(0px) scale(1.0);
+    transition: opacity 160ms ease-out, transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
 }
 
 .music-view { opacity: 1.0; }
 
+/* When collapsing to Arch logo: elements suck into the center */
+.music-view.collapse-prep .mini-song-title {
+    opacity: 0.0;
+    transform: translateX(35px) scale(0.5);
+    transition: opacity 80ms ease-in, transform 90ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.music-view.collapse-prep .mini-visualizer {
+    opacity: 0.0;
+    transform: translateX(-35px) scale(0.5);
+    transition: opacity 80ms ease-in, transform 90ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* When opening player or hiding */
 .music-view.hide-mini .mini-song-title { opacity: 0.0; transform: translateX(-20px); }
 .music-view.hide-mini .mini-visualizer { opacity: 0.0; transform: translateX(20px); }
 
-.music-view.show-mini-prep .mini-song-title { opacity: 0.0; transform: translateX(-20px); transition: none; }
-.music-view.show-mini-prep .mini-visualizer { opacity: 0.0; transform: translateX(20px); transition: none; }
+.music-view.show-mini-prep .mini-song-title {
+    opacity: 0.0;
+    transform: translateX(35px) scale(0.5);
+    transition: none;
+}
+.music-view.show-mini-prep .mini-visualizer {
+    opacity: 0.0;
+    transform: translateX(-35px) scale(0.5);
+    transition: none;
+}
 
 /* ------------------------------------ */
 

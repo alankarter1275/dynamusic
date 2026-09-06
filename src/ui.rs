@@ -111,8 +111,7 @@ pub fn build(app: &Application) -> AppWidgets {
     morph_box.set_size_request(-1, 27);
 
     let content_stack = Stack::new();
-    content_stack.set_transition_type(StackTransitionType::Crossfade);
-    content_stack.set_transition_duration(200);
+    content_stack.set_transition_type(StackTransitionType::None);
     content_stack.set_hhomogeneous(false);
     content_stack.set_vhomogeneous(false);
     content_stack.set_valign(Align::Start);
