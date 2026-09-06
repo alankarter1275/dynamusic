@@ -82,6 +82,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     });
 
     let bar_targets = Arc::new(Mutex::new([3.0f64; 8]));
+    let is_mpd_playing = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // --- CHANNELS ---
     let (mpd_sender, mpd_receiver) = async_channel::bounded::<()>(20);
@@ -303,14 +304,17 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let s_play = state.clone();
     let btn_play_opt = widgets.btn_play.clone();
     let tx_play = cmd_tx.clone();
+    let is_mpd_playing_play = is_mpd_playing.clone();
     widgets.btn_play.connect_clicked(move |_| {
         if s_play.current_mpd_state.get() == MpdState::Playing {
             s_play.current_mpd_state.set(MpdState::Paused);
             s_play.anim_playing.set(false);
+            is_mpd_playing_play.store(false, std::sync::atomic::Ordering::Relaxed);
             btn_play_opt.set_label("");
         } else {
             s_play.current_mpd_state.set(MpdState::Playing);
             s_play.anim_playing.set(true);
+            is_mpd_playing_play.store(true, std::sync::atomic::Ordering::Relaxed);
             btn_play_opt.set_label("");
         }
         let _ = tx_play.send_blocking(BackendCommand::TogglePlay);
@@ -396,6 +400,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
     let last_sec = Rc::new(Cell::new(-1));
     let last_time = Rc::new(Cell::new(0.0f64));
+    let fall_speeds = Rc::new(RefCell::new([0.0f64; 8]));
 
     anim_area.add_tick_callback(move |widget, frame_clock| {
         let current_time = frame_clock.frame_time() as f64 / 1_000_000.0;
@@ -405,10 +410,21 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
         let mpd_state = s_clock.current_mpd_state.get();
         let mut current_bars = s_clock.visualizer_current.borrow_mut();
         let targets = *main_bar_targets.lock().unwrap();
+        let mut falls = *fall_speeds.borrow();
 
         for i in 0..8 {
-            current_bars[i] += ((if mpd_state == MpdState::Playing { targets[i] } else { 3.0 }) - current_bars[i]) * (dt * if mpd_state == MpdState::Playing { 45.0 } else { 15.0 }).clamp(0.0, 1.0);
+            let target = if mpd_state == MpdState::Playing { targets[i] } else { 3.0 };
+            if target > current_bars[i] {
+                // Instant attack (punchy response to beats)
+                current_bars[i] += (target - current_bars[i]) * (dt * 38.0).clamp(0.0, 1.0);
+                falls[i] = 0.0;
+            } else {
+                // Smooth gravity acceleration downwards
+                falls[i] += 42.0 * dt;
+                current_bars[i] = (current_bars[i] - falls[i] * dt).max(target).max(3.0);
+            }
         }
+        *fall_speeds.borrow_mut() = falls;
 
         if mpd_state == MpdState::Playing {
             main_playing_vis.queue_draw();
@@ -491,8 +507,8 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
 // --- MPD UI SYNC ---
     let large_art_stack_receiver = widgets.large_art_stack.clone();
-    let art_pic_a_mpd = widgets.art_pic_a.clone();
-    let art_pic_b_mpd = widgets.art_pic_b.clone();
+    let art_provider_a_mpd = widgets.art_provider_a.clone();
+    let art_provider_b_mpd = widgets.art_provider_b.clone();
 
     // FIX: Grab a reference to the main window to force graphical refreshes
     let window_for_art = widgets.window.clone();
@@ -500,16 +516,16 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     gtk4::glib::spawn_future_local(async move {
         while let Ok((success, path, target_is_b)) = art_receiver.recv().await {
             if success {
+                let css = format!("#dynamic-art-box-{} {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", if target_is_b {"b"} else {"a"}, path);
                 if target_is_b {
-                    art_pic_b_mpd.set_filename(Some(&path));
+                    art_provider_b_mpd.load_from_data(css.as_str());
                     large_art_stack_receiver.set_visible_child_name("art_b");
                 } else {
-                    art_pic_a_mpd.set_filename(Some(&path));
+                    art_provider_a_mpd.load_from_data(css.as_str());
                     large_art_stack_receiver.set_visible_child_name("art_a");
                 }
                 large_art_stack_receiver.queue_draw();
 
-                // FIX: GTK4 Nested Stack Transition Bug
                 let w1 = window_for_art.clone();
                 let w2 = window_for_art.clone();
                 gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || w1.queue_allocate());
@@ -589,10 +605,12 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let time_total_sync = widgets.time_total.clone();
     let progress_area_sync = widgets.progress_area.clone();
     let q_panel_sync = q_panel_rc.clone();
+    let is_mpd_playing_sync = is_mpd_playing.clone();
 
     gtk4::glib::spawn_future_local(async move {
         while let Ok(data) = ui_sync_rx.recv().await {
             s_sync.anim_playing.set(data.state == MpdState::Playing);
+            is_mpd_playing_sync.store(data.state == MpdState::Playing, std::sync::atomic::Ordering::Relaxed);
 
             if data.volume >= 0.0 && s_sync.volume_timer.get() <= 0.0 && (s_sync.current_volume.get() - data.volume).abs() > 1.0 {
                 s_sync.current_volume.set(data.volume);
@@ -1014,6 +1032,7 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let _ = mpd_sender.send_blocking(());
     backend::start_idle_watcher(mpd_sender);
 
+    let is_mpd_playing_thread = is_mpd_playing.clone();
     std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
         let input_config = if std::path::Path::new("/tmp/mpd.fifo").exists() {
             "[input]\nmethod = fifo\nsource = /tmp/mpd.fifo\n"
@@ -1051,11 +1070,22 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
             {
                 if let Some(mut stdout) = child.stdout.take() {
                     use std::io::Read;
-                    let mut pcm_buf = [0u8; 1024];
-                    let center_freqs: [f64; 8] = [70.0, 160.0, 380.0, 850.0, 1800.0, 3800.0, 7500.0, 13000.0];
+                    let mut pcm_buf = [0u8; 2048];
+                    let center_freqs: [f64; 8] = [60.0, 140.0, 320.0, 750.0, 1600.0, 3500.0, 7500.0, 13000.0];
+                    let sensitivities: [f64; 8] = [1.35, 1.45, 1.25, 1.10, 1.30, 1.65, 2.10, 2.70];
                     let angles: Vec<f64> = center_freqs.iter().map(|f| 2.0 * std::f64::consts::PI * f / 44100.0).collect();
+                    let mut prev_bars = [3.0f64; 8];
 
                     while stdout.read_exact(&mut pcm_buf).is_ok() {
+                        if !is_mpd_playing_thread.load(std::sync::atomic::Ordering::Relaxed) {
+                            if let Ok(mut t) = bar_targets.lock() {
+                                for i in 0..8 { t[i] = 3.0; }
+                            }
+                            prev_bars = [3.0; 8];
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            continue;
+                        }
+
                         let mut re = [0.0f64; 8];
                         let mut im = [0.0f64; 8];
                         let mut samples_count = 0;
@@ -1071,11 +1101,26 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
                             }
                         }
 
+                        let mut raw_bars = [3.0f64; 8];
+                        for i in 0..8 {
+                            let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() / (samples_count as f64 * 0.5);
+                            raw_bars[i] = (mag * 65.0 * sensitivities[i]).clamp(0.0, 12.0) + 3.0;
+                        }
+
+                        // Monstercat wave smoothing
+                        let mut smoothed = raw_bars;
+                        for _ in 0..2 {
+                            for i in 0..8 {
+                                if i > 0 { smoothed[i] = smoothed[i].max(smoothed[i - 1] * 0.72); }
+                                if i < 7 { smoothed[i] = smoothed[i].max(smoothed[i + 1] * 0.72); }
+                            }
+                        }
+
+                        // Integral time dampening
                         if let Ok(mut t) = bar_targets.lock() {
                             for i in 0..8 {
-                                let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() / (samples_count as f64 * 0.5);
-                                let bar_val = (mag * 60.0).clamp(0.0, 12.0) + 3.0;
-                                t[i] += (bar_val - t[i]) * 0.6;
+                                prev_bars[i] = prev_bars[i] * 0.35 + smoothed[i] * 0.65;
+                                t[i] = prev_bars[i];
                             }
                         }
                     }

@@ -28,7 +28,7 @@ window { background: transparent; }
 
 #morph_box.expanded {
     min-width: 530px;
-    min-height: 400px;
+    min-height: 430px;
     border-radius: 15px;
     padding: 0px;
 }
@@ -76,7 +76,7 @@ window { background: transparent; }
 
 /* ------------------------------------ */
 
-#main_container { min-width: 530px; min-height: 400px; opacity: 1.0; transition: opacity 150ms ease-out; padding: 0px; margin: 0px; }
+#main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 150ms ease-out; padding: 0px; margin: 0px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 100ms ease-in; }
 
 .song-title { font-size: 18px; font-weight: bold; color: #ffffff; }
@@ -133,8 +133,6 @@ window { background: transparent; }
 .btn-toggle.active { color: #61afef; }
 
 .album-art-bg { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; }
-.album-art-container { border-radius: 50%; min-width: 180px; min-height: 180px; }
-.album-art-pic { border-radius: 50%; min-width: 180px; min-height: 180px; }
 .album-art-icon { font-family: "JetBrainsMono Nerd Font Propo", sans-serif; font-size: 90px; color: #61afef; }
 
 /* --- QUEUE PANEL STYLING --- */

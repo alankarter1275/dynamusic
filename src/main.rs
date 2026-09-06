@@ -14,6 +14,12 @@ fn main() {
     if std::env::var_os("GSK_RENDERER").is_none() {
         std::env::set_var("GSK_RENDERER", "cairo");
     }
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        std::env::set_var("MALLOC_ARENA_MAX", "2");
+    }
+    if std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() {
+        std::env::set_var("MALLOC_TRIM_THRESHOLD_", "131072");
+    }
 
     let app = Application::builder()
         .application_id("com.kunalsingh.dynamicisland")

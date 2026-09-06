@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box, CssProvider, DrawingArea, Label, Orientation,
-    Overlay, Picture, Stack, StackTransitionType, Button
+    Overlay, Stack, StackTransitionType, Button
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use std::path::Path;
@@ -25,8 +25,8 @@ pub struct AppWidgets {
 
     pub art_volume_overlay: Overlay,
     pub large_art_stack: Stack,
-    pub art_pic_a: Picture,
-    pub art_pic_b: Picture,
+    pub art_provider_a: CssProvider,
+    pub art_provider_b: CssProvider,
     pub volume_ring_area: DrawingArea,
 
     pub title_label: Label,
@@ -218,35 +218,29 @@ pub fn build(app: &Application) -> AppWidgets {
     art_icon_large.set_valign(Align::Center);
     art_bg_large.append(&art_icon_large);
 
-    let art_pic_a = Picture::new();
-    art_pic_a.set_size_request(180, 180);
-    art_pic_a.set_content_fit(gtk4::ContentFit::Cover);
-    art_pic_a.add_css_class("album-art-pic");
-    art_pic_a.set_halign(Align::Center);
-    art_pic_a.set_valign(Align::Center);
-
     let art_box_a = Box::new(Orientation::Vertical, 0);
     art_box_a.set_size_request(180, 180);
-    art_box_a.set_overflow(gtk4::Overflow::Hidden);
-    art_box_a.add_css_class("album-art-container");
     art_box_a.set_halign(Align::Center);
     art_box_a.set_valign(Align::Center);
-    art_box_a.append(&art_pic_a);
-
-    let art_pic_b = Picture::new();
-    art_pic_b.set_size_request(180, 180);
-    art_pic_b.set_content_fit(gtk4::ContentFit::Cover);
-    art_pic_b.add_css_class("album-art-pic");
-    art_pic_b.set_halign(Align::Center);
-    art_pic_b.set_valign(Align::Center);
+    art_box_a.set_widget_name("dynamic-art-box-a");
+    let art_provider_a = CssProvider::new();
+    gtk4::style_context_add_provider_for_display(
+        &gtk4::gdk::Display::default().unwrap(),
+        &art_provider_a,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
 
     let art_box_b = Box::new(Orientation::Vertical, 0);
     art_box_b.set_size_request(180, 180);
-    art_box_b.set_overflow(gtk4::Overflow::Hidden);
-    art_box_b.add_css_class("album-art-container");
     art_box_b.set_halign(Align::Center);
     art_box_b.set_valign(Align::Center);
-    art_box_b.append(&art_pic_b);
+    art_box_b.set_widget_name("dynamic-art-box-b");
+    let art_provider_b = CssProvider::new();
+    gtk4::style_context_add_provider_for_display(
+        &gtk4::gdk::Display::default().unwrap(),
+        &art_provider_b,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
 
     large_art_stack.add_named(&art_bg_large, Some("fallback"));
     large_art_stack.add_named(&art_box_a, Some("art_a"));
@@ -352,7 +346,7 @@ pub fn build(app: &Application) -> AppWidgets {
     controls_box.append(&btn_play);
     controls_box.append(&btn_next);
     controls_box.append(&btn_repeat);
-    controls_box.set_margin_bottom(24);
+    controls_box.set_margin_bottom(28);
 
     player_box.append(&art_volume_overlay);
     player_box.append(&text_box);
@@ -411,8 +405,8 @@ pub fn build(app: &Application) -> AppWidgets {
         paused_vis_area,
         art_volume_overlay,
         large_art_stack,
-        art_pic_a,
-        art_pic_b,
+        art_provider_a,
+        art_provider_b,
         volume_ring_area,
         title_label,
         artist_label,
