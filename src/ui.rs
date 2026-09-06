@@ -67,7 +67,7 @@ pub fn build(app: &Application) -> AppWidgets {
         css_provider.load_from_data(include_str!("style.css"));
 
         // Auto-create the directory and default file for the user to edit later
-        if let Ok(_) = std::fs::create_dir_all(format!("{}/wayland-widget", config_dir)) {
+        if std::fs::create_dir_all(format!("{}/wayland-widget", config_dir)).is_ok() {
             let _ = std::fs::write(&custom_css_path, include_str!("style.css"));
         }
     }

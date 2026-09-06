@@ -213,7 +213,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                             let _ = client.clear();
                             let mut q = Query::new();
                             let q = q.and(Term::Tag(Cow::Borrowed("Album")), &album_name);
-                            let _ = client.findadd(&q);
+                            let _ = client.findadd(q);
                             let _ = client.play();
                         }
                         BackendCommand::CropAndLoadMaster => {
@@ -230,7 +230,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                             }
                             let mut q = Query::new();
                             let q = q.and(Term::Any, "");
-                            let _ = client.findadd(&q);
+                            let _ = client.findadd(q);
                         }
                         BackendCommand::CropAndLoadPlaylist(name) => {
                             if let Ok(Some(song)) = client.currentsong() {
@@ -244,7 +244,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                                     }
                                 }
                             }
-                            let _ = client.load(&name.replace("\"", "\\\""), ..);
+                            let _ = client.load(name.replace("\"", "\\\""), ..);
                         }
                         BackendCommand::InsertAlbumNext(album_name) => {
                             let status = client.status().ok();
@@ -265,7 +265,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
 
                             let mut q = Query::new();
                             let q = q.and(Term::Tag(Cow::Borrowed("Album")), &album_name);
-                            let _ = client.findadd(&q);
+                            let _ = client.findadd(q);
 
                             if let Ok(queue) = client.queue() {
                                 let queue_len_after = queue.len();
@@ -280,7 +280,7 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                         BackendCommand::AppendAlbumEnd(album_name) => {
                             let mut q = Query::new();
                             let q = q.and(Term::Tag(Cow::Borrowed("Album")), &album_name);
-                            let _ = client.findadd(&q);
+                            let _ = client.findadd(q);
                         }
                         BackendCommand::SaveQueue(name) => {
                             let safe_name = name.replace("\"", "\\\"");
@@ -431,11 +431,10 @@ pub fn fetch_album_art(
                 .args(["readpicture", &file_path])
                 .output()
             {
-                if !out.stdout.is_empty() {
-                    if extract_and_resize(&out.stdout) {
+                if !out.stdout.is_empty()
+                    && extract_and_resize(&out.stdout) {
                         return;
                     }
-                }
             }
 
             let _ = art_sender.send_blocking((false, String::new(), next_is_b));

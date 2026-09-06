@@ -640,7 +640,7 @@ pub fn start(
     std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            while let Ok(_) = mpd_receiver.recv_blocking() {
+            while mpd_receiver.recv_blocking().is_ok() {
                 if let Ok(mut client) = mpd::Client::connect("127.0.0.1:6600") {
                     if let Ok(status) = client.status() {
                         let mut sync_state = MpdSyncState {
@@ -667,7 +667,7 @@ pub fn start(
                             sync_state.has_song = true;
                             sync_state.file = song.file.clone();
                             sync_state.title = song.title.clone().unwrap_or_else(|| {
-                                song.file.split('/').last().unwrap_or("Unknown").to_string()
+                                song.file.split('/').next_back().unwrap_or("Unknown").to_string()
                             });
                             sync_state.artist = song
                                 .artist
@@ -686,7 +686,7 @@ pub fn start(
                                 let dur_secs = s.duration.map(|d| d.as_secs()).unwrap_or(0);
                                 sync_state.queue_data.push(TrackData {
                                     title: s.title.clone().unwrap_or_else(|| {
-                                        s.file.split('/').last().unwrap_or("Unknown").to_string()
+                                        s.file.split('/').next_back().unwrap_or("Unknown").to_string()
                                     }),
                                     artist: s
                                         .artist
@@ -739,8 +739,8 @@ pub fn start(
             s_sync.cairo_total.set(data.duration);
             let now = gtk4::glib::monotonic_time() as f64 / 1_000_000.0;
 
-            if now - s_sync.last_seek_time.get() > 1.5 {
-                if !s_sync.cairo_dragging.get()
+            if now - s_sync.last_seek_time.get() > 1.5
+                && !s_sync.cairo_dragging.get()
                     && (s_sync.cairo_current.get() - data.elapsed).abs() > 1.5
                 {
                     s_sync.cairo_current.set(data.elapsed);
@@ -752,7 +752,6 @@ pub fn start(
                     }
                     progress_area_sync.queue_draw();
                 }
-            }
             time_total_sync.set_label(&format!(
                 "{}:{:02}",
                 (data.duration / 60.0) as u64,
@@ -987,12 +986,10 @@ pub fn start(
 
     global_key_ctrl.connect_key_pressed(move |_, keyval, _, state_mask| {
         if keyval == gtk4::gdk::Key::s && state_mask.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
-        {
-            if s_key.is_expanded.get() {
+            && s_key.is_expanded.get() {
                 qp_clone.show_save_ui();
                 return gtk4::glib::Propagation::Stop;
             }
-        }
 
         if keyval == gtk4::gdk::Key::Escape {
             if s_key.is_expanded.get() && !s_key.is_animating.get() {
@@ -1037,15 +1034,14 @@ pub fn start(
                 );
                 return gtk4::glib::Propagation::Stop;
             }
-        } else if keyval == gtk4::gdk::Key::slash {
-            if s_key.is_expanded.get() && !search_bar_ref.has_focus() {
+        } else if keyval == gtk4::gdk::Key::slash
+            && s_key.is_expanded.get() && !search_bar_ref.has_focus() {
                 w_key.view_stack.set_visible_child_name("queue_page");
                 search_bar_ref.grab_focus();
                 search_bar_ref.set_text("/");
                 search_bar_ref.set_position(-1);
                 return gtk4::glib::Propagation::Stop;
             }
-        }
         gtk4::glib::Propagation::Proceed
     });
     widgets.window.add_controller(global_key_ctrl);
@@ -1059,7 +1055,7 @@ pub fn start(
         .stack_size(128 * 1024)
         .spawn(move || {
             if let Ok(mut signals) =
-                signal_hook::iterator::Signals::new(&[signal_hook::consts::SIGUSR1])
+                signal_hook::iterator::Signals::new([signal_hook::consts::SIGUSR1])
             {
                 for _ in signals.forever() {
                     let _ = sig_tx.send_blocking(());
@@ -1324,7 +1320,7 @@ pub fn start(
                                                 track.title = track
                                                     .file_uri
                                                     .split('/')
-                                                    .last()
+                                                    .next_back()
                                                     .unwrap_or("Unknown")
                                                     .to_string();
                                             }
@@ -1358,7 +1354,7 @@ pub fn start(
                                                 track.title = track
                                                     .file_uri
                                                     .split('/')
-                                                    .last()
+                                                    .next_back()
                                                     .unwrap_or("Unknown")
                                                     .to_string();
                                             }

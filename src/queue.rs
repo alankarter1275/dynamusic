@@ -105,12 +105,10 @@ impl QueuePanel {
             .column_spacing(16)
             .build();
 
-        let filters = vec![
-            ("1", "Playlist", "playlist"),
+        let filters = [("1", "Playlist", "playlist"),
             ("2", "Artist", "artist"),
             ("3", "Album", "album"),
-            ("4", "Title", "title"),
-        ];
+            ("4", "Title", "title")];
 
         let scope_list_clone = current_scope.clone();
         let pill_list_clone = scope_pill.clone();
