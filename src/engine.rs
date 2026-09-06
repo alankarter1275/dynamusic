@@ -34,6 +34,7 @@ struct MpdSyncState {
 
 struct AppState {
     visualizer_current: RefCell<[f64; 8]>,
+    visualizer_velocity: RefCell<[f64; 8]>,
     current_volume: Cell<f64>,
     visual_volume: Cell<f64>,
     last_unmuted_volume: Cell<f64>,
@@ -59,6 +60,7 @@ struct AppState {
 pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_channel::Sender<BackendCommand>) {
     let state = Rc::new(AppState {
         visualizer_current: RefCell::new([3.0; 8]),
+        visualizer_velocity: RefCell::new([0.0; 8]),
         current_volume: Cell::new(50.0),
         visual_volume: Cell::new(50.0),
         last_unmuted_volume: Cell::new(50.0),
@@ -408,17 +410,17 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
         let mpd_state = s_clock.current_mpd_state.get();
         let mut current_bars = s_clock.visualizer_current.borrow_mut();
+        let mut velocities = s_clock.visualizer_velocity.borrow_mut();
         let targets = *main_bar_targets.lock().unwrap();
 
         for i in 0..8 {
             let target = if mpd_state == MpdState::Playing { targets[i] } else { 3.0 };
-            if target > current_bars[i] {
-                // Smooth attack: glide up towards peaks instead of snapping
-                current_bars[i] += (target - current_bars[i]) * 0.25;
-            } else {
-                // Slow, graceful decay
-                current_bars[i] = (current_bars[i] * 0.94).max(target).max(3.0);
-            }
+            // Spring physics: pull toward target, dampen velocity each frame.
+            // This gives the fluid, organic Dynamic Island feel — no mode switching,
+            // no sudden direction changes, just smooth gliding.
+            let spring_force = (target - current_bars[i]) * 0.10;
+            velocities[i] = (velocities[i] + spring_force) * 0.70;
+            current_bars[i] = (current_bars[i] + velocities[i]).max(3.0);
         }
 
         if mpd_state == MpdState::Playing {
