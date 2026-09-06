@@ -135,6 +135,15 @@ window { background: transparent; }
 .album-art-bg { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; }
 .album-art-icon { font-family: "JetBrainsMono Nerd Font Propo", sans-serif; font-size: 90px; color: #61afef; }
 
+#dynamic-art-box-a, #dynamic-art-box-b {
+    background-color: #21252b;
+    border-radius: 50%;
+    min-width: 180px;
+    min-height: 180px;
+    background-size: cover;
+    background-position: center;
+}
+
 /* --- QUEUE PANEL STYLING --- */
 
 .queue-btn {

@@ -226,6 +226,7 @@ pub fn build(app: &Application) -> AppWidgets {
     art_box_a.set_valign(Align::Center);
     art_box_a.set_widget_name("dynamic-art-box-a");
     let art_provider_a = CssProvider::new();
+    art_provider_a.load_from_data("#dynamic-art-box-a { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; background-size: cover; background-position: center; }");
     gtk4::style_context_add_provider_for_display(
         &gtk4::gdk::Display::default().unwrap(),
         &art_provider_a,
@@ -238,6 +239,7 @@ pub fn build(app: &Application) -> AppWidgets {
     art_box_b.set_valign(Align::Center);
     art_box_b.set_widget_name("dynamic-art-box-b");
     let art_provider_b = CssProvider::new();
+    art_provider_b.load_from_data("#dynamic-art-box-b { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; background-size: cover; background-position: center; }");
     gtk4::style_context_add_provider_for_display(
         &gtk4::gdk::Display::default().unwrap(),
         &art_provider_b,

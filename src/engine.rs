@@ -530,19 +530,31 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
     let art_provider_a_mpd = widgets.art_provider_a.clone();
     let art_provider_b_mpd = widgets.art_provider_b.clone();
     let window_for_art = widgets.window.clone();
+    let is_first_art_load = Rc::new(Cell::new(true));
 
     gtk4::glib::spawn_future_local(async move {
         while let Ok((success, path, target_is_b)) = art_receiver.recv().await {
             if success {
-                let css = format!("#dynamic-art-box-{} {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", if target_is_b {"b"} else {"a"}, path);
-                if target_is_b {
-                    art_provider_b_mpd.load_from_data(css.as_str());
-                    art_box_b_receiver.queue_draw();
-                    large_art_stack_receiver.set_visible_child_name("art_b");
-                } else {
-                    art_provider_a_mpd.load_from_data(css.as_str());
+                if is_first_art_load.get() {
+                    is_first_art_load.set(false);
+                    let css_a = format!("#dynamic-art-box-a {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", path);
+                    let css_b = format!("#dynamic-art-box-b {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", path);
+                    art_provider_a_mpd.load_from_data(&css_a);
+                    art_provider_b_mpd.load_from_data(&css_b);
                     art_box_a_receiver.queue_draw();
+                    art_box_b_receiver.queue_draw();
                     large_art_stack_receiver.set_visible_child_name("art_a");
+                } else {
+                    let css = format!("#dynamic-art-box-{} {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", if target_is_b {"b"} else {"a"}, path);
+                    if target_is_b {
+                        art_provider_b_mpd.load_from_data(css.as_str());
+                        art_box_b_receiver.queue_draw();
+                        large_art_stack_receiver.set_visible_child_name("art_b");
+                    } else {
+                        art_provider_a_mpd.load_from_data(css.as_str());
+                        art_box_a_receiver.queue_draw();
+                        large_art_stack_receiver.set_visible_child_name("art_a");
+                    }
                 }
                 art_box_a_receiver.queue_draw();
                 art_box_b_receiver.queue_draw();
@@ -674,8 +686,13 @@ pub fn start(widgets: AppWidgets, q_panel_rc: Rc<QueuePanel>, cmd_tx: async_chan
 
                     if data.has_song {
                         if *s_sync.current_playing_file.borrow() != data.file {
+                            let is_first_song = s_sync.current_playing_file.borrow().is_empty();
                             *s_sync.current_playing_file.borrow_mut() = data.file.clone();
-                            use_box_b_sync.set(!use_box_b_sync.get());
+                            if is_first_song {
+                                use_box_b_sync.set(false);
+                            } else {
+                                use_box_b_sync.set(!use_box_b_sync.get());
+                            }
                             s_sync.cairo_current.set(0.0);
 
                             s_sync.cairo_manual_seek.set(false);
