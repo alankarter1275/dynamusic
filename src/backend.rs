@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::process::Command;
-use std::time::{SystemTime};
+use std::time::SystemTime;
 
 pub enum BackendCommand {
     TogglePlay,
@@ -431,10 +431,9 @@ pub fn fetch_album_art(
                 .args(["readpicture", &file_path])
                 .output()
             {
-                if !out.stdout.is_empty()
-                    && extract_and_resize(&out.stdout) {
-                        return;
-                    }
+                if !out.stdout.is_empty() && extract_and_resize(&out.stdout) {
+                    return;
+                }
             }
 
             let _ = art_sender.send_blocking((false, String::new(), next_is_b));

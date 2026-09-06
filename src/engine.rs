@@ -667,7 +667,11 @@ pub fn start(
                             sync_state.has_song = true;
                             sync_state.file = song.file.clone();
                             sync_state.title = song.title.clone().unwrap_or_else(|| {
-                                song.file.split('/').next_back().unwrap_or("Unknown").to_string()
+                                song.file
+                                    .split('/')
+                                    .next_back()
+                                    .unwrap_or("Unknown")
+                                    .to_string()
                             });
                             sync_state.artist = song
                                 .artist
@@ -686,7 +690,11 @@ pub fn start(
                                 let dur_secs = s.duration.map(|d| d.as_secs()).unwrap_or(0);
                                 sync_state.queue_data.push(TrackData {
                                     title: s.title.clone().unwrap_or_else(|| {
-                                        s.file.split('/').next_back().unwrap_or("Unknown").to_string()
+                                        s.file
+                                            .split('/')
+                                            .next_back()
+                                            .unwrap_or("Unknown")
+                                            .to_string()
                                     }),
                                     artist: s
                                         .artist
@@ -741,17 +749,17 @@ pub fn start(
 
             if now - s_sync.last_seek_time.get() > 1.5
                 && !s_sync.cairo_dragging.get()
-                    && (s_sync.cairo_current.get() - data.elapsed).abs() > 1.5
-                {
-                    s_sync.cairo_current.set(data.elapsed);
-                    let diff = s_sync.cairo_visual_curr.get() - data.elapsed;
-                    if diff < -3.0 {
-                        s_sync.cairo_visual_curr.set(data.elapsed);
-                    } else if diff > 1.5 {
-                        s_sync.cairo_rewind_speed.set(diff / 0.30);
-                    }
-                    progress_area_sync.queue_draw();
+                && (s_sync.cairo_current.get() - data.elapsed).abs() > 1.5
+            {
+                s_sync.cairo_current.set(data.elapsed);
+                let diff = s_sync.cairo_visual_curr.get() - data.elapsed;
+                if diff < -3.0 {
+                    s_sync.cairo_visual_curr.set(data.elapsed);
+                } else if diff > 1.5 {
+                    s_sync.cairo_rewind_speed.set(diff / 0.30);
                 }
+                progress_area_sync.queue_draw();
+            }
             time_total_sync.set_label(&format!(
                 "{}:{:02}",
                 (data.duration / 60.0) as u64,
@@ -985,11 +993,13 @@ pub fn start(
     let qp_clone = q_panel_rc.clone();
 
     global_key_ctrl.connect_key_pressed(move |_, keyval, _, state_mask| {
-        if keyval == gtk4::gdk::Key::s && state_mask.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
-            && s_key.is_expanded.get() {
-                qp_clone.show_save_ui();
-                return gtk4::glib::Propagation::Stop;
-            }
+        if keyval == gtk4::gdk::Key::s
+            && state_mask.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+            && s_key.is_expanded.get()
+        {
+            qp_clone.show_save_ui();
+            return gtk4::glib::Propagation::Stop;
+        }
 
         if keyval == gtk4::gdk::Key::Escape {
             if s_key.is_expanded.get() && !s_key.is_animating.get() {
@@ -1035,13 +1045,15 @@ pub fn start(
                 return gtk4::glib::Propagation::Stop;
             }
         } else if keyval == gtk4::gdk::Key::slash
-            && s_key.is_expanded.get() && !search_bar_ref.has_focus() {
-                w_key.view_stack.set_visible_child_name("queue_page");
-                search_bar_ref.grab_focus();
-                search_bar_ref.set_text("/");
-                search_bar_ref.set_position(-1);
-                return gtk4::glib::Propagation::Stop;
-            }
+            && s_key.is_expanded.get()
+            && !search_bar_ref.has_focus()
+        {
+            w_key.view_stack.set_visible_child_name("queue_page");
+            search_bar_ref.grab_focus();
+            search_bar_ref.set_text("/");
+            search_bar_ref.set_position(-1);
+            return gtk4::glib::Propagation::Stop;
+        }
         gtk4::glib::Propagation::Proceed
     });
     widgets.window.add_controller(global_key_ctrl);
