@@ -60,16 +60,24 @@ cargo build --release
 
 ## ⌨️ Sway / Hyprland Keybinding Setup
 
-You can toggle the widget from your window manager or bar (like Waybar) by sending `SIGUSR1`:
+You can control the widget remotely from your window manager using Unix signals:
+
+- **`SIGUSR1`**: Toggle Expand / Collapse (opens or minimizes the island player)
+- **`SIGUSR2`**: Toggle Show / Hide (makes the widget completely invisible or visible, perfect for syncing with Waybar's visibility toggle)
 
 ### Sway Configuration (`~/.config/sway/config`)
 ```sway
-bindsym $mod+m exec killall -SIGUSR1 wayland-widget
+# Toggle expand/collapse
+bindsym $mod+x exec pkill -USR1 wayland-widget
+
+# Toggle visibility alongside Waybar
+bindsym Mod1+x exec killall -SIGUSR1 waybar, exec pkill -USR2 wayland-widget
 ```
 
 ### Hyprland Configuration (`~/.config/hypr/hyprland.conf`)
 ```hypr
-bind = $mainMod, M, exec, killall -SIGUSR1 wayland-widget
+bind = $mainMod, X, exec, pkill -USR1 wayland-widget
+bind = ALT, X, exec, killall -SIGUSR1 waybar; pkill -USR2 wayland-widget
 ```
 
 ---
