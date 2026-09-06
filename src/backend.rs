@@ -107,7 +107,7 @@ fn send_raw_mpd_cmd(cmd: &str) {
 }
 
 pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             let mut client_opt = connect_mpd().ok();
@@ -292,12 +292,11 @@ pub fn start_worker(rx: async_channel::Receiver<BackendCommand>) {
                     eprintln!("Failed to connect to MPD in worker thread.");
                 }
             }
-        })
-        .unwrap();
+        });
 }
 
 pub fn start_idle_watcher(sender: async_channel::Sender<()>) {
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             use mpd::Idle;
@@ -328,8 +327,7 @@ pub fn start_idle_watcher(sender: async_channel::Sender<()>) {
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
-        })
-        .unwrap();
+        });
 }
 
 pub fn fetch_album_art(
@@ -339,7 +337,7 @@ pub fn fetch_album_art(
     art_sender: async_channel::Sender<(bool, String, bool)>,
     next_is_b: bool,
 ) {
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             let mut hasher = DefaultHasher::new();
@@ -437,8 +435,7 @@ pub fn fetch_album_art(
             }
 
             let _ = art_sender.send_blocking((false, String::new(), next_is_b));
-        })
-        .unwrap();
+        });
 }
 
 pub fn cleanup_album_art_cache() {

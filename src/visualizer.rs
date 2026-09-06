@@ -5,7 +5,7 @@ pub fn spawn_audio_thread(
     is_mpd_playing_thread: Arc<AtomicBool>,
     bar_targets: Arc<Mutex<[f64; 8]>>,
 ) {
-    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
+    let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
         let input_config = if std::path::Path::new("/tmp/mpd.fifo").exists() {
             "[input]\nmethod = fifo\nsource = /tmp/mpd.fifo\n"
         } else {
@@ -103,5 +103,5 @@ pub fn spawn_audio_thread(
                 }
             }
         }
-    }).unwrap();
+    });
 }

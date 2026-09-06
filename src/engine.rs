@@ -637,7 +637,7 @@ pub fn start(
     let use_box_b_sync = Rc::new(Cell::new(false));
     let track_generation = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             while mpd_receiver.recv_blocking().is_ok() {
@@ -714,8 +714,7 @@ pub fn start(
                     }
                 }
             }
-        })
-        .unwrap();
+        });
 
     let mpd_w = widgets.clone();
     let s_sync = state.clone();
@@ -1063,7 +1062,7 @@ pub fn start(
     let s_sig = state.clone();
     let (sig_tx, sig_rx) = async_channel::bounded::<()>(1);
 
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             if let Ok(mut signals) =
@@ -1073,8 +1072,7 @@ pub fn start(
                     let _ = sig_tx.send_blocking(());
                 }
             }
-        })
-        .unwrap();
+        });
 
     gtk4::glib::spawn_future_local(async move {
         while let Ok(_) = sig_rx.recv().await {
@@ -1191,7 +1189,7 @@ pub fn start(
         });
     });
 
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             let mut last_vol = -1.0f64;
@@ -1207,11 +1205,10 @@ pub fn start(
                     last_vol = vol;
                 }
             }
-        })
-        .unwrap();
+        });
 
     let mpd_sender_for_search = mpd_sender.clone();
-    std::thread::Builder::new()
+    let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             while let Ok((mut scope, mut query)) = search_rx.recv_blocking() {
@@ -1473,8 +1470,7 @@ pub fn start(
                 }
                 let _ = search_res_tx.send_blocking(results);
             }
-        })
-        .unwrap();
+        });
 
     let _ = mpd_sender.send_blocking(());
     backend::start_idle_watcher(mpd_sender);
