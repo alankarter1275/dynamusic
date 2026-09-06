@@ -1058,114 +1058,161 @@ pub fn start(
     widgets.window.add_controller(global_key_ctrl);
 
     // --- IPC SIGNAL HANDLING (For Sway/Waybar Toggle) ---
+    #[derive(Clone, Copy, Debug)]
+    enum IpcSignal {
+        ToggleExpand,
+        ToggleVisibility,
+    }
+
     let w_sig = widgets.clone();
     let s_sig = state.clone();
-    let (sig_tx, sig_rx) = async_channel::bounded::<()>(1);
+    let (sig_tx, sig_rx) = async_channel::bounded::<IpcSignal>(4);
 
     let _ = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            if let Ok(mut signals) =
-                signal_hook::iterator::Signals::new([signal_hook::consts::SIGUSR1])
-            {
-                for _ in signals.forever() {
-                    let _ = sig_tx.send_blocking(());
+            if let Ok(mut signals) = signal_hook::iterator::Signals::new([
+                signal_hook::consts::SIGUSR1,
+                signal_hook::consts::SIGUSR2,
+            ]) {
+                for signal in signals.forever() {
+                    let cmd = match signal {
+                        signal_hook::consts::SIGUSR1 => IpcSignal::ToggleExpand,
+                        signal_hook::consts::SIGUSR2 => IpcSignal::ToggleVisibility,
+                        _ => continue,
+                    };
+                    let _ = sig_tx.send_blocking(cmd);
                 }
             }
         });
 
     gtk4::glib::spawn_future_local(async move {
-        while let Ok(_) = sig_rx.recv().await {
-            if s_sig.is_animating.get() {
-                continue;
-            }
-
-            if s_sig.is_expanded.get() {
-                s_sig.is_expanded.set(false);
-                s_sig.is_animating.set(true);
-                w_sig
-                    .window
-                    .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
-                w_sig.idle_view.remove_css_class("hide-mini");
-                w_sig.idle_view.add_css_class("show-mini-prep");
-                w_sig.playing_view.remove_css_class("hide-mini");
-                w_sig.playing_view.add_css_class("show-mini-prep");
-                w_sig.paused_view.remove_css_class("hide-mini");
-                w_sig.paused_view.add_css_class("show-mini-prep");
-                w_sig.morph_box.remove_css_class("expanded");
-                w_sig.main_container.add_css_class("ui-hide");
-                if s_sig.current_mpd_state.get() != MpdState::Stopped {
-                    w_sig.morph_box.add_css_class("music-playing");
+        while let Ok(sig) = sig_rx.recv().await {
+            match sig {
+                IpcSignal::ToggleVisibility => {
+                    let is_vis = w_sig.window.is_visible();
+                    if is_vis {
+                        if s_sig.is_expanded.get() {
+                            s_sig.is_expanded.set(false);
+                            w_sig
+                                .window
+                                .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
+                            w_sig.morph_box.remove_css_class("expanded");
+                            w_sig.main_container.add_css_class("ui-hide");
+                            w_sig.window.set_anchor(Edge::Bottom, false);
+                            w_sig.window.set_anchor(Edge::Left, false);
+                            w_sig.window.set_anchor(Edge::Right, false);
+                            if s_sig.current_mpd_state.get() != MpdState::Stopped {
+                                w_sig.morph_box.add_css_class("music-playing");
+                            }
+                            w_sig.idle_view.remove_css_class("hide-mini");
+                            w_sig.playing_view.remove_css_class("hide-mini");
+                            w_sig.paused_view.remove_css_class("hide-mini");
+                        }
+                        w_sig.window.set_visible(false);
+                    } else {
+                        w_sig.window.set_visible(true);
+                        w_sig.window.present();
+                    }
                 }
+                IpcSignal::ToggleExpand => {
+                    if !w_sig.window.is_visible() {
+                        w_sig.window.set_visible(true);
+                        w_sig.window.present();
+                    }
 
-                let win_c = w_sig.window.clone();
-                let i_c = w_sig.idle_view.clone();
-                let pl_c = w_sig.playing_view.clone();
-                let pa_c = w_sig.paused_view.clone();
-                let s_close_c = s_sig.clone();
-                gtk4::glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(50),
-                    move || {
-                        i_c.remove_css_class("show-mini-prep");
-                        pl_c.remove_css_class("show-mini-prep");
-                        pa_c.remove_css_class("show-mini-prep");
+                    if s_sig.is_animating.get() {
+                        continue;
+                    }
+
+                    if s_sig.is_expanded.get() {
+                        s_sig.is_expanded.set(false);
+                        s_sig.is_animating.set(true);
+                        w_sig
+                            .window
+                            .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
+                        w_sig.idle_view.remove_css_class("hide-mini");
+                        w_sig.idle_view.add_css_class("show-mini-prep");
+                        w_sig.playing_view.remove_css_class("hide-mini");
+                        w_sig.playing_view.add_css_class("show-mini-prep");
+                        w_sig.paused_view.remove_css_class("hide-mini");
+                        w_sig.paused_view.add_css_class("show-mini-prep");
+                        w_sig.morph_box.remove_css_class("expanded");
+                        w_sig.main_container.add_css_class("ui-hide");
+                        if s_sig.current_mpd_state.get() != MpdState::Stopped {
+                            w_sig.morph_box.add_css_class("music-playing");
+                        }
+
+                        let win_c = w_sig.window.clone();
+                        let i_c = w_sig.idle_view.clone();
+                        let pl_c = w_sig.playing_view.clone();
+                        let pa_c = w_sig.paused_view.clone();
+                        let s_close_c = s_sig.clone();
                         gtk4::glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(210),
+                            std::time::Duration::from_millis(50),
                             move || {
-                                win_c.set_anchor(Edge::Bottom, false);
-                                win_c.set_anchor(Edge::Left, false);
-                                win_c.set_anchor(Edge::Right, false);
-                                s_close_c.is_animating.set(false);
+                                i_c.remove_css_class("show-mini-prep");
+                                pl_c.remove_css_class("show-mini-prep");
+                                pa_c.remove_css_class("show-mini-prep");
+                                gtk4::glib::timeout_add_local_once(
+                                    std::time::Duration::from_millis(210),
+                                    move || {
+                                        win_c.set_anchor(Edge::Bottom, false);
+                                        win_c.set_anchor(Edge::Left, false);
+                                        win_c.set_anchor(Edge::Right, false);
+                                        s_close_c.is_animating.set(false);
+                                    },
+                                );
                             },
                         );
-                    },
-                );
-            } else {
-                s_sig.is_expanded.set(true);
-                s_sig.is_animating.set(true);
-                w_sig
-                    .window
-                    .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
-                w_sig.window.present();
-                w_sig.morph_box.remove_css_class("music-playing");
-                w_sig.view_stack.set_visible_child_name(
-                    if s_sig.current_mpd_state.get() == MpdState::Stopped {
-                        "queue_page"
                     } else {
-                        "player_page"
-                    },
-                );
-                w_sig.idle_view.add_css_class("hide-mini");
-                w_sig.playing_view.add_css_class("hide-mini");
-                w_sig.paused_view.add_css_class("hide-mini");
+                        s_sig.is_expanded.set(true);
+                        s_sig.is_animating.set(true);
+                        w_sig
+                            .window
+                            .set_keyboard_mode(gtk4_layer_shell::KeyboardMode::Exclusive);
+                        w_sig.window.present();
+                        w_sig.morph_box.remove_css_class("music-playing");
+                        w_sig.view_stack.set_visible_child_name(
+                            if s_sig.current_mpd_state.get() == MpdState::Stopped {
+                                "queue_page"
+                            } else {
+                                "player_page"
+                            },
+                        );
+                        w_sig.idle_view.add_css_class("hide-mini");
+                        w_sig.playing_view.add_css_class("hide-mini");
+                        w_sig.paused_view.add_css_class("hide-mini");
 
-                let win_c = w_sig.window.clone();
-                let box_c = w_sig.morph_box.clone();
-                let main_c = w_sig.main_container.clone();
-                let s_open_c = s_sig.clone();
-                gtk4::glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(16),
-                    move || {
-                        win_c.set_visible(false);
-                        win_c.set_anchor(Edge::Bottom, true);
-                        win_c.set_anchor(Edge::Left, true);
-                        win_c.set_anchor(Edge::Right, true);
-                        gtk4::glib::idle_add_local_once(move || {
-                            win_c.queue_allocate();
-                            win_c.set_visible(true);
-                            box_c.add_css_class("expanded");
-                            win_c.present();
-                            gtk4::glib::timeout_add_local_once(
-                                std::time::Duration::from_millis(50),
-                                move || main_c.remove_css_class("ui-hide"),
-                            );
-                            gtk4::glib::timeout_add_local_once(
-                                std::time::Duration::from_millis(260),
-                                move || s_open_c.is_animating.set(false),
-                            );
-                        });
-                    },
-                );
+                        let win_c = w_sig.window.clone();
+                        let box_c = w_sig.morph_box.clone();
+                        let main_c = w_sig.main_container.clone();
+                        let s_open_c = s_sig.clone();
+                        gtk4::glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(16),
+                            move || {
+                                win_c.set_visible(false);
+                                win_c.set_anchor(Edge::Bottom, true);
+                                win_c.set_anchor(Edge::Left, true);
+                                win_c.set_anchor(Edge::Right, true);
+                                gtk4::glib::idle_add_local_once(move || {
+                                    win_c.queue_allocate();
+                                    win_c.set_visible(true);
+                                    box_c.add_css_class("expanded");
+                                    win_c.present();
+                                    gtk4::glib::timeout_add_local_once(
+                                        std::time::Duration::from_millis(50),
+                                        move || main_c.remove_css_class("ui-hide"),
+                                    );
+                                    gtk4::glib::timeout_add_local_once(
+                                        std::time::Duration::from_millis(260),
+                                        move || s_open_c.is_animating.set(false),
+                                    );
+                                });
+                            },
+                        );
+                    }
+                }
             }
         }
     });
