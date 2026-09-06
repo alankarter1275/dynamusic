@@ -42,6 +42,7 @@ struct AppState {
     volume_timer: Cell<f64>,
     is_expanded: Cell<bool>,
     is_animating: Cell<bool>,
+    opened_while_hidden: Cell<bool>,
     current_mpd_state: Cell<MpdState>,
     current_playing_file: RefCell<String>,
     last_seek_time: Cell<f64>,
@@ -72,6 +73,7 @@ pub fn start(
         volume_timer: Cell::new(0.0),
         is_expanded: Cell::new(false),
         is_animating: Cell::new(false),
+        opened_while_hidden: Cell::new(false),
         current_mpd_state: Cell::new(MpdState::Stopped),
         current_playing_file: RefCell::new(String::new()),
         last_seek_time: Cell::new(0.0),
@@ -979,6 +981,10 @@ pub fn start(
                 win_c.set_anchor(Edge::Left, false);
                 win_c.set_anchor(Edge::Right, false);
                 s_close_c.is_animating.set(false);
+                if s_close_c.opened_while_hidden.get() {
+                    s_close_c.opened_while_hidden.set(false);
+                    win_c.set_visible(false);
+                }
             });
         });
     });
@@ -1037,6 +1043,10 @@ pub fn start(
                                 win_c.set_anchor(Edge::Left, false);
                                 win_c.set_anchor(Edge::Right, false);
                                 s_close_c.is_animating.set(false);
+                                if s_close_c.opened_while_hidden.get() {
+                                    s_close_c.opened_while_hidden.set(false);
+                                    win_c.set_visible(false);
+                                }
                             },
                         );
                     },
@@ -1090,6 +1100,7 @@ pub fn start(
         while let Ok(sig) = sig_rx.recv().await {
             match sig {
                 IpcSignal::ToggleVisibility => {
+                    s_sig.opened_while_hidden.set(false);
                     let is_vis = w_sig.window.is_visible();
                     if is_vis {
                         if s_sig.is_expanded.get() {
@@ -1117,6 +1128,7 @@ pub fn start(
                 }
                 IpcSignal::ToggleExpand => {
                     if !w_sig.window.is_visible() {
+                        s_sig.opened_while_hidden.set(true);
                         w_sig.window.set_visible(true);
                         w_sig.window.present();
                     }
@@ -1161,6 +1173,10 @@ pub fn start(
                                         win_c.set_anchor(Edge::Left, false);
                                         win_c.set_anchor(Edge::Right, false);
                                         s_close_c.is_animating.set(false);
+                                        if s_close_c.opened_while_hidden.get() {
+                                            s_close_c.opened_while_hidden.set(false);
+                                            win_c.set_visible(false);
+                                        }
                                     },
                                 );
                             },
@@ -1232,7 +1248,16 @@ pub fn start(
         let win_c = g_w_rmpc.window.clone(); let i_c = g_w_rmpc.idle_view.clone(); let pl_c = g_w_rmpc.playing_view.clone(); let pa_c = g_w_rmpc.paused_view.clone(); let s_rmpc_c = s_rmpc.clone();
         gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
             i_c.remove_css_class("show-mini-prep"); pl_c.remove_css_class("show-mini-prep"); pa_c.remove_css_class("show-mini-prep");
-            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(210), move || { win_c.set_anchor(Edge::Bottom, false); win_c.set_anchor(Edge::Left, false); win_c.set_anchor(Edge::Right, false); s_rmpc_c.is_animating.set(false); });
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(210), move || {
+                win_c.set_anchor(Edge::Bottom, false);
+                win_c.set_anchor(Edge::Left, false);
+                win_c.set_anchor(Edge::Right, false);
+                s_rmpc_c.is_animating.set(false);
+                if s_rmpc_c.opened_while_hidden.get() {
+                    s_rmpc_c.opened_while_hidden.set(false);
+                    win_c.set_visible(false);
+                }
+            });
         });
     });
 
