@@ -10,6 +10,15 @@ pub fn spawn_audio_thread(
         .name("audio_visualizer".into())
         .stack_size(256 * 1024)
         .spawn(move || {
+            const WINDOW_SIZE: usize = 2048;
+            const HOP_SIZE: usize = 512;
+
+            // Precompute Hann window to eliminate spectral leakage & phase jitter
+            let mut hann = [0.0f64; WINDOW_SIZE];
+            for n in 0..WINDOW_SIZE {
+                hann[n] = 0.5 * (1.0 - (2.0 * std::f64::consts::PI * n as f64 / (WINDOW_SIZE as f64 - 1.0)).cos());
+            }
+
             // 8 Logarithmic musical center frequencies (Hz):
             // 45Hz (Sub-bass), 110Hz (Kick/Bass), 240Hz (Warmth), 550Hz (Vocals),
             // 1200Hz (Presence), 2800Hz (Snare/Clarity), 6200Hz (Brilliance), 12500Hz (Air)
@@ -20,9 +29,11 @@ pub fn spawn_audio_thread(
                 coeffs[i] = 2.0 * omega.cos();
             }
 
-            // Frequency weighting curve
+            // Human ear perceptual loudness weighting curve
             let sensitivities: [f64; 8] = [1.25, 1.35, 1.20, 1.15, 1.25, 1.45, 1.70, 2.00];
 
+            let mut ring_buf = vec![0.0f64; WINDOW_SIZE];
+            let mut hop_samples = vec![0.0f64; HOP_SIZE];
             let mut integral_val = [0.0f64; 8];
             let mut cava_bars = [3.5f64; 8];
             let mut cava_fall = [0.0f64; 8];
@@ -65,19 +76,18 @@ pub fn spawn_audio_thread(
                     continue;
                 };
 
-                // Buffer: 512 audio samples per frame chunk (~11.6ms)
-                // Stereo 16-bit: 512 * 4 = 2048 bytes; Mono 16-bit: 512 * 2 = 1024 bytes
-                let mut pcm_buf = vec![0u8; if reader_is_stereo { 2048 } else { 1024 }];
+                // Buffer: HOP_SIZE samples per step (512 samples = ~11.6ms)
+                let mut pcm_buf = vec![0u8; if reader_is_stereo { HOP_SIZE * 4 } else { HOP_SIZE * 2 }];
 
                 while reader.read_exact(&mut pcm_buf).is_ok() {
                     let is_playing = is_mpd_playing_thread.load(Ordering::Relaxed);
                     if !is_playing {
-                        // Smoothly ease targets down to resting dots when paused
                         for i in 0..8 {
                             cava_bars[i] = 3.5;
                             cava_fall[i] = 0.0;
                             integral_val[i] = 0.0;
                         }
+                        ring_buf.fill(0.0);
                         if let Ok(mut t) = bar_targets.lock() {
                             for i in 0..8 {
                                 t[i] = 3.5;
@@ -87,29 +97,33 @@ pub fn spawn_audio_thread(
                         continue;
                     }
 
-                    // Goertzel Filter Bank
+                    // Decode PCM chunk into float samples
+                    if reader_is_stereo {
+                        for (i, chunk) in pcm_buf.chunks_exact(4).enumerate() {
+                            let left = i16::from_le_bytes([chunk[0], chunk[1]]) as f64;
+                            let right = i16::from_le_bytes([chunk[2], chunk[3]]) as f64;
+                            hop_samples[i] = (left + right) / (2.0 * 32768.0);
+                        }
+                    } else {
+                        for (i, chunk) in pcm_buf.chunks_exact(2).enumerate() {
+                            hop_samples[i] = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
+                        }
+                    }
+
+                    // Slide ring buffer: shift left by HOP_SIZE and copy new hop_samples to end
+                    ring_buf.copy_within(HOP_SIZE..WINDOW_SIZE, 0);
+                    ring_buf[WINDOW_SIZE - HOP_SIZE..WINDOW_SIZE].copy_from_slice(&hop_samples);
+
+                    // Windowed Goertzel Filter Bank over 2048-sample window
                     let mut q1 = [0.0f64; 8];
                     let mut q2 = [0.0f64; 8];
 
-                    if reader_is_stereo {
-                        for chunk in pcm_buf.chunks_exact(4) {
-                            let left = i16::from_le_bytes([chunk[0], chunk[1]]) as f64;
-                            let right = i16::from_le_bytes([chunk[2], chunk[3]]) as f64;
-                            let sample = (left + right) / (2.0 * 32768.0);
-                            for i in 0..8 {
-                                let q0 = coeffs[i] * q1[i] - q2[i] + sample;
-                                q2[i] = q1[i];
-                                q1[i] = q0;
-                            }
-                        }
-                    } else {
-                        for chunk in pcm_buf.chunks_exact(2) {
-                            let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as f64 / 32768.0;
-                            for i in 0..8 {
-                                let q0 = coeffs[i] * q1[i] - q2[i] + sample;
-                                q2[i] = q1[i];
-                                q1[i] = q0;
-                            }
+                    for n in 0..WINDOW_SIZE {
+                        let sample_w = ring_buf[n] * hann[n];
+                        for i in 0..8 {
+                            let q0 = coeffs[i] * q1[i] - q2[i] + sample_w;
+                            q2[i] = q1[i];
+                            q1[i] = q0;
                         }
                     }
 
@@ -117,7 +131,7 @@ pub fn spawn_audio_thread(
                     let mut magnitudes = [0.0f64; 8];
                     let mut chunk_max: f64 = 0.0;
                     for i in 0..8 {
-                        let mag = (q1[i] * q1[i] + q2[i] * q2[i] - q1[i] * q2[i] * coeffs[i]).max(0.0).sqrt() / 256.0;
+                        let mag = (q1[i] * q1[i] + q2[i] * q2[i] - q1[i] * q2[i] * coeffs[i]).max(0.0).sqrt() / (WINDOW_SIZE as f64 / 2.0);
                         let weighted = mag * sensitivities[i];
                         magnitudes[i] = weighted;
                         if weighted > chunk_max {
@@ -127,23 +141,23 @@ pub fn spawn_audio_thread(
 
                     // 1. CAVA Leaky Integrator (temporal rise smoothing)
                     for i in 0..8 {
-                        integral_val[i] = integral_val[i] * 0.55 + magnitudes[i] * 0.45;
+                        integral_val[i] = integral_val[i] * 0.65 + magnitudes[i] * 0.35;
                     }
 
-                    // 2. Dynamic Auto-Sensitivity (Autosens Rolling Peak)
+                    // 2. Dynamic Auto-Sensitivity (Autosens Rolling Peak) with stable adaptation
                     if chunk_max > rolling_peak {
-                        rolling_peak += (chunk_max - rolling_peak) * 0.20;
+                        rolling_peak += (chunk_max - rolling_peak) * 0.12;
                     } else {
-                        rolling_peak = (rolling_peak * 0.992).max(0.045);
+                        rolling_peak = (rolling_peak * 0.995).max(0.04);
                     }
 
-                    let scale = 11.5 / rolling_peak.max(0.045);
+                    let scale = 11.5 / rolling_peak.max(0.04);
                     let mut raw_bars = [3.5f64; 8];
                     for i in 0..8 {
                         raw_bars[i] = (integral_val[i] * scale).clamp(0.0, 11.5) + 3.5;
                     }
 
-                    // 3. Monstercat Liquid Wave Ripple (spatial neighbor influence)
+                    // 3. Monstercat Liquid Wave Ripple (spatial neighbor diffusion)
                     let mut wave_bars = raw_bars;
                     for _ in 0..2 {
                         for i in 0..8 {
@@ -155,12 +169,12 @@ pub fn spawn_audio_thread(
                     // 4. CAVA Progressive Gravity Falloff
                     for i in 0..8 {
                         if wave_bars[i] >= cava_bars[i] {
-                            // Rise smoothly to target
-                            cava_bars[i] += (wave_bars[i] - cava_bars[i]) * 0.60;
+                            // Smooth rising curve without vibrating spikes
+                            cava_bars[i] += (wave_bars[i] - cava_bars[i]) * 0.50;
                             cava_fall[i] = 0.0;
                         } else {
-                            // Quadratic gravity acceleration downward
-                            cava_fall[i] += 0.28;
+                            // Natural quadratic gravity acceleration downward
+                            cava_fall[i] += 0.22;
                             cava_bars[i] = (cava_bars[i] - cava_fall[i]).max(wave_bars[i]).max(3.5);
                         }
                     }
