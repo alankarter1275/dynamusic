@@ -29,15 +29,16 @@ pub fn spawn_audio_thread(
                 coeffs[i] = 2.0 * omega.cos();
             }
 
-            // Human ear perceptual loudness weighting curve
-            let sensitivities: [f64; 8] = [1.25, 1.35, 1.20, 1.15, 1.25, 1.45, 1.70, 2.00];
+            // Human ear equal-loudness & pink-noise compensation curve
+            // Bass has naturally massive energy, vocals and highs have lower raw amplitude
+            let sensitivities: [f64; 8] = [1.00, 1.10, 1.80, 3.20, 4.80, 7.00, 10.00, 14.00];
 
             let mut ring_buf = vec![0.0f64; WINDOW_SIZE];
             let mut hop_samples = vec![0.0f64; HOP_SIZE];
             let mut integral_val = [0.0f64; 8];
             let mut cava_bars = [3.5f64; 8];
             let mut cava_fall = [0.0f64; 8];
-            let mut rolling_peak: f64 = 0.15;
+            let mut rolling_peaks: [f64; 8] = [0.15; 8];
 
             loop {
                 // Try opening MPD FIFO first
@@ -86,6 +87,7 @@ pub fn spawn_audio_thread(
                             cava_bars[i] = 3.5;
                             cava_fall[i] = 0.0;
                             integral_val[i] = 0.0;
+                            rolling_peaks[i] = 0.15;
                         }
                         ring_buf.fill(0.0);
                         if let Ok(mut t) = bar_targets.lock() {
@@ -129,14 +131,9 @@ pub fn spawn_audio_thread(
 
                     // Calculate raw spectral magnitudes
                     let mut magnitudes = [0.0f64; 8];
-                    let mut chunk_max: f64 = 0.0;
                     for i in 0..8 {
                         let mag = (q1[i] * q1[i] + q2[i] * q2[i] - q1[i] * q2[i] * coeffs[i]).max(0.0).sqrt() / (WINDOW_SIZE as f64 / 2.0);
-                        let weighted = mag * sensitivities[i];
-                        magnitudes[i] = weighted;
-                        if weighted > chunk_max {
-                            chunk_max = weighted;
-                        }
+                        magnitudes[i] = mag * sensitivities[i];
                     }
 
                     // 1. CAVA Leaky Integrator (temporal rise smoothing)
@@ -144,17 +141,17 @@ pub fn spawn_audio_thread(
                         integral_val[i] = integral_val[i] * 0.65 + magnitudes[i] * 0.35;
                     }
 
-                    // 2. Dynamic Auto-Sensitivity (Autosens Rolling Peak) with stable adaptation
-                    if chunk_max > rolling_peak {
-                        rolling_peak += (chunk_max - rolling_peak) * 0.12;
-                    } else {
-                        rolling_peak = (rolling_peak * 0.995).max(0.04);
-                    }
-
-                    let scale = 11.5 / rolling_peak.max(0.04);
+                    // 2. Per-Band Dynamic Auto-Sensitivity (Autosens Rolling Peaks)
+                    // Allows vocals, flutes, sitar, and cymbals to dance just as expressively as bass/tabla
                     let mut raw_bars = [3.5f64; 8];
                     for i in 0..8 {
-                        raw_bars[i] = (integral_val[i] * scale).clamp(0.0, 11.5) + 3.5;
+                        if integral_val[i] > rolling_peaks[i] {
+                            rolling_peaks[i] += (integral_val[i] - rolling_peaks[i]) * 0.14;
+                        } else {
+                            rolling_peaks[i] = (rolling_peaks[i] * 0.996).max(0.025);
+                        }
+                        let bar_scale = 11.5 / rolling_peaks[i].max(0.025);
+                        raw_bars[i] = (integral_val[i] * bar_scale).clamp(0.0, 11.5) + 3.5;
                     }
 
                     // 3. Monstercat Liquid Wave Ripple (spatial neighbor diffusion)
