@@ -33,8 +33,9 @@ struct MpdSyncState {
 }
 
 struct AppState {
-    visualizer_current: RefCell<[f64; 5]>,
-    visualizer_velocity: RefCell<[f64; 5]>,
+    visualizer_current: RefCell<[f64; 8]>,
+    visualizer_velocity: RefCell<[f64; 8]>,
+    visualizer_alpha: Cell<f64>,
     current_volume: Cell<f64>,
     visual_volume: Cell<f64>,
     last_unmuted_volume: Cell<f64>,
@@ -64,8 +65,9 @@ pub fn start(
     cmd_tx: async_channel::Sender<BackendCommand>,
 ) {
     let state = Rc::new(AppState {
-        visualizer_current: RefCell::new([3.5; 5]),
-        visualizer_velocity: RefCell::new([0.0; 5]),
+        visualizer_current: RefCell::new([2.8; 8]),
+        visualizer_velocity: RefCell::new([0.0; 8]),
+        visualizer_alpha: Cell::new(0.50),
         current_volume: Cell::new(50.0),
         visual_volume: Cell::new(50.0),
         last_unmuted_volume: Cell::new(50.0),
@@ -89,7 +91,7 @@ pub fn start(
         anim_playing: Cell::new(false),
     });
 
-    let bar_targets = Arc::new(Mutex::new([3.5f64; 5]));
+    let bar_targets = Arc::new(Mutex::new([2.8f64; 8]));
     let is_mpd_playing = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // --- CHANNELS ---
@@ -104,18 +106,19 @@ pub fn start(
     let s_vis = state.clone();
     widgets.playing_vis_area.set_draw_func(move |_, cr, _, _| {
         let bars = *s_vis.visualizer_current.borrow();
-        cr.set_line_width(3.5);
+        let alpha = s_vis.visualizer_alpha.get();
+        cr.set_line_width(2.8);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         for (i, &bar) in bars.iter().enumerate() {
-            let h = bar.clamp(3.5, 15.0);
-            let x = 19.5 + (i as f64 - 2.0) * 6.0;
-            let y_top = 7.5 - (h / 2.0) + 1.75;
-            let y_bottom = 7.5 + (h / 2.0) - 1.75;
+            let h = bar.clamp(2.8, 15.0);
+            let x = 19.5 + (i as f64 - 3.5) * 4.5;
+            let y_top = 7.5 - (h / 2.0) + 1.4;
+            let y_bottom = 7.5 + (h / 2.0) - 1.4;
 
-            // Subtle vertical gradient: crisp base blue to glowing light tip
+            // Subtle vertical gradient: crisp base blue to glowing light tip with smooth alpha transition
             let gradient = gtk4::cairo::LinearGradient::new(x, y_bottom, x, y_top);
-            gradient.add_color_stop_rgb(0.0, 0.380, 0.686, 0.937);
-            gradient.add_color_stop_rgb(1.0, 0.604, 0.824, 1.000);
+            gradient.add_color_stop_rgba(0.0, 0.380, 0.686, 0.937, alpha);
+            gradient.add_color_stop_rgba(1.0, 0.604, 0.824, 1.000, alpha);
             let _ = cr.set_source(&gradient);
 
             cr.move_to(x, y_top);
@@ -127,14 +130,20 @@ pub fn start(
     let s_vis_p = state.clone();
     widgets.paused_vis_area.set_draw_func(move |_, cr, _, _| {
         let bars = *s_vis_p.visualizer_current.borrow();
-        cr.set_source_rgba(0.380, 0.686, 0.937, 0.50);
-        cr.set_line_width(3.5);
+        let alpha = s_vis_p.visualizer_alpha.get();
+        cr.set_line_width(2.8);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         for (i, &bar) in bars.iter().enumerate() {
-            let h = bar.clamp(3.5, 15.0);
-            let x = 19.5 + (i as f64 - 2.0) * 6.0;
-            let y_top = 7.5 - (h / 2.0) + 1.75;
-            let y_bottom = 7.5 + (h / 2.0) - 1.75;
+            let h = bar.clamp(2.8, 15.0);
+            let x = 19.5 + (i as f64 - 3.5) * 4.5;
+            let y_top = 7.5 - (h / 2.0) + 1.4;
+            let y_bottom = 7.5 + (h / 2.0) - 1.4;
+
+            let gradient = gtk4::cairo::LinearGradient::new(x, y_bottom, x, y_top);
+            gradient.add_color_stop_rgba(0.0, 0.380, 0.686, 0.937, alpha);
+            gradient.add_color_stop_rgba(1.0, 0.604, 0.824, 1.000, alpha);
+            let _ = cr.set_source(&gradient);
+
             cr.move_to(x, y_top);
             cr.line_to(x, y_bottom);
             let _ = cr.stroke();
@@ -474,21 +483,28 @@ pub fn start(
         last_time.set(current_time);
 
         let mpd_state = s_clock.current_mpd_state.get();
+        let is_playing = mpd_state == MpdState::Playing;
         let mut current_bars = s_clock.visualizer_current.borrow_mut();
         let mut velocities = s_clock.visualizer_velocity.borrow_mut();
         let targets = *main_bar_targets.lock().unwrap();
 
-        for i in 0..5 {
-            let target = if mpd_state == MpdState::Playing {
+        // Smooth visualizer alpha transition: 1.0 when playing, 0.50 when paused
+        let target_vis_alpha = if is_playing { 1.0 } else { 0.50 };
+        let mut cur_vis_alpha = s_clock.visualizer_alpha.get();
+        cur_vis_alpha += (target_vis_alpha - cur_vis_alpha) * (dt * 5.0).clamp(0.0, 1.0);
+        s_clock.visualizer_alpha.set(cur_vis_alpha);
+
+        for i in 0..8 {
+            let target = if is_playing {
                 targets[i]
             } else {
-                3.5
+                2.8
             };
-            // Dynamic Island spring physics: tuned spring force (0.14) & damping (0.72)
-            // delivers punchy beat attack, smooth natural glide, and organic bounce
-            let spring_force = (target - current_bars[i]) * 0.14;
-            velocities[i] = (velocities[i] + spring_force) * 0.72;
-            current_bars[i] = (current_bars[i] + velocities[i]).max(3.5);
+            // Dynamic Island spring physics: tuned spring force (0.12) & damping (0.76)
+            // delivers punchy beat attack, smooth natural glide, and graceful resting descent
+            let spring_force = (target - current_bars[i]) * 0.12;
+            velocities[i] = (velocities[i] + spring_force) * 0.76;
+            current_bars[i] = (current_bars[i] + velocities[i]).max(2.8);
         }
 
         if mpd_state == MpdState::Playing {
