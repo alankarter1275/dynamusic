@@ -780,28 +780,32 @@ pub fn start(
             match new_state {
                 MpdState::Stopped => {
                     if !first && prev_state != MpdState::Stopped && !s_sync.is_expanded.get() {
-                        // Beat 1: Elements suck inward into the center
+                        s_sync.is_animating.set(true);
+                        // Beat 1: Elements suck inward into the center (200ms)
                         mpd_w.playing_view.add_css_class("collapse-prep");
                         mpd_w.paused_view.add_css_class("collapse-prep");
                         mpd_w.idle_view.add_css_class("show-mini-prep");
 
                         let mw = mpd_w.clone();
+                        let s_anim = s_sync.clone();
                         gtk4::glib::timeout_add_local_once(
                             std::time::Duration::from_millis(200),
                             move || {
-                                // Beat 2: Pill snaps down from 180px to 27px
+                                // Beat 2: Pill snaps down from 180px to 50px pill (takes 460ms)
                                 mw.morph_box.remove_css_class("music-playing");
                                 mw.content_stack.set_visible_child_name("idle");
                                 mw.playing_view.remove_css_class("collapse-prep");
                                 mw.paused_view.remove_css_class("collapse-prep");
 
                                 let mw2 = mw.clone();
+                                let s_anim2 = s_anim.clone();
                                 gtk4::glib::timeout_add_local_once(
-                                    std::time::Duration::from_millis(300),
+                                    std::time::Duration::from_millis(480),
                                     move || {
-                                        // Beat 3: Arch logo springs/blooms outward!
+                                        // Beat 3: ONLY after pill has completely shrunk to resting size, Arch logo blooms!
                                         mw2.idle_view.remove_css_class("show-mini-prep");
                                         mw2.idle_view.remove_css_class("hide-mini");
+                                        s_anim2.is_animating.set(false);
                                     },
                                 );
                             },
@@ -878,26 +882,30 @@ pub fn start(
                     };
 
                     if !first && prev_state == MpdState::Stopped && !s_sync.is_expanded.get() {
+                        s_sync.is_animating.set(true);
                         // Beat 1: Arch logo sucks into center
                         mpd_w.idle_view.add_css_class("hide-mini");
                         mpd_w.playing_view.add_css_class("show-mini-prep");
                         mpd_w.paused_view.add_css_class("show-mini-prep");
 
                         let mw = mpd_w.clone();
+                        let s_anim = s_sync.clone();
                         gtk4::glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(180),
+                            std::time::Duration::from_millis(200),
                             move || {
                                 // Beat 2: Pill stretches horizontally to 180px
                                 mw.content_stack.set_visible_child_name(target_child);
                                 mw.morph_box.add_css_class("music-playing");
 
                                 let mw2 = mw.clone();
+                                let s_anim2 = s_anim.clone();
                                 gtk4::glib::timeout_add_local_once(
-                                    std::time::Duration::from_millis(280),
+                                    std::time::Duration::from_millis(300),
                                     move || {
                                         // Beat 3: Title and visualizer slide outward into place
                                         mw2.playing_view.remove_css_class("show-mini-prep");
                                         mw2.paused_view.remove_css_class("show-mini-prep");
+                                        s_anim2.is_animating.set(false);
                                     },
                                 );
                             },
@@ -917,17 +925,19 @@ pub fn start(
                 q_panel_sync.update(data.queue_data, false, data.total_queue_len);
             }
 
-            if s_sync.is_expanded.get() {
-                mpd_w.idle_view.add_css_class("hide-mini");
-                mpd_w.playing_view.add_css_class("hide-mini");
-                mpd_w.paused_view.add_css_class("hide-mini");
-            } else {
-                mpd_w.idle_view.remove_css_class("hide-mini");
-                mpd_w.idle_view.remove_css_class("show-mini-prep");
-                mpd_w.playing_view.remove_css_class("hide-mini");
-                mpd_w.playing_view.remove_css_class("show-mini-prep");
-                mpd_w.paused_view.remove_css_class("hide-mini");
-                mpd_w.paused_view.remove_css_class("show-mini-prep");
+            if !s_sync.is_animating.get() {
+                if s_sync.is_expanded.get() {
+                    mpd_w.idle_view.add_css_class("hide-mini");
+                    mpd_w.playing_view.add_css_class("hide-mini");
+                    mpd_w.paused_view.add_css_class("hide-mini");
+                } else {
+                    mpd_w.idle_view.remove_css_class("hide-mini");
+                    mpd_w.idle_view.remove_css_class("show-mini-prep");
+                    mpd_w.playing_view.remove_css_class("hide-mini");
+                    mpd_w.playing_view.remove_css_class("show-mini-prep");
+                    mpd_w.paused_view.remove_css_class("hide-mini");
+                    mpd_w.paused_view.remove_css_class("show-mini-prep");
+                }
             }
         }
     });
@@ -1035,20 +1045,24 @@ pub fn start(
         let pl_c = g_w_close.playing_view.clone();
         let pa_c = g_w_close.paused_view.clone();
         let s_close_c = s_close.clone();
-        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+        let is_stopped = s_close.current_mpd_state.get() == MpdState::Stopped;
+        let reveal_delay = if is_stopped { 480 } else { 380 };
+
+        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(reveal_delay), move || {
             i_c.remove_css_class("show-mini-prep");
             pl_c.remove_css_class("show-mini-prep");
             pa_c.remove_css_class("show-mini-prep");
-            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(440), move || {
-                win_c.set_anchor(Edge::Bottom, false);
-                win_c.set_anchor(Edge::Left, false);
-                win_c.set_anchor(Edge::Right, false);
-                s_close_c.is_animating.set(false);
-                if s_close_c.opened_while_hidden.get() {
-                    s_close_c.opened_while_hidden.set(false);
-                    win_c.set_visible(false);
-                }
-            });
+        });
+
+        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(520), move || {
+            win_c.set_anchor(Edge::Bottom, false);
+            win_c.set_anchor(Edge::Left, false);
+            win_c.set_anchor(Edge::Right, false);
+            s_close_c.is_animating.set(false);
+            if s_close_c.opened_while_hidden.get() {
+                s_close_c.opened_while_hidden.set(false);
+                win_c.set_visible(false);
+            }
         });
     });
     widgets.bg_catcher.add_controller(close_gesture);
@@ -1093,27 +1107,25 @@ pub fn start(
                 let pl_c = w_key.playing_view.clone();
                 let pa_c = w_key.paused_view.clone();
                 let s_close_c = s_key.clone();
-                gtk4::glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(80),
-                    move || {
-                        i_c.remove_css_class("show-mini-prep");
-                        pl_c.remove_css_class("show-mini-prep");
-                        pa_c.remove_css_class("show-mini-prep");
-                        gtk4::glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(440),
-                            move || {
-                                win_c.set_anchor(Edge::Bottom, false);
-                                win_c.set_anchor(Edge::Left, false);
-                                win_c.set_anchor(Edge::Right, false);
-                                s_close_c.is_animating.set(false);
-                                if s_close_c.opened_while_hidden.get() {
-                                    s_close_c.opened_while_hidden.set(false);
-                                    win_c.set_visible(false);
-                                }
-                            },
-                        );
-                    },
-                );
+                let is_stopped = s_key.current_mpd_state.get() == MpdState::Stopped;
+                let reveal_delay = if is_stopped { 480 } else { 380 };
+
+                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(reveal_delay), move || {
+                    i_c.remove_css_class("show-mini-prep");
+                    pl_c.remove_css_class("show-mini-prep");
+                    pa_c.remove_css_class("show-mini-prep");
+                });
+
+                gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(520), move || {
+                    win_c.set_anchor(Edge::Bottom, false);
+                    win_c.set_anchor(Edge::Left, false);
+                    win_c.set_anchor(Edge::Right, false);
+                    s_close_c.is_animating.set(false);
+                    if s_close_c.opened_while_hidden.get() {
+                        s_close_c.opened_while_hidden.set(false);
+                        win_c.set_visible(false);
+                    }
+                });
                 return gtk4::glib::Propagation::Stop;
             }
         } else if keyval == gtk4::gdk::Key::slash
@@ -1223,27 +1235,25 @@ pub fn start(
                         let pl_c = w_sig.playing_view.clone();
                         let pa_c = w_sig.paused_view.clone();
                         let s_close_c = s_sig.clone();
-                        gtk4::glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(80),
-                            move || {
-                                i_c.remove_css_class("show-mini-prep");
-                                pl_c.remove_css_class("show-mini-prep");
-                                pa_c.remove_css_class("show-mini-prep");
-                                gtk4::glib::timeout_add_local_once(
-                                    std::time::Duration::from_millis(440),
-                                    move || {
-                                        win_c.set_anchor(Edge::Bottom, false);
-                                        win_c.set_anchor(Edge::Left, false);
-                                        win_c.set_anchor(Edge::Right, false);
-                                        s_close_c.is_animating.set(false);
-                                        if s_close_c.opened_while_hidden.get() {
-                                            s_close_c.opened_while_hidden.set(false);
-                                            win_c.set_visible(false);
-                                        }
-                                    },
-                                );
-                            },
-                        );
+                        let is_stopped = s_sig.current_mpd_state.get() == MpdState::Stopped;
+                        let reveal_delay = if is_stopped { 480 } else { 380 };
+
+                        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(reveal_delay), move || {
+                            i_c.remove_css_class("show-mini-prep");
+                            pl_c.remove_css_class("show-mini-prep");
+                            pa_c.remove_css_class("show-mini-prep");
+                        });
+
+                        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(520), move || {
+                            win_c.set_anchor(Edge::Bottom, false);
+                            win_c.set_anchor(Edge::Left, false);
+                            win_c.set_anchor(Edge::Right, false);
+                            s_close_c.is_animating.set(false);
+                            if s_close_c.opened_while_hidden.get() {
+                                s_close_c.opened_while_hidden.set(false);
+                                win_c.set_visible(false);
+                            }
+                        });
                     } else {
                         s_sig.is_expanded.set(true);
                         s_sig.is_animating.set(true);
@@ -1309,18 +1319,20 @@ pub fn start(
         if s_rmpc.current_mpd_state.get() != MpdState::Stopped { g_w_rmpc.morph_box.add_css_class("music-playing"); }
 
         let win_c = g_w_rmpc.window.clone(); let i_c = g_w_rmpc.idle_view.clone(); let pl_c = g_w_rmpc.playing_view.clone(); let pa_c = g_w_rmpc.paused_view.clone(); let s_rmpc_c = s_rmpc.clone();
-        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+        let is_stopped = s_rmpc.current_mpd_state.get() == MpdState::Stopped;
+        let reveal_delay = if is_stopped { 480 } else { 380 };
+        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(reveal_delay), move || {
             i_c.remove_css_class("show-mini-prep"); pl_c.remove_css_class("show-mini-prep"); pa_c.remove_css_class("show-mini-prep");
-            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(440), move || {
-                win_c.set_anchor(Edge::Bottom, false);
-                win_c.set_anchor(Edge::Left, false);
-                win_c.set_anchor(Edge::Right, false);
-                s_rmpc_c.is_animating.set(false);
-                if s_rmpc_c.opened_while_hidden.get() {
-                    s_rmpc_c.opened_while_hidden.set(false);
-                    win_c.set_visible(false);
-                }
-            });
+        });
+        gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(520), move || {
+            win_c.set_anchor(Edge::Bottom, false);
+            win_c.set_anchor(Edge::Left, false);
+            win_c.set_anchor(Edge::Right, false);
+            s_rmpc_c.is_animating.set(false);
+            if s_rmpc_c.opened_while_hidden.get() {
+                s_rmpc_c.opened_while_hidden.set(false);
+                win_c.set_visible(false);
+            }
         });
     });
 

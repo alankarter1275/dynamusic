@@ -115,6 +115,8 @@ pub fn build(app: &Application) -> AppWidgets {
     content_stack.set_hhomogeneous(false);
     content_stack.set_vhomogeneous(false);
     content_stack.set_valign(Align::Start);
+    content_stack.set_halign(Align::Fill);
+    content_stack.set_hexpand(true);
     content_stack.set_size_request(-1, 27);
 
     // --- IDLE STATE ---
