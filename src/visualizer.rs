@@ -2,6 +2,64 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+const FFT_SIZE: usize = 1024;
+const HOP_SIZE: usize = 512;
+
+// In-place Cooley-Tukey Radix-2 FFT
+fn fft_radix2(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    debug_assert!(n.is_power_of_two());
+
+    // 1. Bit-reversal permutation
+    let mut j = 0;
+    for i in 0..n {
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+    }
+
+    // 2. Butterfly computations
+    let mut len = 2;
+    while len <= n {
+        let half = len / 2;
+        let angle = -2.0 * std::f64::consts::PI / len as f64;
+        let w_step_re = angle.cos();
+        let w_step_im = angle.sin();
+
+        let mut i = 0;
+        while i < n {
+            let mut w_re = 1.0f64;
+            let mut w_im = 0.0f64;
+            for k in 0..half {
+                let u_re = re[i + k];
+                let u_im = im[i + k];
+
+                let v_re = re[i + k + half] * w_re - im[i + k + half] * w_im;
+                let v_im = re[i + k + half] * w_im + im[i + k + half] * w_re;
+
+                re[i + k] = u_re + v_re;
+                im[i + k] = u_im + v_im;
+                re[i + k + half] = u_re - v_re;
+                im[i + k + half] = u_im - v_im;
+
+                let next_w_re = w_re * w_step_re - w_im * w_step_im;
+                let next_w_im = w_re * w_step_im + w_im * w_step_re;
+                w_re = next_w_re;
+                w_im = next_w_im;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+}
+
 pub fn spawn_audio_thread(
     is_mpd_playing_thread: Arc<AtomicBool>,
     bar_targets: Arc<Mutex<[f64; 8]>>,
@@ -10,35 +68,44 @@ pub fn spawn_audio_thread(
         .name("audio_visualizer".into())
         .stack_size(256 * 1024)
         .spawn(move || {
-            const WINDOW_SIZE: usize = 2048;
-            const HOP_SIZE: usize = 512;
-
-            // Precompute Hann window to eliminate spectral leakage & phase jitter
-            let mut hann = [0.0f64; WINDOW_SIZE];
-            for n in 0..WINDOW_SIZE {
-                hann[n] = 0.5 * (1.0 - (2.0 * std::f64::consts::PI * n as f64 / (WINDOW_SIZE as f64 - 1.0)).cos());
+            // Precompute Hann window to eliminate spectral leakage
+            let mut hann = [0.0f64; FFT_SIZE];
+            for n in 0..FFT_SIZE {
+                hann[n] = 0.5 * (1.0 - (2.0 * std::f64::consts::PI * n as f64 / (FFT_SIZE as f64 - 1.0)).cos());
             }
 
-            // 8 Logarithmic musical center frequencies (Hz):
-            // 45Hz (Sub-bass), 110Hz (Kick/Bass), 240Hz (Warmth), 550Hz (Vocals),
-            // 1200Hz (Presence), 2800Hz (Snare/Clarity), 6200Hz (Brilliance), 12500Hz (Air)
-            let freqs: [f64; 8] = [45.0, 110.0, 240.0, 550.0, 1200.0, 2800.0, 6200.0, 12500.0];
-            let mut coeffs = [0.0f64; 8];
-            for i in 0..8 {
-                let omega = 2.0 * std::f64::consts::PI * freqs[i] / 44100.0;
-                coeffs[i] = 2.0 * omega.cos();
-            }
+            // 8 Wide Octave Band Bin Ranges (43.07 Hz per bin @ 44.1kHz):
+            // B0: 43Hz - 86Hz (Sub-bass)
+            // B1: 129Hz - 215Hz (Bass / Kick)
+            // B2: 258Hz - 473Hz (Warmth / Lower Rhythm)
+            // B3: 516Hz - 1033Hz (Male & Female Vocals / Harmonium)
+            // B4: 1076Hz - 2455Hz (Lead Melody / Sitar / Flute)
+            // B5: 2500Hz - 5513Hz (Vocal Presence / Acoustic Strums)
+            // B6: 5550Hz - 10000Hz (Shakers / Ghungroo / Harmonics)
+            // B7: 10040Hz - 16000Hz (Air / Cymbals / Sheen)
+            const BAND_RANGES: [(usize, usize); 8] = [
+                (1, 2),
+                (3, 5),
+                (6, 11),
+                (12, 24),
+                (25, 57),
+                (58, 128),
+                (129, 232),
+                (233, 370),
+            ];
 
-            // Human ear equal-loudness & pink-noise compensation curve
-            // Bass has naturally massive energy, vocals and highs have lower raw amplitude
-            let sensitivities: [f64; 8] = [1.00, 1.10, 1.80, 3.20, 4.80, 7.00, 10.00, 14.00];
+            // Balanced perceptual equal-loudness weighting curve
+            let sensitivities: [f64; 8] = [1.00, 1.10, 1.40, 2.00, 2.80, 4.00, 5.50, 7.50];
 
-            let mut ring_buf = vec![0.0f64; WINDOW_SIZE];
+            let mut ring_buf = vec![0.0f64; FFT_SIZE];
             let mut hop_samples = vec![0.0f64; HOP_SIZE];
+            let mut re_buf = [0.0f64; FFT_SIZE];
+            let mut im_buf = [0.0f64; FFT_SIZE];
+
             let mut integral_val = [0.0f64; 8];
             let mut cava_bars = [3.5f64; 8];
             let mut cava_fall = [0.0f64; 8];
-            let mut rolling_peaks: [f64; 8] = [0.15; 8];
+            let mut rolling_peak: f64 = 0.15;
 
             loop {
                 // Try opening MPD FIFO first
@@ -87,7 +154,6 @@ pub fn spawn_audio_thread(
                             cava_bars[i] = 3.5;
                             cava_fall[i] = 0.0;
                             integral_val[i] = 0.0;
-                            rolling_peaks[i] = 0.15;
                         }
                         ring_buf.fill(0.0);
                         if let Ok(mut t) = bar_targets.lock() {
@@ -113,48 +179,55 @@ pub fn spawn_audio_thread(
                     }
 
                     // Slide ring buffer: shift left by HOP_SIZE and copy new hop_samples to end
-                    ring_buf.copy_within(HOP_SIZE..WINDOW_SIZE, 0);
-                    ring_buf[WINDOW_SIZE - HOP_SIZE..WINDOW_SIZE].copy_from_slice(&hop_samples);
+                    ring_buf.copy_within(HOP_SIZE..FFT_SIZE, 0);
+                    ring_buf[FFT_SIZE - HOP_SIZE..FFT_SIZE].copy_from_slice(&hop_samples);
 
-                    // Windowed Goertzel Filter Bank over 2048-sample window
-                    let mut q1 = [0.0f64; 8];
-                    let mut q2 = [0.0f64; 8];
+                    // Apply Hann window and prepare FFT buffers
+                    for n in 0..FFT_SIZE {
+                        re_buf[n] = ring_buf[n] * hann[n];
+                        im_buf[n] = 0.0;
+                    }
 
-                    for n in 0..WINDOW_SIZE {
-                        let sample_w = ring_buf[n] * hann[n];
-                        for i in 0..8 {
-                            let q0 = coeffs[i] * q1[i] - q2[i] + sample_w;
-                            q2[i] = q1[i];
-                            q1[i] = q0;
+                    // Perform in-place Radix-2 FFT
+                    fft_radix2(&mut re_buf, &mut im_buf);
+
+                    // 1. Wide Octave Band Pooling (RMS energy across frequency range)
+                    let mut magnitudes = [0.0f64; 8];
+                    let mut chunk_max = 0.0f64;
+                    for i in 0..8 {
+                        let (start, end) = BAND_RANGES[i];
+                        let mut sum_sq = 0.0f64;
+                        for k in start..=end {
+                            sum_sq += re_buf[k] * re_buf[k] + im_buf[k] * im_buf[k];
+                        }
+                        let count = (end - start + 1) as f64;
+                        let band_rms = (sum_sq / count).sqrt() / (FFT_SIZE as f64 / 2.0);
+                        let weighted = band_rms * sensitivities[i];
+                        magnitudes[i] = weighted;
+                        if weighted > chunk_max {
+                            chunk_max = weighted;
                         }
                     }
 
-                    // Calculate raw spectral magnitudes
-                    let mut magnitudes = [0.0f64; 8];
+                    // 2. CAVA Leaky Integrator (temporal rise smoothing)
                     for i in 0..8 {
-                        let mag = (q1[i] * q1[i] + q2[i] * q2[i] - q1[i] * q2[i] * coeffs[i]).max(0.0).sqrt() / (WINDOW_SIZE as f64 / 2.0);
-                        magnitudes[i] = mag * sensitivities[i];
+                        integral_val[i] = integral_val[i] * 0.60 + magnitudes[i] * 0.40;
                     }
 
-                    // 1. CAVA Leaky Integrator (temporal rise smoothing)
-                    for i in 0..8 {
-                        integral_val[i] = integral_val[i] * 0.65 + magnitudes[i] * 0.35;
+                    // 3. Dynamic Auto-Sensitivity (Autosens Rolling Peak)
+                    if chunk_max > rolling_peak {
+                        rolling_peak += (chunk_max - rolling_peak) * 0.08;
+                    } else {
+                        rolling_peak = (rolling_peak * 0.996).max(0.035);
                     }
 
-                    // 2. Per-Band Dynamic Auto-Sensitivity (Autosens Rolling Peaks)
-                    // Allows vocals, flutes, sitar, and cymbals to dance just as expressively as bass/tabla
+                    let scale = 11.5 / rolling_peak.max(0.035);
                     let mut raw_bars = [3.5f64; 8];
                     for i in 0..8 {
-                        if integral_val[i] > rolling_peaks[i] {
-                            rolling_peaks[i] += (integral_val[i] - rolling_peaks[i]) * 0.14;
-                        } else {
-                            rolling_peaks[i] = (rolling_peaks[i] * 0.996).max(0.025);
-                        }
-                        let bar_scale = 11.5 / rolling_peaks[i].max(0.025);
-                        raw_bars[i] = (integral_val[i] * bar_scale).clamp(0.0, 11.5) + 3.5;
+                        raw_bars[i] = (integral_val[i] * scale).clamp(0.0, 11.5) + 3.5;
                     }
 
-                    // 3. Monstercat Liquid Wave Ripple (spatial neighbor diffusion)
+                    // 4. Monstercat Liquid Wave Ripple (spatial neighbor diffusion)
                     let mut wave_bars = raw_bars;
                     for _ in 0..2 {
                         for i in 0..8 {
@@ -163,14 +236,14 @@ pub fn spawn_audio_thread(
                         }
                     }
 
-                    // 4. CAVA Progressive Gravity Falloff
+                    // 5. CAVA Progressive Quadratic Gravity Falloff
                     for i in 0..8 {
                         if wave_bars[i] >= cava_bars[i] {
-                            // Smooth rising curve without vibrating spikes
-                            cava_bars[i] += (wave_bars[i] - cava_bars[i]) * 0.50;
+                            // Smooth rising curve
+                            cava_bars[i] += (wave_bars[i] - cava_bars[i]) * 0.55;
                             cava_fall[i] = 0.0;
                         } else {
-                            // Natural quadratic gravity acceleration downward
+                            // Quadratic gravity acceleration downward
                             cava_fall[i] += 0.22;
                             cava_bars[i] = (cava_bars[i] - cava_fall[i]).max(wave_bars[i]).max(3.5);
                         }

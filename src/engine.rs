@@ -491,7 +491,7 @@ pub fn start(
         cur_vis_alpha += (target_vis_alpha - cur_vis_alpha) * (dt * 5.0).clamp(0.0, 1.0);
         s_clock.visualizer_alpha.set(cur_vis_alpha);
 
-        let smooth_speed = (dt * 18.0).clamp(0.0, 1.0);
+        let smooth_speed = (dt * 22.0).clamp(0.0, 1.0);
         for i in 0..8 {
             let target = if is_playing {
                 targets[i]
