@@ -34,7 +34,6 @@ struct MpdSyncState {
 
 struct AppState {
     visualizer_current: RefCell<[f64; 8]>,
-    visualizer_velocity: RefCell<[f64; 8]>,
     visualizer_alpha: Cell<f64>,
     current_volume: Cell<f64>,
     visual_volume: Cell<f64>,
@@ -66,7 +65,6 @@ pub fn start(
 ) {
     let state = Rc::new(AppState {
         visualizer_current: RefCell::new([3.5; 8]),
-        visualizer_velocity: RefCell::new([0.0; 8]),
         visualizer_alpha: Cell::new(0.50),
         current_volume: Cell::new(50.0),
         visual_volume: Cell::new(50.0),
@@ -485,7 +483,6 @@ pub fn start(
         let mpd_state = s_clock.current_mpd_state.get();
         let is_playing = mpd_state == MpdState::Playing;
         let mut current_bars = s_clock.visualizer_current.borrow_mut();
-        let mut velocities = s_clock.visualizer_velocity.borrow_mut();
         let targets = *main_bar_targets.lock().unwrap();
 
         // Smooth visualizer alpha transition: 1.0 when playing, 0.50 when paused
@@ -500,16 +497,10 @@ pub fn start(
             } else {
                 3.5
             };
-            // Dynamic Island physics:
-            // Fast snappy attack to stay locked with audio transients & rhythm
-            // Fluid spring release for graceful bounce and soft pause descent
-            if is_playing && target > current_bars[i] {
-                current_bars[i] += (target - current_bars[i]) * 0.75;
-                velocities[i] = 0.0;
-            } else {
-                let spring_force = (target - current_bars[i]) * 0.18;
-                velocities[i] = (velocities[i] + spring_force) * 0.78;
-                current_bars[i] = (current_bars[i] + velocities[i]).max(3.5);
+            // Fluid sub-pixel interpolation to built-in CAVA engine target
+            current_bars[i] += (target - current_bars[i]) * 0.70;
+            if current_bars[i] < 3.5 {
+                current_bars[i] = 3.5;
             }
         }
 
