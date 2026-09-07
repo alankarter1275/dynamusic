@@ -108,7 +108,7 @@ pub fn build(app: &Application) -> AppWidgets {
     morph_box.set_halign(Align::Center);
     morph_box.set_valign(Align::Start);
     morph_box.set_overflow(gtk4::Overflow::Hidden);
-    morph_box.set_size_request(-1, 27);
+    morph_box.set_size_request(-1, 25);
 
     let content_stack = Stack::new();
     content_stack.set_transition_type(StackTransitionType::None);
@@ -117,7 +117,7 @@ pub fn build(app: &Application) -> AppWidgets {
     content_stack.set_valign(Align::Start);
     content_stack.set_halign(Align::Fill);
     content_stack.set_hexpand(true);
-    content_stack.set_size_request(-1, 27);
+    content_stack.set_size_request(-1, 25);
 
     // --- IDLE STATE ---
     let idle_view = Label::new(Some("󰣇"));
