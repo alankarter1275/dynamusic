@@ -10,45 +10,44 @@ pub fn spawn_audio_thread(
     is_mpd_playing_thread: Arc<AtomicBool>,
     bar_targets: Arc<Mutex<[f64; 8]>>,
 ) {
-    // Setup Stream Config
+    // Setup Stream Config with fast, punchy 1024 FFT and balanced gravity
     let stream_config = StreamConfig {
-        channel_count: 2, // We read stereo, but we'll mix it to mono before pushing
-        gravity: Some(4.0), // Controls the falloff speed (higher = faster fall)
-        fft_resolution: 2048,
+        channel_count: 1,
+        gravity: Some(15.0), // Fast, fluid falloff so bars don't linger in the air
+        fft_resolution: 1024,
         refresh_rate: 60,
         processor: ProcessorConfig {
             sampling_rate: 44100,
             frequency_bounds: [40, 12000],
             resolution: Some(8), // exactly 8 bars
-            volume: 1.2, // general volume boost
-            volume_normalisation: VolumeNormalisation::Mixture,
-            interpolation: Interpolation::Cubic, // smoother transitions between bins
+            volume: 0.5,
+            volume_normalisation: VolumeNormalisation::None, // Even response across all frequencies
+            interpolation: Interpolation::Cubic, // Butter-smooth wave transitions
             ..ProcessorConfig::default()
         },
         ..StreamConfig::default()
     };
 
-    let mut mono_config = stream_config.clone();
-    mono_config.channel_count = 1;
-    
-    let stream = Arc::new(Mutex::new(Stream::new(mono_config)));
-    
-    // THREAD 1: 60 FPS Update Loop
+    let stream = Arc::new(Mutex::new(Stream::new(stream_config)));
+
+    // THREAD 1: 60 FPS Update Loop with CAVA-style Autosens
     let stream_update = stream.clone();
     let bar_targets_update = bar_targets.clone();
     let is_playing_update = is_mpd_playing_thread.clone();
-    
+
     std::thread::Builder::new()
         .name("audioviz_updater".into())
         .spawn(move || {
+            let mut rolling_peak: f64 = 0.8;
+
             loop {
                 let is_playing = is_playing_update.load(Ordering::Relaxed);
-                
+
                 let (frequencies, _did_update) = {
                     let mut s = stream_update.lock().unwrap();
                     if !is_playing {
-                        // Push empty data to drain internal buffers gracefully
-                        s.push_data(vec![0.0; 735]);
+                        // Push silence to drain internal buffers smoothly
+                        s.push_data(vec![0.0; 512]);
                     }
                     s.update();
                     let freqs = s.get_frequencies();
@@ -58,16 +57,28 @@ pub fn spawn_audio_thread(
                 if is_playing {
                     if !frequencies.is_empty() && frequencies[0].len() >= 8 {
                         let channel_freqs = &frequencies[0];
+
+                        // Dynamic Autosens (tracks musical peaks to prevent bars from pinning at max)
+                        let chunk_max = channel_freqs.iter().map(|f| f.volume as f64).fold(0.0, f64::max);
+                        if chunk_max > rolling_peak {
+                            rolling_peak += (chunk_max - rolling_peak) * 0.15;
+                        } else {
+                            rolling_peak = (rolling_peak * 0.995).max(0.3);
+                        }
+
+                        // Target height headroom: peak maps to ~10.5px rise (out of 11.5px max)
+                        let scale = 10.0 / rolling_peak;
+
                         if let Ok(mut t) = bar_targets_update.lock() {
                             for i in 0..8 {
-                                // Map volume to bar height (3.5px to 15.0px)
                                 let vol = channel_freqs[i].volume as f64;
-                                let mapped_height = (vol * 18.0).clamp(0.0, 11.5) + 3.5;
+                                let mapped_height = (vol * scale).clamp(0.0, 11.5) + 3.5;
                                 t[i] = mapped_height;
                             }
                         }
                     }
                 } else {
+                    rolling_peak = 0.8;
                     if let Ok(mut t) = bar_targets_update.lock() {
                         for i in 0..8 {
                             t[i] = 3.5;
@@ -75,7 +86,7 @@ pub fn spawn_audio_thread(
                     }
                 }
 
-                // Sleep to maintain ~60 FPS update rate for smooth gravity
+                // Stable 60 FPS tick
                 std::thread::sleep(std::time::Duration::from_millis(16));
             }
         }).unwrap();
@@ -85,7 +96,6 @@ pub fn spawn_audio_thread(
         .name("audio_reader".into())
         .stack_size(256 * 1024)
         .spawn(move || {
-            // Read 512 samples at a time for smoother rolling window progression
             const HOP_SAMPLES: usize = 512;
             let mut hop_samples_f32 = vec![0.0f32; HOP_SAMPLES];
             let fifo_path = "/tmp/mpd.fifo";
@@ -145,7 +155,7 @@ pub fn spawn_audio_thread(
                         }
                     }
 
-                    // Just push the data to the stream buffer, the updater thread will handle FFT
+                    // Push audio data to stream buffer
                     if let Ok(mut s) = stream.lock() {
                         s.push_data(hop_samples_f32.clone());
                     }
