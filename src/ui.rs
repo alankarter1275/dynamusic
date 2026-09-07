@@ -147,7 +147,7 @@ pub fn build(app: &Application) -> AppWidgets {
     visualizer_box.add_css_class("mini-visualizer");
 
     let playing_vis_area = DrawingArea::new();
-    playing_vis_area.set_size_request(39, 15);
+    playing_vis_area.set_size_request(45, 15);
     visualizer_box.append(&playing_vis_area);
 
     playing_view.append(&mini_title);
@@ -173,7 +173,7 @@ pub fn build(app: &Application) -> AppWidgets {
     dots_box.add_css_class("mini-visualizer");
 
     let paused_vis_area = DrawingArea::new();
-    paused_vis_area.set_size_request(39, 15);
+    paused_vis_area.set_size_request(45, 15);
     dots_box.append(&paused_vis_area);
 
     paused_view.append(&paused_title);

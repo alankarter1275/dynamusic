@@ -65,7 +65,7 @@ pub fn start(
     cmd_tx: async_channel::Sender<BackendCommand>,
 ) {
     let state = Rc::new(AppState {
-        visualizer_current: RefCell::new([2.8; 8]),
+        visualizer_current: RefCell::new([3.5; 8]),
         visualizer_velocity: RefCell::new([0.0; 8]),
         visualizer_alpha: Cell::new(0.50),
         current_volume: Cell::new(50.0),
@@ -91,7 +91,7 @@ pub fn start(
         anim_playing: Cell::new(false),
     });
 
-    let bar_targets = Arc::new(Mutex::new([2.8f64; 8]));
+    let bar_targets = Arc::new(Mutex::new([3.5f64; 8]));
     let is_mpd_playing = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // --- CHANNELS ---
@@ -107,13 +107,13 @@ pub fn start(
     widgets.playing_vis_area.set_draw_func(move |_, cr, _, _| {
         let bars = *s_vis.visualizer_current.borrow();
         let alpha = s_vis.visualizer_alpha.get();
-        cr.set_line_width(2.8);
+        cr.set_line_width(3.5);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         for (i, &bar) in bars.iter().enumerate() {
-            let h = bar.clamp(2.8, 15.0);
-            let x = 19.5 + (i as f64 - 3.5) * 4.5;
-            let y_top = 7.5 - (h / 2.0) + 1.4;
-            let y_bottom = 7.5 + (h / 2.0) - 1.4;
+            let h = bar.clamp(3.5, 15.0);
+            let x = 22.5 + (i as f64 - 3.5) * 5.2;
+            let y_top = 7.5 - (h / 2.0) + 1.75;
+            let y_bottom = 7.5 + (h / 2.0) - 1.75;
 
             // Subtle vertical gradient: crisp base blue to glowing light tip with smooth alpha transition
             let gradient = gtk4::cairo::LinearGradient::new(x, y_bottom, x, y_top);
@@ -131,13 +131,13 @@ pub fn start(
     widgets.paused_vis_area.set_draw_func(move |_, cr, _, _| {
         let bars = *s_vis_p.visualizer_current.borrow();
         let alpha = s_vis_p.visualizer_alpha.get();
-        cr.set_line_width(2.8);
+        cr.set_line_width(3.5);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         for (i, &bar) in bars.iter().enumerate() {
-            let h = bar.clamp(2.8, 15.0);
-            let x = 19.5 + (i as f64 - 3.5) * 4.5;
-            let y_top = 7.5 - (h / 2.0) + 1.4;
-            let y_bottom = 7.5 + (h / 2.0) - 1.4;
+            let h = bar.clamp(3.5, 15.0);
+            let x = 22.5 + (i as f64 - 3.5) * 5.2;
+            let y_top = 7.5 - (h / 2.0) + 1.75;
+            let y_bottom = 7.5 + (h / 2.0) - 1.75;
 
             let gradient = gtk4::cairo::LinearGradient::new(x, y_bottom, x, y_top);
             gradient.add_color_stop_rgba(0.0, 0.380, 0.686, 0.937, alpha);
@@ -498,13 +498,19 @@ pub fn start(
             let target = if is_playing {
                 targets[i]
             } else {
-                2.8
+                3.5
             };
-            // Dynamic Island spring physics: tuned spring force (0.12) & damping (0.76)
-            // delivers punchy beat attack, smooth natural glide, and graceful resting descent
-            let spring_force = (target - current_bars[i]) * 0.12;
-            velocities[i] = (velocities[i] + spring_force) * 0.76;
-            current_bars[i] = (current_bars[i] + velocities[i]).max(2.8);
+            // Dynamic Island physics:
+            // Fast snappy attack to stay locked with audio transients & rhythm
+            // Fluid spring release for graceful bounce and soft pause descent
+            if is_playing && target > current_bars[i] {
+                current_bars[i] += (target - current_bars[i]) * 0.75;
+                velocities[i] = 0.0;
+            } else {
+                let spring_force = (target - current_bars[i]) * 0.18;
+                velocities[i] = (velocities[i] + spring_force) * 0.78;
+                current_bars[i] = (current_bars[i] + velocities[i]).max(3.5);
+            }
         }
 
         if mpd_state == MpdState::Playing {

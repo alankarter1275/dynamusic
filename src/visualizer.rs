@@ -14,7 +14,7 @@ pub fn spawn_audio_thread(
 
         let config_path = "/tmp/dynamic_island_cava.conf";
         let config_content = format!(
-            "[general]\nbars = 8\nframerate = 60\n{}\n[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = binary\nbit_format = 16bit\nchannels = mono\n[smoothing]\nmonstercat = 1\nintegral = 90\ngravity = 100\nnoise_reduction = 85\n",
+            "[general]\nbars = 8\nframerate = 60\nautosens = 1\novershoot = 20\n{}\n[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = binary\nbit_format = 16bit\nchannels = mono\n[smoothing]\nmonstercat = 0\nintegral = 15\ngravity = 160\nnoise_reduction = 30\n",
             input_config
         );
         let _ = std::fs::write(config_path, &config_content);
@@ -28,7 +28,7 @@ pub fn spawn_audio_thread(
                     read_ok = true;
                     if let Ok(mut t) = bar_targets.lock() {
                         for i in 0..8 {
-                            t[i] = (u16::from_ne_bytes([buffer[i * 2], buffer[i * 2 + 1]]) as f64 / 4500.0).clamp(0.0, 12.2) + 2.8;
+                            t[i] = (u16::from_ne_bytes([buffer[i * 2], buffer[i * 2 + 1]]) as f64 / 3800.0).clamp(0.0, 11.5) + 3.5;
                         }
                     }
                 }
@@ -54,13 +54,13 @@ pub fn spawn_audio_thread(
                         let omega = 2.0 * std::f64::consts::PI * freqs[i] / 44100.0;
                         coeffs[i] = 2.0 * omega.cos();
                     }
-                    let sensitivities: [f64; 8] = [1.20, 1.25, 1.15, 1.10, 1.20, 1.35, 1.55, 1.80];
+                    let sensitivities: [f64; 8] = [1.25, 1.35, 1.20, 1.15, 1.25, 1.40, 1.65, 1.90];
                     let mut rolling_peak: f64 = 0.15;
 
                     while stdout.read_exact(&mut pcm_buf).is_ok() {
                         if !is_mpd_playing_thread.load(Ordering::Relaxed) {
                             if let Ok(mut t) = bar_targets.lock() {
-                                for i in 0..8 { t[i] = 2.8; }
+                                for i in 0..8 { t[i] = 3.5; }
                             }
                             std::thread::sleep(std::time::Duration::from_millis(50));
                             let mut drain = [0u8; 4096];
@@ -94,23 +94,23 @@ pub fn spawn_audio_thread(
                         // Dynamic Automatic Gain Control (Soft AGC):
                         // Adjusts rolling peak so quiet tracks dance lively and loud tracks don't clip flat
                         if chunk_max > rolling_peak {
-                            rolling_peak += (chunk_max - rolling_peak) * 0.20;
+                            rolling_peak += (chunk_max - rolling_peak) * 0.25;
                         } else {
-                            rolling_peak = (rolling_peak * 0.992).max(0.06);
+                            rolling_peak = (rolling_peak * 0.990).max(0.05);
                         }
 
-                        let scale = 12.2 / rolling_peak.max(0.06);
-                        let mut raw_bars = [2.8f64; 8];
+                        let scale = 11.5 / rolling_peak.max(0.05);
+                        let mut raw_bars = [3.5f64; 8];
                         for i in 0..8 {
-                            raw_bars[i] = (magnitudes[i] * scale).clamp(0.0, 12.2) + 2.8;
+                            raw_bars[i] = (magnitudes[i] * scale).clamp(0.0, 11.5) + 3.5;
                         }
 
                         // Liquid neighbor-wave ripple smoothing (Monstercat style)
                         let mut smoothed = raw_bars;
                         for _ in 0..2 {
                             for i in 0..8 {
-                                if i > 0 { smoothed[i] = smoothed[i].max(smoothed[i - 1] * 0.70); }
-                                if i < 7 { smoothed[i] = smoothed[i].max(smoothed[i + 1] * 0.70); }
+                                if i > 0 { smoothed[i] = smoothed[i].max(smoothed[i - 1] * 0.65); }
+                                if i < 7 { smoothed[i] = smoothed[i].max(smoothed[i + 1] * 0.65); }
                             }
                         }
 
