@@ -14,6 +14,8 @@ mod queue;
 mod search;
 #[allow(dead_code)]
 mod state;
+#[allow(dead_code)]
+mod toast;
 mod ui;
 mod visualizer;
 

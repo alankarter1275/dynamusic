@@ -1,12 +1,35 @@
-window { background: transparent; }
-#bg_catcher { background: transparent; }
+window,
+window.background {
+    background: transparent;
+    background-color: transparent;
+}
+#bg_catcher {
+    background: transparent;
+    background-color: transparent;
+}
 
-/* Aggressively kill native GTK dotted focus rings globally */
-* { outline: none; box-shadow: none; }
+@define-color bg_base #282c34;
+@define-color bg_surface #21252b;
+@define-color accent #61afef;
+@define-color ok #98c379;
+@define-color danger #e06c75;
+@define-color fg_main #ffffff;
+@define-color fg_muted #abb2bf;
+@define-color fg_dim #5c6370;
+
+/* Keep mouse clicks ring-free while preserving visible keyboard focus cues */
+*:focus {
+    outline: none;
+}
+
+:focus-visible {
+    outline: 2px solid alpha(@accent, 0.7);
+    outline-offset: -2px;
+}
 
 #morph_box {
-    background-color: #282c34;
-    border: 1px solid #21252b;
+    background-color: @bg_base;
+    border: 1px solid @bg_surface;
     border-radius: 50px;
     padding: 0px;
     margin-top: 8px;
@@ -37,7 +60,7 @@ window { background: transparent; }
 /* --- THE MINI-PILL ANIMATIONS --- */
 
 .arch-logo {
-    color: #61afef;
+    color: @accent;
     font-size: 16px;
     font-weight: bold;
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo';
@@ -62,7 +85,7 @@ window { background: transparent; }
     font-family: "Adwaita Sans", sans-serif;
     font-size: 12px;
     font-weight: bold;
-    color: #ffffff;
+    color: @fg_main;
     margin-left: 0px;
     opacity: 1.0;
     transform: translateX(0px) scale(1.0);
@@ -109,15 +132,61 @@ window { background: transparent; }
 #main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 220ms cubic-bezier(0.16, 1.0, 0.3, 1.0); padding: 0px; margin: 0px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
 
-.song-title { font-size: 18px; font-weight: bold; color: #ffffff; }
-.song-artist { font-size: 14px; color: #abb2bf; }
-.time-label { font-size: 14px; font-weight: bold; color: #abb2bf; }
+/* --- ROOM TABS --- */
+
+.room-tabs {
+    padding: 8px 12px 0px 12px;
+    margin: 0px;
+}
+
+.room-tab-btn {
+    background: transparent;
+    color: @fg_muted;
+    border: none;
+    box-shadow: none;
+    border-radius: 14px;
+    padding: 4px 12px;
+    min-height: 24px;
+    font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 12px;
+    font-weight: bold;
+    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+}
+.room-tab-btn:hover {
+    background: alpha(@fg_main, 0.08);
+    color: @fg_main;
+}
+.room-tab-btn.active {
+    background: alpha(@accent, 0.16);
+    color: @accent;
+}
+
+/* --- TOAST BANNER --- */
+
+.toast-banner {
+    background-color: @bg_surface;
+    color: @fg_main;
+    border: 1px solid alpha(@accent, 0.45);
+    border-radius: 16px;
+    padding: 6px 14px;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: bold;
+}
+.toast-banner.toast-error {
+    border-color: alpha(@danger, 0.7);
+    color: @danger;
+}
+
+.song-title { font-size: 18px; font-weight: bold; color: @fg_main; }
+.song-artist { font-size: 14px; color: @fg_muted; }
+.time-label { font-size: 14px; font-weight: bold; color: @fg_muted; }
 
 /* --- Player Controls --- */
 
 .btn-play {
     font-size: 34px;
-    color: #ffffff;
+    color: @fg_main;
     min-width: 64px;
     min-height: 64px;
     padding: 0;
@@ -127,12 +196,12 @@ window { background: transparent; }
     border-radius: 50%;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
-.btn-play:hover { background: rgba(255, 255, 255, 0.1); }
-.btn-play:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
+.btn-play:hover { background: alpha(@fg_main, 0.1); }
+.btn-play:active { background: alpha(@fg_main, 0.2); transform: scale(0.85); }
 
 .btn-skip {
     font-size: 26px;
-    color: #ffffff;
+    color: @fg_main;
     min-width: 72px;
     min-height: 52px;
     padding: 0;
@@ -142,13 +211,13 @@ window { background: transparent; }
     border-radius: 26px;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
-.btn-skip:hover { background: rgba(255, 255, 255, 0.1); }
-.btn-skip:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
+.btn-skip:hover { background: alpha(@fg_main, 0.1); }
+.btn-skip:active { background: alpha(@fg_main, 0.2); transform: scale(0.85); }
 
 .btn-toggle {
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 20px;
-    color: #abb2bf;
+    color: @fg_muted;
     min-width: 50px;
     min-height: 50px;
     padding: 0;
@@ -158,27 +227,25 @@ window { background: transparent; }
     border-radius: 50%;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
-.btn-toggle:hover { color: #ffffff; background: rgba(255, 255, 255, 0.1); }
-.btn-toggle:active { background: rgba(255, 255, 255, 0.2); transform: scale(0.85); }
-.btn-toggle.active { color: #61afef; }
+.btn-toggle:hover { color: @fg_main; background: alpha(@fg_main, 0.1); }
+.btn-toggle:active { background: alpha(@fg_main, 0.2); transform: scale(0.85); }
+.btn-toggle.active { color: @accent; }
 
-.album-art-bg { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; }
-.album-art-icon { font-family: "JetBrainsMono Nerd Font Propo", sans-serif; font-size: 90px; color: #61afef; }
+.album-art-bg { background-color: @bg_surface; border-radius: 50%; min-width: 180px; min-height: 180px; }
+.album-art-icon { font-family: "JetBrainsMono Nerd Font Propo", sans-serif; font-size: 90px; color: @accent; }
 
-#dynamic-art-box-a, #dynamic-art-box-b {
-    background-color: #21252b;
+.album-art-frame {
+    background-color: @bg_surface;
     border-radius: 50%;
     min-width: 180px;
     min-height: 180px;
-    background-size: cover;
-    background-position: center;
 }
 
 /* --- QUEUE PANEL STYLING --- */
 
 .queue-btn {
-    background: rgba(255, 255, 255, 0.05);
-    color: #abb2bf;
+    background: alpha(@fg_main, 0.05);
+    color: @fg_muted;
     border-radius: 20px;
     padding: 6px 14px;
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
@@ -188,25 +255,25 @@ window { background: transparent; }
     box-shadow: none;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
-.queue-btn:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
-.queue-btn:active { background: rgba(255, 255, 255, 0.15); transform: scale(0.92); }
+.queue-btn:hover { background: alpha(@fg_main, 0.1); color: @fg_main; }
+.queue-btn:active { background: alpha(@fg_main, 0.15); transform: scale(0.92); }
 
 .queue-search-wrapper {
-    background-color: rgba(255, 255, 255, 0.05);
+    background-color: alpha(@fg_main, 0.05);
     border-radius: 20px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid alpha(@fg_main, 0.05);
     padding: 2px 4px;
     min-height: 28px;
     transition: all 150ms ease;
 }
 .queue-search-wrapper:focus-within {
-    border-color: rgba(97, 175, 239, 0.5);
-    background-color: rgba(255, 255, 255, 0.08);
+    border-color: alpha(@accent, 0.5);
+    background-color: alpha(@fg_main, 0.08);
 }
 
 entry.queue-search-input {
     background: transparent;
-    color: #ffffff;
+    color: @fg_main;
     border: none;
     box-shadow: none;
     padding: 0px 10px;
@@ -222,8 +289,8 @@ entry.queue-search-input:focus {
 }
 
 .queue-scope-pill {
-    background: rgba(97, 175, 239, 0.15);
-    color: #61afef;
+    background: alpha(@accent, 0.15);
+    color: @accent;
     border-radius: 16px;
     padding: 0px 12px;
     margin: 0px;
@@ -236,46 +303,46 @@ entry.queue-search-input:focus {
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .queue-scope-pill:hover {
-    background: rgba(224, 108, 117, 0.2);
-    color: #e06c75;
+    background: alpha(@danger, 0.2);
+    color: @danger;
 }
 .queue-scope-pill:active {
     transform: scale(0.92);
 }
 
 .inline-filter-btn {
-    background: rgba(255, 255, 255, 0.03);
+    background: alpha(@fg_main, 0.03);
     border-radius: 12px;
     padding: 12px 24px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid alpha(@fg_main, 0.05);
     min-width: 140px;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .inline-filter-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(97, 175, 239, 0.3);
+    background: alpha(@fg_main, 0.08);
+    border-color: alpha(@accent, 0.3);
 }
 .inline-filter-btn:active {
-    background: rgba(97, 175, 239, 0.15);
+    background: alpha(@accent, 0.15);
     transform: scale(0.95);
 }
 
 .filter-num {
-    color: #61afef;
+    color: @accent;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-weight: bold;
     font-size: 16px;
     margin-right: 8px;
 }
 .filter-text {
-    color: #abb2bf;
+    color: @fg_muted;
     font-family: 'Adwaita Sans', sans-serif;
     font-weight: bold;
     font-size: 14px;
     transition: color 150ms ease;
 }
 .inline-filter-btn:hover .filter-text {
-    color: #ffffff;
+    color: @fg_main;
 }
 
 .queue-list { background: transparent; }
@@ -303,42 +370,42 @@ scrollbar, scrollbar contents, scrollbar slider {
     border-radius: 8px;
     transition: background 150ms ease;
 }
-.queue-row:hover { background: rgba(255, 255, 255, 0.04); }
-.queue-row:selected { background: rgba(97, 175, 239, 0.12); }
-.queue-row.playing-row { background: rgba(97, 175, 239, 0.05); }
+.queue-row:hover { background: alpha(@fg_main, 0.04); }
+.queue-row:selected { background: alpha(@accent, 0.12); }
+.queue-row.playing-row { background: alpha(@accent, 0.05); }
 
 .drag-hover {
-    border-top: 2px solid #61afef;
-    background: rgba(97, 175, 239, 0.1);
+    border-top: 2px solid @accent;
+    background: alpha(@accent, 0.1);
 }
 
 .queue-pill { background: transparent; border-radius: 2px; }
-.queue-pill.active { background: #61afef; }
+.queue-pill.active { background: @accent; }
 
 .queue-title {
-    color: #abb2bf;
+    color: @fg_muted;
     font-size: 14px;
     font-weight: bold;
     font-family: 'Adwaita Sans', sans-serif;
     transition: color 150ms ease;
     margin-bottom: 2px;
 }
-.queue-row:hover .queue-title, .queue-row:selected .queue-title { color: #ffffff; }
-.playing-row .queue-title { color: #61afef; }
+.queue-row:hover .queue-title, .queue-row:selected .queue-title { color: @fg_main; }
+.playing-row .queue-title { color: @accent; }
 
 .queue-artist {
-    color: #5c6370;
+    color: @fg_dim;
     font-size: 11px;
     font-style: italic;
     font-family: 'Adwaita Sans', sans-serif;
     transition: color 150ms ease;
     margin-top: 2px;
 }
-.queue-row:hover .queue-artist, .queue-row:selected .queue-artist { color: #7f848e; }
-.playing-row .queue-artist { color: #4b89c5; }
+.queue-row:hover .queue-artist, .queue-row:selected .queue-artist { color: mix(@fg_muted, @fg_dim, 0.55); }
+.playing-row .queue-artist { color: shade(@accent, 0.78); }
 
 .queue-duration {
-    color: #5c6370;
+    color: @fg_dim;
     font-size: 15px;
     font-family: 'Adwaita Sans', sans-serif;
 }
@@ -351,20 +418,20 @@ scrollbar, scrollbar contents, scrollbar slider {
 .queue-row:hover .row-actions, .queue-row:selected .row-actions { opacity: 1.0; }
 
 .row-action-btn {
-    background: transparent; border: none; box-shadow: none; color: #abb2bf;
+    background: transparent; border: none; box-shadow: none; color: @fg_muted;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif; font-size: 18px;
     padding: 0; min-width: 32px;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
-.row-action-btn:hover { color: #61afef; }
+.row-action-btn:hover { color: @accent; }
 .row-action-btn:active { transform: scale(0.85); }
-.row-action-btn.trash-btn:hover { color: #e06c75; }
+.row-action-btn.trash-btn:hover { color: @danger; }
 
 .queue-circle-btn {
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 16px;
-    color: #abb2bf;
-    background: rgba(255, 255, 255, 0.05);
+    color: @fg_muted;
+    background: alpha(@fg_main, 0.05);
     min-width: 38px;
     min-height: 38px;
     padding: 0;
@@ -373,8 +440,8 @@ scrollbar, scrollbar contents, scrollbar slider {
     border-radius: 50%;
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
-.queue-circle-btn:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
-.queue-circle-btn:active { background: rgba(255, 255, 255, 0.15); transform: scale(0.85); }
+.queue-circle-btn:hover { background: alpha(@fg_main, 0.1); color: @fg_main; }
+.queue-circle-btn:active { background: alpha(@fg_main, 0.15); transform: scale(0.85); }
 
 /* --- OPTICAL BALANCING FOR SPECIFIC ICONS --- */
 .shuffle-off-icon { font-size: 26px; }
@@ -383,10 +450,10 @@ scrollbar, scrollbar contents, scrollbar slider {
 /* --- SAVE QUEUE UI STYLING --- */
 
 entry.save-entry {
-    background: rgba(255, 255, 255, 0.05);
-    color: #ffffff;
+    background: alpha(@fg_main, 0.05);
+    color: @fg_main;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid alpha(@fg_main, 0.1);
     padding: 4px 12px;
     font-family: 'Adwaita Sans', sans-serif;
     font-size: 13px;
@@ -394,20 +461,19 @@ entry.save-entry {
     box-shadow: none;
 }
 entry.save-entry:focus {
-    border-color: rgba(97, 175, 239, 0.6);
-    background: rgba(255, 255, 255, 0.08);
+    border-color: alpha(@accent, 0.6);
+    background: alpha(@fg_main, 0.08);
 }
 
 .save-title {
-    color: #abb2bf;
+    color: @fg_muted;
     font-size: 14px;
     font-weight: bold;
     font-family: 'Adwaita Sans', sans-serif;
 }
 
-/* FIX: Styling for the new lightweight count label */
 .save-track-count {
-    color: #7f848e;
+    color: mix(@fg_muted, @fg_dim, 0.55);
     font-family: 'Adwaita Sans', sans-serif;
     font-size: 12px;
     font-style: italic;
@@ -426,16 +492,15 @@ entry.save-entry:focus {
     transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
 }
 .save-action-btn.confirm {
-    background: #61afef;
-    color: #282c34;
+    background: @accent;
+    color: @bg_base;
 }
-.save-action-btn.confirm:hover { background: #7abcf2; }
+.save-action-btn.confirm:hover { background: mix(@accent, @fg_main, 0.22); }
 .save-action-btn.confirm:active { transform: scale(0.95); }
 
 .save-action-btn.cancel {
-    background: rgba(255, 255, 255, 0.08);
-    color: #abb2bf;
+    background: alpha(@fg_main, 0.08);
+    color: @fg_muted;
 }
-.save-action-btn.cancel:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.save-action-btn.cancel:hover { background: alpha(@fg_main, 0.12); color: @fg_main; }
 .save-action-btn.cancel:active { transform: scale(0.95); }
-

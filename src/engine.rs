@@ -612,39 +612,33 @@ pub fn start(
 
     // --- MPD UI SYNC ---
     let large_art_stack_receiver = widgets.large_art_stack.clone();
-    let art_box_a_receiver = widgets.art_box_a.clone();
-    let art_box_b_receiver = widgets.art_box_b.clone();
-    let art_provider_a_mpd = widgets.art_provider_a.clone();
-    let art_provider_b_mpd = widgets.art_provider_b.clone();
+    let art_pic_a_receiver = widgets.art_pic_a.clone();
+    let art_pic_b_receiver = widgets.art_pic_b.clone();
     let window_for_art = widgets.window.clone();
     let is_first_art_load = Rc::new(Cell::new(true));
 
     gtk4::glib::spawn_future_local(async move {
         while let Ok((success, path, target_is_b)) = art_receiver.recv().await {
             if success {
+                let art_path = std::path::Path::new(&path);
                 if is_first_art_load.get() {
                     is_first_art_load.set(false);
-                    let css_a = format!("#dynamic-art-box-a {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", path);
-                    let css_b = format!("#dynamic-art-box-b {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", path);
-                    art_provider_a_mpd.load_from_data(&css_a);
-                    art_provider_b_mpd.load_from_data(&css_b);
-                    art_box_a_receiver.queue_draw();
-                    art_box_b_receiver.queue_draw();
+                    art_pic_a_receiver.set_filename(Some(art_path));
+                    art_pic_b_receiver.set_filename(Some(art_path));
+                    art_pic_a_receiver.queue_draw();
+                    art_pic_b_receiver.queue_draw();
                     large_art_stack_receiver.set_visible_child_name("art_a");
+                } else if target_is_b {
+                    art_pic_b_receiver.set_filename(Some(art_path));
+                    art_pic_b_receiver.queue_draw();
+                    large_art_stack_receiver.set_visible_child_name("art_b");
                 } else {
-                    let css = format!("#dynamic-art-box-{} {{ background-image: url('file://{}'); background-size: cover; background-position: center; border-radius: 50%; }}", if target_is_b {"b"} else {"a"}, path);
-                    if target_is_b {
-                        art_provider_b_mpd.load_from_data(css.as_str());
-                        art_box_b_receiver.queue_draw();
-                        large_art_stack_receiver.set_visible_child_name("art_b");
-                    } else {
-                        art_provider_a_mpd.load_from_data(css.as_str());
-                        art_box_a_receiver.queue_draw();
-                        large_art_stack_receiver.set_visible_child_name("art_a");
-                    }
+                    art_pic_a_receiver.set_filename(Some(art_path));
+                    art_pic_a_receiver.queue_draw();
+                    large_art_stack_receiver.set_visible_child_name("art_a");
                 }
-                art_box_a_receiver.queue_draw();
-                art_box_b_receiver.queue_draw();
+                art_pic_a_receiver.queue_draw();
+                art_pic_b_receiver.queue_draw();
                 large_art_stack_receiver.queue_draw();
                 window_for_art.queue_allocate();
 

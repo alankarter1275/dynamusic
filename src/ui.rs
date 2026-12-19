@@ -1,10 +1,24 @@
+use crate::config;
+use crate::state::Room;
+use crate::toast::ToastBanner;
+use gtk4::gio;
+use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box, Button, CssProvider, DrawingArea, Label,
-    Orientation, Overlay, Stack, StackTransitionType,
+    Align, Application, ApplicationWindow, Box, Button, ContentFit, CssProvider, DrawingArea,
+    Label, Orientation, Overlay, Picture, Stack, StackTransitionType,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
-use std::path::Path;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+const CSS_RELOAD_DEBOUNCE: Duration = Duration::from_millis(40);
+
+thread_local! {
+    static CSS_MONITOR: RefCell<Option<gio::FileMonitor>> = const { RefCell::new(None) };
+}
 
 #[derive(Clone)]
 pub struct AppWidgets {
@@ -12,8 +26,19 @@ pub struct AppWidgets {
     pub bg_catcher: Box,
     pub morph_box: Box,
     pub main_container: Box,
+    // Wired by Tasks 8–10.
+    #[allow(dead_code)]
+    pub room_tabs: Box,
+    #[allow(dead_code)]
+    pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
+    #[allow(dead_code)]
+    pub toast: ToastBanner,
+    #[allow(dead_code)]
+    pub css_provider: CssProvider,
+    #[allow(dead_code)]
+    pub style_path: PathBuf,
 
     pub idle_view: Label,
     pub playing_view: Box,
@@ -25,10 +50,8 @@ pub struct AppWidgets {
 
     pub art_volume_overlay: Overlay,
     pub large_art_stack: Stack,
-    pub art_box_a: Box,
-    pub art_box_b: Box,
-    pub art_provider_a: CssProvider,
-    pub art_provider_b: CssProvider,
+    pub art_pic_a: Picture,
+    pub art_pic_b: Picture,
     pub volume_ring_area: DrawingArea,
 
     pub title_label: Label,
@@ -48,35 +71,98 @@ pub struct AppWidgets {
     pub queue_btn: Button,
 }
 
-pub fn build(app: &Application) -> AppWidgets {
-    // --- DYNAMIC CSS LOADING ---
+pub fn load_css_with_watch(style_path: &Path) -> CssProvider {
     let css_provider = CssProvider::new();
 
-    let config_dir = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| {
-        format!(
-            "{}/.config",
-            std::env::var("HOME").unwrap_or_else(|_| "".to_string())
-        )
-    });
-    let custom_css_path = format!("{}/wayland-widget/style.css", config_dir);
-
-    // Load from ~/.config/wayland-widget/style.css if it exists, otherwise use baked-in fallback
-    if Path::new(&custom_css_path).exists() {
-        css_provider.load_from_path(&custom_css_path);
+    if style_path.exists() {
+        css_provider.load_from_path(style_path);
     } else {
         css_provider.load_from_data(include_str!("style.css"));
+    }
 
-        // Auto-create the directory and default file for the user to edit later
-        if std::fs::create_dir_all(format!("{}/wayland-widget", config_dir)).is_ok() {
-            let _ = std::fs::write(&custom_css_path, include_str!("style.css"));
+    if let Some(display) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &css_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 100,
+        );
+    }
+
+    let file = gio::File::for_path(style_path);
+    match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+        Ok(monitor) => {
+            let reload_token = Rc::new(Cell::new(0_u64));
+            let provider_ref = css_provider.clone();
+            let watched_path = style_path.to_path_buf();
+            monitor.connect_changed(move |_, _, _, event| {
+                if !matches!(
+                    event,
+                    gio::FileMonitorEvent::Changed
+                        | gio::FileMonitorEvent::ChangesDoneHint
+                        | gio::FileMonitorEvent::Created
+                        | gio::FileMonitorEvent::Renamed
+                        | gio::FileMonitorEvent::MovedIn
+                ) {
+                    return;
+                }
+
+                let token = reload_token.get().wrapping_add(1);
+                reload_token.set(token);
+                let token_ref = reload_token.clone();
+                let provider = provider_ref.clone();
+                let path = watched_path.clone();
+                glib::timeout_add_local_once(CSS_RELOAD_DEBOUNCE, move || {
+                    if token_ref.get() != token {
+                        return;
+                    }
+                    if path.exists() {
+                        provider.load_from_path(&path);
+                    }
+                });
+            });
+
+            CSS_MONITOR.with(|slot| {
+                *slot.borrow_mut() = Some(monitor);
+            });
+        }
+        Err(err) => {
+            eprintln!(
+                "dynamusic: failed to watch style file {}: {}",
+                style_path.display(),
+                err
+            );
         }
     }
 
-    gtk4::style_context_add_provider_for_display(
-        &gtk4::gdk::Display::default().unwrap(),
-        &css_provider,
-        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    css_provider
+}
+
+fn build_art_picture_slot() -> (Box, Picture) {
+    let frame = Box::new(Orientation::Vertical, 0);
+    frame.add_css_class("album-art-frame");
+    frame.set_size_request(180, 180);
+    frame.set_halign(Align::Center);
+    frame.set_valign(Align::Center);
+    frame.set_overflow(gtk4::Overflow::Hidden);
+
+    let pic = Picture::new();
+    pic.set_content_fit(ContentFit::Cover);
+    pic.set_can_shrink(true);
+    pic.set_size_request(180, 180);
+    pic.set_hexpand(true);
+    pic.set_vexpand(true);
+    frame.append(&pic);
+
+    (frame, pic)
+}
+
+pub fn build(app: &Application) -> AppWidgets {
+    let style_path = config::ensure_style_file(
+        &config::style_path(),
+        &config::legacy_style_path(),
+        include_str!("style.css"),
     );
+    let css_provider = load_css_with_watch(&style_path);
 
     let window = ApplicationWindow::builder()
         .application(app)
@@ -93,7 +179,7 @@ pub fn build(app: &Application) -> AppWidgets {
     window.set_anchor(Edge::Left, false);
     window.set_anchor(Edge::Right, false);
 
-    // FIX: Set hardcoded margin to 0. You can now use CSS `margin-top` on #morph_box to position it!
+    // Keep layer-shell top margin at 0 so CSS `margin-top` on #morph_box controls spacing.
     window.set_margin(Edge::Top, 0);
 
     let bg_catcher = Box::new(Orientation::Vertical, 0);
@@ -189,6 +275,28 @@ pub fn build(app: &Application) -> AppWidgets {
     main_container.set_widget_name("main_container");
     main_container.add_css_class("ui-hide");
 
+    let room_tabs = Box::new(Orientation::Horizontal, 4);
+    room_tabs.add_css_class("room-tabs");
+    room_tabs.set_halign(Align::Center);
+    room_tabs.set_valign(Align::Start);
+
+    let room_stack = Stack::new();
+    room_stack.set_transition_type(StackTransitionType::Crossfade);
+    room_stack.set_transition_duration(180);
+    room_stack.set_hexpand(true);
+    room_stack.set_vexpand(true);
+
+    // M0 exposes only the Music room; future room buttons remain hidden until M1–M6 enable them.
+    let music_tab_btn = Button::with_label("Music");
+    music_tab_btn.add_css_class("room-tab-btn");
+    music_tab_btn.add_css_class("active");
+    music_tab_btn.set_tooltip_text(Some("Music"));
+    let room_stack_for_tab = room_stack.clone();
+    music_tab_btn.connect_clicked(move |_| {
+        room_stack_for_tab.set_visible_child_name(Room::Music.as_name());
+    });
+    room_tabs.append(&music_tab_btn);
+
     let view_stack = Stack::new();
     view_stack.set_transition_type(StackTransitionType::SlideLeftRight);
     view_stack.set_transition_duration(300);
@@ -201,7 +309,7 @@ pub fn build(app: &Application) -> AppWidgets {
     player_box.set_halign(Align::Fill);
 
     let art_volume_overlay = Overlay::new();
-    art_volume_overlay.set_margin_top(28);
+    art_volume_overlay.set_margin_top(14);
     art_volume_overlay.set_margin_bottom(12);
     art_volume_overlay.set_halign(Align::Center);
     art_volume_overlay.set_valign(Align::Center);
@@ -225,35 +333,12 @@ pub fn build(app: &Application) -> AppWidgets {
     art_icon_large.set_valign(Align::Center);
     art_bg_large.append(&art_icon_large);
 
-    let art_box_a = Box::new(Orientation::Vertical, 0);
-    art_box_a.set_size_request(180, 180);
-    art_box_a.set_halign(Align::Center);
-    art_box_a.set_valign(Align::Center);
-    art_box_a.set_widget_name("dynamic-art-box-a");
-    let art_provider_a = CssProvider::new();
-    art_provider_a.load_from_data("#dynamic-art-box-a { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; background-size: cover; background-position: center; }");
-    gtk4::style_context_add_provider_for_display(
-        &gtk4::gdk::Display::default().unwrap(),
-        &art_provider_a,
-        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
-
-    let art_box_b = Box::new(Orientation::Vertical, 0);
-    art_box_b.set_size_request(180, 180);
-    art_box_b.set_halign(Align::Center);
-    art_box_b.set_valign(Align::Center);
-    art_box_b.set_widget_name("dynamic-art-box-b");
-    let art_provider_b = CssProvider::new();
-    art_provider_b.load_from_data("#dynamic-art-box-b { background-color: #21252b; border-radius: 50%; min-width: 180px; min-height: 180px; background-size: cover; background-position: center; }");
-    gtk4::style_context_add_provider_for_display(
-        &gtk4::gdk::Display::default().unwrap(),
-        &art_provider_b,
-        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
+    let (art_frame_a, art_pic_a) = build_art_picture_slot();
+    let (art_frame_b, art_pic_b) = build_art_picture_slot();
 
     large_art_stack.add_named(&art_bg_large, Some("fallback"));
-    large_art_stack.add_named(&art_box_a, Some("art_a"));
-    large_art_stack.add_named(&art_box_b, Some("art_b"));
+    large_art_stack.add_named(&art_frame_a, Some("art_a"));
+    large_art_stack.add_named(&art_frame_b, Some("art_b"));
     large_art_stack.set_visible_child_name("fallback");
 
     art_volume_overlay.set_child(Some(&large_art_stack));
@@ -364,7 +449,7 @@ pub fn build(app: &Application) -> AppWidgets {
     controls_box.append(&btn_play);
     controls_box.append(&btn_next);
     controls_box.append(&btn_repeat);
-    controls_box.set_margin_bottom(28);
+    controls_box.set_margin_bottom(20);
 
     player_box.append(&art_volume_overlay);
     player_box.append(&text_box);
@@ -396,7 +481,24 @@ pub fn build(app: &Application) -> AppWidgets {
     media_box.set_halign(Align::Fill);
     media_box.set_valign(Align::Fill);
     media_box.append(&view_stack);
-    main_container.append(&media_box);
+
+    room_stack.add_named(&media_box, Some(Room::Music.as_name()));
+    room_stack.set_visible_child_name(Room::Music.as_name());
+
+    let main_content = Box::new(Orientation::Vertical, 0);
+    main_content.set_hexpand(true);
+    main_content.set_vexpand(true);
+    main_content.append(&room_tabs);
+    main_content.append(&room_stack);
+
+    let toast = ToastBanner::new();
+    let toast_overlay = Overlay::new();
+    toast_overlay.set_hexpand(true);
+    toast_overlay.set_vexpand(true);
+    toast_overlay.set_child(Some(&main_content));
+    toast_overlay.add_overlay(&toast.widget);
+    toast_overlay.set_measure_overlay(&toast.widget, false);
+    main_container.append(&toast_overlay);
 
     let overlay = Overlay::new();
     overlay.set_child(Some(&content_stack));
@@ -413,8 +515,13 @@ pub fn build(app: &Application) -> AppWidgets {
         bg_catcher,
         morph_box,
         main_container,
+        room_tabs,
+        room_stack,
         content_stack,
         view_stack,
+        toast,
+        css_provider,
+        style_path,
         idle_view,
         playing_view,
         paused_view,
@@ -424,10 +531,8 @@ pub fn build(app: &Application) -> AppWidgets {
         paused_vis_area,
         art_volume_overlay,
         large_art_stack,
-        art_box_a,
-        art_box_b,
-        art_provider_a,
-        art_provider_b,
+        art_pic_a,
+        art_pic_b,
         volume_ring_area,
         title_label,
         artist_label,
