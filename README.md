@@ -1,91 +1,154 @@
-# Dynamusic 🎵
+# Dynamusic
 
-A lightweight, snappy **Dynamic Island style music player widget** built for Linux Wayland desktops (Sway, Hyprland, etc.).
+A lightweight **Dynamic Island-style music player widget** for Linux Wayland desktops (Sway, Hyprland, Wayfire, etc.).
 
-Designed specifically to run fast and use minimal system resources (~60–80 MB RAM) on low-end machines.
-
----
-
-## ✨ Features
-
-- **Ultra Lightweight & Fast**: Optimized memory footprint using Cairo rendering and `mimalloc` memory allocator.
-- **Dynamic Island Design**: Smoothly morphs between a compact top bar pill when idling and an expanded control center when opened.
-- **Fluid Native Visualizer**: Real-time audio spectrum visualizer using PulseAudio/PipeWire and spring-based physics for smooth movement.
-- **Circular Album Art**: Automatically fetches and displays album art with smooth crossfade transitions.
-- **Interactive Queue & Search**: Integrated queue view with fuzzy search and filter scope options (`/artist`, `/album`, `/title`, `/playlist`).
-- **Customizable Styling**: User-editable CSS located at `~/.config/wayland-widget/style.css`.
-- **IPC Support**: Toggle widget visibility remotely via `SIGUSR1` signal (great for Waybar or Sway keybindings).
+Built with Rust, GTK4, `gtk4-layer-shell`, and `mimalloc` to stay fast and light on memory.
 
 ---
 
-## 🛠️ Requirements
+## Features
 
-- **Linux** with a **Wayland** compositor (Sway, Hyprland, Wayfire, etc.)
-- **MPD** (Music Player Daemon) running locally on port 6600
-- **PulseAudio** or **PipeWire** (for the audio visualizer)
-- **Nerd Fonts** (for icons)
+- **Lightweight & Native**: Pure GTK4 + Cairo rendering (`GSK_RENDERER=cairo` by default) and `mimalloc`, with idle-pausing UI ticks and pure-GTK album art decoding.
+- **Dynamic Island Pill**: Morphs between a compact top-bar pill and an expanded player/queue overlay.
+- **Audio Visualizer**: Real-time FFT spectrum visualizer reading from MPD's FIFO (`/tmp/mpd.fifo`) first, with automatic fallback to `parec` (PulseAudio/PipeWire).
+- **Queue & Search**: Windowed MPD queue with fuzzy search, named/numbered filters (`/playlist`, `/artist`, `/album`, `/title`), and playlist saving.
+- **Live-Reloadable Config & Styling**: TOML configuration at `~/.config/dynamusic/config.toml` and CSS at `~/.config/dynamusic/style.css` (auto-reloaded on save or via `dynamusic reload-css`).
+- **Unix Socket CLI & Signals**: Scriptable IPC commands (`dynamusic toggle music`, `dynamusic status --json`, etc.) alongside `SIGUSR1` and `SIGUSR2`.
 
 ---
 
-## 🚀 Building & Running
+## Requirements
+
+- **Linux** with a **Wayland** compositor supporting `wlr-layer-shell` (Sway, Hyprland, Wayfire, etc.)
+- **GTK4** and **gtk4-layer-shell**
+- **MPD** (Music Player Daemon)
+- **Nerd Fonts** (for UI icons)
+- **PulseAudio** or **PipeWire** (`parec`) — optional if you use MPD's FIFO output (`/tmp/mpd.fifo`)
+
+No `magick` (ImageMagick) or `mpc` is required.
+
+---
+
+## Building & Running
 
 ### 1. Build the Release Binary
 ```bash
 cargo build --release
 ```
 
-### 2. Run the Widget
+### 2. Install & Run
 ```bash
-./target/release/wayland-widget
+install -m 755 target/release/dynamusic ~/.local/bin/dynamusic
+dynamusic
 ```
 
 ---
 
-## 🎮 Controls & Gestures
+## Configuration
 
-| Action | Controls |
-| :--- | :--- |
-| **Open / Expand** | Click anywhere on the mini top bar |
-| **Minimize / Close** | Click outside the expanded player or press `Esc` |
-| **Play / Pause** | Click the Play/Pause button or press `Space` |
-| **Volume Control** | Scroll up/down on the Circular Album Art |
-| **Mute / Unmute** | Right-click on the Circular Album Art |
-| **Seek** | Click or drag on the progress bar track |
-| **Restart Track** | Double-click on the progress bar circular indicator |
-| **Open Queue & Search** | Click the List button (`󰓄`) or press `/` key |
-| **Command Palette Filters** | Type `/` in the queue search bar to filter by Artist, Album, Title, or Playlist |
-| **Save Queue** | Press `Ctrl + S` while expanded to save the current queue as a playlist |
+### `config.toml`
+On first launch, Dynamusic creates `~/.config/dynamusic/config.toml`. Any omitted key falls back to its built-in default:
+
+```toml
+[mpd]
+# host = "127.0.0.1"
+# port = 6600
+# music_dir = "~/Music"
+
+[commands]
+music_client = "footclient -e rmpc"
+
+[visualizer]
+# source = "auto" | "fifo" | "parec"
+source = "auto"
+fifo_path = "/tmp/mpd.fifo"
+sample_rate = 44100
+num_bars = 8
+fps = 60
+
+[ui]
+collapsed_width = 180
+expanded_width = 530
+expanded_height = 430
+margin_top = 8
+```
+
+### `MPD_HOST` & `MPD_PORT`
+Environment variables override `[mpd]` in `config.toml`:
+- `MPD_HOST` accepts a hostname/IP (including IPv6), `password@host`, or a Unix socket path starting with `/`.
+- `MPD_PORT` sets the TCP port (default: `6600`).
+
+### Visualizer FIFO (`/tmp/mpd.fifo`)
+With `source = "auto"` (the default), Dynamusic reads PCM samples from `fifo_path` if it exists and falls back to `parec` otherwise. To enable the FIFO output in `mpd.conf`:
+
+```conf
+audio_output {
+    type    "fifo"
+    name    "Visualizer FIFO"
+    path    "/tmp/mpd.fifo"
+    format  "44100:16:1"
+}
+```
+
+If you change the FIFO sample rate, match `[visualizer].sample_rate` in `config.toml`.
+
+### Styling (`style.css`)
+On first launch, Dynamusic creates `~/.config/dynamusic/style.css` (migrating `~/.config/wayland-widget/style.css` automatically if it exists and the new file does not).
+
+Edits to `style.css` reload automatically while Dynamusic is running. You can also trigger a reload manually with `dynamusic reload-css`.
 
 ---
 
-## ⌨️ Sway / Hyprland Keybinding Setup
+## Controls & Shortcuts
 
-You can control the widget remotely from your window manager using Unix signals:
+| Action | Control |
+| :--- | :--- |
+| **Open / Expand** | Click the collapsed top-bar pill |
+| **Minimize / Close** | Click outside the expanded player or press `Esc` |
+| **Play / Pause** | Click Play/Pause or press `Space` (on the player view) |
+| **Repeat Mode** | Click the Repeat button to cycle **Off → All → One** |
+| **Volume Control** | Scroll up/down on the album art |
+| **Mute / Unmute** | Right-click the album art |
+| **Seek** | Click or drag the progress bar |
+| **Restart Track** | Double-click the progress bar thumb |
+| **Open Queue & Search** | Click the List button (`󰓄`) or press `/` |
+| **Filter Search** | Type `/playlist` (`/1`), `/artist` (`/2`), `/album` (`/3`), or `/title` (`/4`) in the search bar |
+| **Navigate Queue** | `j` / `k` or arrow keys, `Enter` to play/select |
+| **Save Queue as Playlist** | Press `Ctrl+S` while expanded (`Enter` saves, `Esc` cancels) |
 
-- **`SIGUSR1`**: Toggle Expand / Collapse (opens or minimizes the island player)
-- **`SIGUSR2`**: Toggle Show / Hide (makes the widget completely invisible or visible, perfect for syncing with Waybar's visibility toggle)
+---
+
+## CLI & Remote Control
+
+When a Dynamusic instance is already running, invoking `dynamusic` with a subcommand sends a request over `$XDG_RUNTIME_DIR/dynamusic.sock` (falling back to `/tmp/dynamusic-<uid>.sock`). If no instance is running, the command exits non-zero with a clear error message.
+
+| Command | Description |
+| :--- | :--- |
+| `dynamusic toggle [room]` | Toggle expand/collapse (defaults to `music`) |
+| `dynamusic open <room>` | Open a specific room (e.g., `music`) |
+| `dynamusic close` | Collapse the expanded view |
+| `dynamusic visibility-toggle` | Show or hide the widget completely |
+| `dynamusic play-pause` | Toggle MPD playback |
+| `dynamusic next` | Skip to the next track |
+| `dynamusic prev` | Go to the previous track |
+| `dynamusic reload-css` | Reload `~/.config/dynamusic/style.css` |
+| `dynamusic status --json` | Print current state and track metadata as JSON |
+
+Unix signals are also supported:
+- **`SIGUSR1`**: Toggle expand / collapse
+- **`SIGUSR2`**: Toggle show / hide
 
 ### Sway Configuration (`~/.config/sway/config`)
 ```sway
 # Toggle expand/collapse
-bindsym $mod+x exec pkill -USR1 wayland-widget
+bindsym $mod+x exec dynamusic toggle music
 
 # Toggle visibility alongside Waybar
-bindsym Mod1+x exec killall -SIGUSR1 waybar, exec pkill -USR2 wayland-widget
+bindsym Mod1+x exec killall -SIGUSR1 waybar, exec dynamusic visibility-toggle
 ```
 
 ### Hyprland Configuration (`~/.config/hypr/hyprland.conf`)
 ```hypr
-bind = $mainMod, X, exec, pkill -USR1 wayland-widget
-bind = ALT, X, exec, killall -SIGUSR1 waybar; pkill -USR2 wayland-widget
+bind = $mainMod, X, exec, dynamusic toggle music
+bind = ALT, X, exec, killall -SIGUSR1 waybar; dynamusic visibility-toggle
 ```
-
----
-
-## 🎨 Customizing Styles
-
-Upon first launch, Dynamusic auto-creates a stylesheet at:
-```
-~/.config/wayland-widget/style.css
-```
-You can edit this CSS file to customize colors, fonts, margins, and sizes. Changes will take effect the next time you launch the widget.
