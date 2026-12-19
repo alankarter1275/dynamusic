@@ -9,16 +9,12 @@ use gtk4::{
     Label, Orientation, Overlay, Picture, Stack, StackTransitionType,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 const CSS_RELOAD_DEBOUNCE: Duration = Duration::from_millis(40);
-
-thread_local! {
-    static CSS_MONITOR: RefCell<Option<gio::FileMonitor>> = const { RefCell::new(None) };
-}
 
 #[derive(Clone)]
 pub struct AppWidgets {
@@ -37,6 +33,8 @@ pub struct AppWidgets {
     pub toast: ToastBanner,
     #[allow(dead_code)]
     pub css_provider: CssProvider,
+    #[allow(dead_code)]
+    pub css_monitor: Option<gio::FileMonitor>,
     #[allow(dead_code)]
     pub style_path: PathBuf,
 
@@ -71,7 +69,7 @@ pub struct AppWidgets {
     pub queue_btn: Button,
 }
 
-pub fn load_css_with_watch(style_path: &Path) -> CssProvider {
+pub fn load_css_with_watch(style_path: &Path) -> (CssProvider, Option<gio::FileMonitor>) {
     let css_provider = CssProvider::new();
 
     if style_path.exists() {
@@ -89,7 +87,7 @@ pub fn load_css_with_watch(style_path: &Path) -> CssProvider {
     }
 
     let file = gio::File::for_path(style_path);
-    match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+    let css_monitor = match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
         Ok(monitor) => {
             let reload_token = Rc::new(Cell::new(0_u64));
             let provider_ref = css_provider.clone();
@@ -121,9 +119,7 @@ pub fn load_css_with_watch(style_path: &Path) -> CssProvider {
                 });
             });
 
-            CSS_MONITOR.with(|slot| {
-                *slot.borrow_mut() = Some(monitor);
-            });
+            Some(monitor)
         }
         Err(err) => {
             eprintln!(
@@ -131,10 +127,11 @@ pub fn load_css_with_watch(style_path: &Path) -> CssProvider {
                 style_path.display(),
                 err
             );
+            None
         }
-    }
+    };
 
-    css_provider
+    (css_provider, css_monitor)
 }
 
 fn build_art_picture_slot() -> (Box, Picture) {
@@ -145,13 +142,27 @@ fn build_art_picture_slot() -> (Box, Picture) {
     frame.set_valign(Align::Center);
     frame.set_overflow(gtk4::Overflow::Hidden);
 
+    // Fix both minimum and natural size at 180x180 so Picture's intrinsic image
+    // dimensions cannot expand the circular frame or misalign the volume ring.
+    let spacer = Box::new(Orientation::Vertical, 0);
+    spacer.set_size_request(180, 180);
+
     let pic = Picture::new();
     pic.set_content_fit(ContentFit::Cover);
     pic.set_can_shrink(true);
-    pic.set_size_request(180, 180);
+    pic.set_halign(Align::Fill);
+    pic.set_valign(Align::Fill);
     pic.set_hexpand(true);
     pic.set_vexpand(true);
-    frame.append(&pic);
+
+    let overlay = Overlay::new();
+    overlay.set_halign(Align::Center);
+    overlay.set_valign(Align::Center);
+    overlay.set_child(Some(&spacer));
+    overlay.add_overlay(&pic);
+    overlay.set_measure_overlay(&pic, false);
+
+    frame.append(&overlay);
 
     (frame, pic)
 }
@@ -162,7 +173,7 @@ pub fn build(app: &Application) -> AppWidgets {
         &config::legacy_style_path(),
         include_str!("style.css"),
     );
-    let css_provider = load_css_with_watch(&style_path);
+    let (css_provider, css_monitor) = load_css_with_watch(&style_path);
 
     let window = ApplicationWindow::builder()
         .application(app)
@@ -309,8 +320,8 @@ pub fn build(app: &Application) -> AppWidgets {
     player_box.set_halign(Align::Fill);
 
     let art_volume_overlay = Overlay::new();
-    art_volume_overlay.set_margin_top(14);
-    art_volume_overlay.set_margin_bottom(12);
+    art_volume_overlay.set_margin_top(8);
+    art_volume_overlay.set_margin_bottom(8);
     art_volume_overlay.set_halign(Align::Center);
     art_volume_overlay.set_valign(Align::Center);
 
@@ -363,7 +374,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let text_box = Box::new(Orientation::Vertical, 2);
     text_box.set_halign(Align::Center);
-    text_box.set_margin_bottom(16);
+    text_box.set_margin_bottom(10);
     text_box.append(&title_label);
     text_box.append(&artist_label);
 
@@ -389,7 +400,7 @@ pub fn build(app: &Application) -> AppWidgets {
     progress_box.set_halign(Align::Fill);
     progress_box.set_margin_start(35);
     progress_box.set_margin_end(35);
-    progress_box.set_margin_bottom(12);
+    progress_box.set_margin_bottom(8);
     progress_box.append(&time_elapsed);
     progress_box.append(&progress_area);
     progress_box.append(&time_total);
@@ -449,7 +460,7 @@ pub fn build(app: &Application) -> AppWidgets {
     controls_box.append(&btn_play);
     controls_box.append(&btn_next);
     controls_box.append(&btn_repeat);
-    controls_box.set_margin_bottom(20);
+    controls_box.set_margin_bottom(14);
 
     player_box.append(&art_volume_overlay);
     player_box.append(&text_box);
@@ -462,7 +473,7 @@ pub fn build(app: &Application) -> AppWidgets {
     let queue_btn_container = Box::new(Orientation::Horizontal, 0);
     queue_btn_container.set_halign(Align::End);
     queue_btn_container.set_valign(Align::Start);
-    queue_btn_container.set_margin_top(12);
+    queue_btn_container.set_margin_top(8);
     queue_btn_container.set_margin_end(12);
 
     let queue_btn = Button::with_label("");
@@ -521,6 +532,7 @@ pub fn build(app: &Application) -> AppWidgets {
         view_stack,
         toast,
         css_provider,
+        css_monitor,
         style_path,
         idle_view,
         playing_view,
