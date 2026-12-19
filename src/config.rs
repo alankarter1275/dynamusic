@@ -184,6 +184,8 @@ fn xdg_config_home() -> PathBuf {
         .unwrap_or_else(|| home_dir().join(".config"))
 }
 
+// Reserved for M1–M6 cache directories.
+#[allow(dead_code)]
 fn xdg_cache_home() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .filter(|v| !v.is_empty())
@@ -207,6 +209,8 @@ pub fn legacy_style_path() -> PathBuf {
     xdg_config_home().join("wayland-widget").join("style.css")
 }
 
+// Reserved for M1–M6 cache directories.
+#[allow(dead_code)]
 pub fn cache_dir() -> PathBuf {
     xdg_cache_home().join("dynamusic")
 }

@@ -10,10 +10,8 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-#[allow(dead_code)]
 const DEFAULT_ROW_HEIGHT: f64 = 42.0;
 
-#[allow(dead_code)]
 #[derive(Clone)]
 pub struct TrackData {
     pub title: String,
@@ -140,7 +138,6 @@ pub fn compute_scroll_offset(row_height: f64, first_visible_idx: u32, current_id
     current_idx.saturating_sub(first_visible_idx) as f64 * row_height
 }
 
-#[allow(dead_code)]
 pub fn spawn_detached_command(cmd: &str) {
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
@@ -270,9 +267,7 @@ pub struct QueuePanel {
     pub total_queue_len: Rc<Cell<usize>>,
     pub save_count_lbl: Label,
     pub save_entry: Entry,
-    #[allow(dead_code)]
     pub suppress_change: Rc<Cell<bool>>,
-    #[allow(dead_code)]
     scope_pill: Button,
     cmd_tx: async_channel::Sender<BackendCommand>,
     on_search: Rc<RefCell<Option<SearchCallback>>>,
@@ -774,7 +769,6 @@ impl QueuePanel {
         *self.on_search.borrow_mut() = Some(Rc::new(cb));
     }
 
-    #[allow(dead_code)]
     pub fn bind_music_client(&self, cmd: String, on_collapse: impl Fn() + 'static) {
         if !cmd.trim().is_empty() {
             self.btn_rmpc.set_tooltip_text(Some(&format!("Launch {cmd}")));
@@ -785,7 +779,6 @@ impl QueuePanel {
         });
     }
 
-    #[allow(dead_code)]
     pub fn clear_search(&self) {
         reset_filter_scope(
             &self.current_scope,
@@ -798,7 +791,6 @@ impl QueuePanel {
         );
     }
 
-    #[allow(dead_code)]
     pub fn clear_ephemeral_rows(&self) {
         if !self.is_search_view.get() {
             return;
@@ -813,7 +805,6 @@ impl QueuePanel {
         self.set_drop_enabled(true);
     }
 
-    #[allow(dead_code)]
     pub fn scroll_to_current(&self, first_visible_idx: u32, current_idx: u32) {
         let row_height = self
             .list_box

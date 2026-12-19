@@ -22,20 +22,17 @@ pub struct AppWidgets {
     pub bg_catcher: Box,
     pub morph_box: Box,
     pub main_container: Box,
-    // Wired by Tasks 8–10.
+    // M1–M6 will populate additional room tab buttons here.
     #[allow(dead_code)]
     pub room_tabs: Box,
-    #[allow(dead_code)]
     pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
-    #[allow(dead_code)]
     pub toast: ToastBanner,
-    #[allow(dead_code)]
     pub css_provider: CssProvider,
+    // Held on AppWidgets solely to keep the FileMonitor alive for hot-reload.
     #[allow(dead_code)]
     pub css_monitor: Option<gio::FileMonitor>,
-    #[allow(dead_code)]
     pub style_path: PathBuf,
 
     pub idle_view: Label,

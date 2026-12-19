@@ -994,6 +994,25 @@ fn cover_cache_dir() -> PathBuf {
     home.join(".cache").join(COVER_CACHE_DIR_NAME)
 }
 
+pub fn cleanup_album_art_cache() {
+    let Ok(entries) = fs::read_dir(cover_cache_dir()) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let max_age = Duration::from_secs(7 * 24 * 60 * 60);
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(age) = now.duration_since(modified) {
+                    if age > max_age {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn cover_cache_path(music_dir: Option<&Path>, file_path: &str) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     file_path.hash(&mut hasher);

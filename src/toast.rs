@@ -83,6 +83,8 @@ impl ToastBanner {
         });
     }
 
+    // Kept as part of ToastBanner's API for programmatic dismissal in future rooms.
+    #[allow(dead_code)]
     pub fn dismiss(&self) {
         dismiss_with(&self.token, &self.widget);
     }

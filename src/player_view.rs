@@ -211,6 +211,8 @@ impl TickScheduler {
         });
     }
 
+    // Kept as part of TickScheduler's API for future room diagnostics.
+    #[allow(dead_code)]
     pub fn is_running(&self) -> bool {
         self.running.get()
     }
