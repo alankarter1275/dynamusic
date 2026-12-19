@@ -12,6 +12,8 @@ mod mpd_client;
 mod queue;
 #[allow(dead_code)]
 mod search;
+#[allow(dead_code)]
+mod state;
 mod ui;
 mod visualizer;
 
