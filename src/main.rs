@@ -9,6 +9,8 @@ mod engine;
 mod ipc;
 #[allow(dead_code)]
 mod mpd_client;
+#[allow(dead_code)]
+mod player_view;
 mod queue;
 #[allow(dead_code)]
 mod search;
