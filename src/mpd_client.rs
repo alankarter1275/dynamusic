@@ -153,7 +153,7 @@ impl Write for MpdStream {
     }
 }
 
-enum CmdError {
+pub(crate) enum CmdError {
     Io(String),
     Ack(String),
 }
@@ -176,12 +176,12 @@ struct RawStatus {
     random: bool,
 }
 
-struct RawMpdConn {
+pub(crate) struct RawMpdConn {
     reader: BufReader<MpdStream>,
 }
 
 impl RawMpdConn {
-    fn connect(ep: &MpdEndpoint) -> Result<Self, String> {
+    pub(crate) fn connect(ep: &MpdEndpoint) -> Result<Self, String> {
         let stream = open_stream(ep, Some(IO_TIMEOUT))?;
         let mut reader = BufReader::new(stream);
         let mut banner = String::new();
@@ -201,7 +201,7 @@ impl RawMpdConn {
         Ok(conn)
     }
 
-    fn send_cmd_lines(&mut self, cmd: &str) -> Result<Vec<String>, CmdError> {
+    pub(crate) fn send_cmd_lines(&mut self, cmd: &str) -> Result<Vec<String>, CmdError> {
         let payload = format!("{cmd}\n");
         self.reader
             .get_mut()
@@ -495,7 +495,7 @@ fn parse_playlistfind_pos(lines: &[String]) -> Option<u32> {
         .find_map(|line| line.strip_prefix("Pos: ").and_then(|v| v.parse::<u32>().ok()))
 }
 
-fn fallback_title(file: &str) -> String {
+pub(crate) fn fallback_title(file: &str) -> String {
     file.split('/')
         .next_back()
         .filter(|s| !s.is_empty())

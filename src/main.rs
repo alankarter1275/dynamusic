@@ -10,6 +10,8 @@ mod ipc;
 #[allow(dead_code)]
 mod mpd_client;
 mod queue;
+#[allow(dead_code)]
+mod search;
 mod ui;
 mod visualizer;
 
