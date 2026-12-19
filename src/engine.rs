@@ -737,6 +737,7 @@ pub fn start(
                                     queue_pos: Some(i as u32),
                                     track_count: None,
                                     album: None,
+                                    album_artist: None,
                                 });
                             }
                         }
@@ -1458,6 +1459,7 @@ pub fn start(
                             queue_pos: None,
                             track_count: None,
                             album: None,
+                            album_artist: None,
                         });
 
                         if stream_write.write_all(b"lsplaylists\n").is_ok() {
@@ -1487,6 +1489,7 @@ pub fn start(
                                             queue_pos: None,
                                             track_count: None,
                                             album: None,
+                                            album_artist: None,
                                         });
                                     }
                                 }
@@ -1549,6 +1552,7 @@ pub fn start(
                                                         queue_pos: None,
                                                         track_count: Some(0),
                                                         album: Some(current_album.clone()),
+                                                        album_artist: None,
                                                     });
                                                 entry.track_count =
                                                     Some(entry.track_count.unwrap() + 1);
@@ -1583,6 +1587,7 @@ pub fn start(
                                                         queue_pos: None,
                                                         track_count: Some(0),
                                                         album: Some(current_album.clone()),
+                                                        album_artist: None,
                                                     });
                                                 entry.track_count =
                                                     Some(entry.track_count.unwrap() + 1);
@@ -1604,6 +1609,7 @@ pub fn start(
                                         queue_pos: None,
                                         track_count: None,
                                         album: None,
+                                        album_artist: None,
                                     });
                                 } else if line.starts_with("Title: ") {
                                     if let Some(track) = current_track.as_mut() {

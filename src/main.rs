@@ -7,6 +7,8 @@ mod config;
 mod engine;
 #[allow(dead_code)]
 mod ipc;
+#[allow(dead_code)]
+mod mpd_client;
 mod queue;
 mod ui;
 mod visualizer;

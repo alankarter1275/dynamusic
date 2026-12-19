@@ -18,6 +18,7 @@ pub struct TrackData {
     pub queue_pos: Option<u32>,
     pub track_count: Option<usize>,
     pub album: Option<String>,
+    pub album_artist: Option<String>,
 }
 
 pub struct QueuePanel {
