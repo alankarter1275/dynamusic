@@ -418,7 +418,24 @@ impl WindowController {
 
         let token = match self.state.transition.borrow_mut().begin_close() {
             Some(token) => token,
-            None => return,
+            None => {
+                let (visible, is_animating) = {
+                    let ts = self.state.transition.borrow();
+                    (ts.visible, ts.is_animating)
+                };
+                if !is_animating {
+                    if let Some(target_vis) =
+                        post_close_visibility_action(!visible, self.window.is_visible())
+                    {
+                        if target_vis {
+                            apply_anchors(&self.window, WindowMode::Collapsed);
+                            self.window.queue_allocate();
+                        }
+                        self.window.set_visible(target_vis);
+                    }
+                }
+                return;
+            }
         };
 
         self.prep_mini_views_for_reveal();
@@ -450,8 +467,13 @@ impl WindowController {
             ctrl_done
                 .window
                 .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
-            if should_hide {
-                ctrl_done.window.set_visible(false);
+            if let Some(target_vis) =
+                post_close_visibility_action(should_hide, ctrl_done.window.is_visible())
+            {
+                if target_vis {
+                    ctrl_done.window.queue_allocate();
+                }
+                ctrl_done.window.set_visible(target_vis);
             }
             ctrl_done.notify_change();
         });
@@ -555,6 +577,16 @@ fn apply_anchors(window: &ApplicationWindow, mode: WindowMode) {
     window.set_anchor(Edge::Bottom, fill);
     window.set_anchor(Edge::Left, fill);
     window.set_anchor(Edge::Right, fill);
+}
+
+fn post_close_visibility_action(should_hide: bool, is_currently_visible: bool) -> Option<bool> {
+    if should_hide {
+        Some(false)
+    } else if !is_currently_visible {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -682,5 +714,13 @@ mod tests {
 
         let s0 = AppState::new(0);
         assert_eq!(s0.visualizer_current.borrow().len(), 1);
+    }
+
+    #[test]
+    fn test_post_close_visibility_action() {
+        assert_eq!(post_close_visibility_action(true, true), Some(false));
+        assert_eq!(post_close_visibility_action(true, false), Some(false));
+        assert_eq!(post_close_visibility_action(false, false), Some(true));
+        assert_eq!(post_close_visibility_action(false, true), None);
     }
 }
