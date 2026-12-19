@@ -2,6 +2,8 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod backend;
+#[allow(dead_code)]
+mod config;
 mod engine;
 mod queue;
 mod ui;
