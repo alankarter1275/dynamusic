@@ -186,6 +186,21 @@ fn clear_search_silently(entry: &Entry, suppress_change: &Cell<bool>) {
     suppress_change.set(false);
 }
 
+fn emit_search(
+    on_search: &RefCell<Option<SearchCallback>>,
+    notify: bool,
+    scope: SearchScope,
+    query: String,
+) {
+    if !notify {
+        return;
+    }
+    let cb = on_search.borrow().clone();
+    if let Some(cb) = cb {
+        cb(scope, query);
+    }
+}
+
 fn apply_filter_scope(
     scope: SearchScope,
     current_scope: &RefCell<String>,
@@ -202,10 +217,7 @@ fn apply_filter_scope(
     clear_search_silently(search_bar, suppress_change);
     body_stack.set_visible_child_name("queue");
     search_bar.grab_focus();
-    let cb = on_search.borrow().clone();
-    if let Some(cb) = cb {
-        cb(scope, String::new());
-    }
+    emit_search(on_search, true, scope, String::new());
 }
 
 fn reset_filter_scope(
@@ -214,11 +226,14 @@ fn reset_filter_scope(
     search_bar: &Entry,
     suppress_change: &Cell<bool>,
     body_stack: &Stack,
+    on_search: &RefCell<Option<SearchCallback>>,
+    notify: bool,
 ) {
     *current_scope.borrow_mut() = SearchScope::Any.as_tag().to_string();
     scope_pill.set_visible(false);
     clear_search_silently(search_bar, suppress_change);
     body_stack.set_visible_child_name("queue");
+    emit_search(on_search, notify, SearchScope::Any, String::new());
 }
 
 fn submit_save_queue(
@@ -581,10 +596,7 @@ impl QueuePanel {
             } else {
                 bs_changed.set_visible_child_name("queue");
                 let scope = SearchScope::from_tag(&scope_changed.borrow());
-                let cb = on_search_changed.borrow().clone();
-                if let Some(cb) = cb {
-                    cb(scope, text);
-                }
+                emit_search(&on_search_changed, true, scope, text);
             }
         });
 
@@ -613,12 +625,21 @@ impl QueuePanel {
         let bar_key = search_bar.clone();
         let suppress_key = suppress_change.clone();
         let bs_key = body_stack.clone();
+        let on_search_key = on_search.clone();
         let lb_for_esc = list_box.clone();
         let key_ctrl = gtk4::EventControllerKey::new();
 
         key_ctrl.connect_key_pressed(move |_, keyval, _, _| {
             if keyval == gtk4::gdk::Key::Escape {
-                reset_filter_scope(&scope_key, &pill_key, &bar_key, &suppress_key, &bs_key);
+                reset_filter_scope(
+                    &scope_key,
+                    &pill_key,
+                    &bar_key,
+                    &suppress_key,
+                    &bs_key,
+                    &on_search_key,
+                    true,
+                );
                 lb_for_esc.grab_focus();
                 return gtk4::glib::Propagation::Stop;
             }
@@ -627,7 +648,15 @@ impl QueuePanel {
                 && bar_key.text().is_empty()
                 && pill_key.is_visible()
             {
-                reset_filter_scope(&scope_key, &pill_key, &bar_key, &suppress_key, &bs_key);
+                reset_filter_scope(
+                    &scope_key,
+                    &pill_key,
+                    &bar_key,
+                    &suppress_key,
+                    &bs_key,
+                    &on_search_key,
+                    true,
+                );
                 return gtk4::glib::Propagation::Stop;
             }
             gtk4::glib::Propagation::Proceed
@@ -638,8 +667,17 @@ impl QueuePanel {
         let bar_pill_click = search_bar.clone();
         let suppress_pill = suppress_change.clone();
         let bs_pill = body_stack.clone();
+        let on_search_pill = on_search.clone();
         scope_pill.connect_clicked(move |btn| {
-            reset_filter_scope(&scope_pill_click, btn, &bar_pill_click, &suppress_pill, &bs_pill);
+            reset_filter_scope(
+                &scope_pill_click,
+                btn,
+                &bar_pill_click,
+                &suppress_pill,
+                &bs_pill,
+                &on_search_pill,
+                true,
+            );
             bar_pill_click.grab_focus();
         });
 
@@ -755,6 +793,8 @@ impl QueuePanel {
             &self.search_bar,
             &self.suppress_change,
             &self.body_stack,
+            &self.on_search,
+            false,
         );
     }
 
@@ -1158,5 +1198,24 @@ mod tests {
         assert_eq!(compute_scroll_offset(-10.0, 0, 5), 0.0);
         assert_eq!(compute_scroll_offset(f64::NAN, 0, 5), 0.0);
         assert_eq!(compute_scroll_offset(42.0, 10, 3), 0.0);
+    }
+
+    #[test]
+    fn test_emit_search_respects_notify_flag_and_fires_once() {
+        let calls: Rc<RefCell<Vec<(SearchScope, String)>>> = Rc::new(RefCell::new(Vec::new()));
+        let on_search: Rc<RefCell<Option<SearchCallback>>> = Rc::new(RefCell::new(None));
+        let calls_cb = calls.clone();
+        let on_search_cb = on_search.clone();
+        *on_search.borrow_mut() = Some(Rc::new(move |scope, query| {
+            // Confirm RefCell borrow on `on_search` is dropped before invoking callback.
+            assert!(on_search_cb.try_borrow_mut().is_ok());
+            calls_cb.borrow_mut().push((scope, query));
+        }));
+
+        emit_search(&on_search, false, SearchScope::Any, String::new());
+        assert!(calls.borrow().is_empty());
+
+        emit_search(&on_search, true, SearchScope::Any, String::new());
+        assert_eq!(*calls.borrow(), vec![(SearchScope::Any, String::new())]);
     }
 }
