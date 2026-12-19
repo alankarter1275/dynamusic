@@ -5,6 +5,8 @@ mod backend;
 #[allow(dead_code)]
 mod config;
 mod engine;
+#[allow(dead_code)]
+mod ipc;
 mod queue;
 mod ui;
 mod visualizer;
