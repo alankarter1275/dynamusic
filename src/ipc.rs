@@ -8,6 +8,8 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
+const ACCEPT_BACKOFF_INITIAL: Duration = Duration::from_millis(50);
+const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
 const MAX_COMMAND_BYTES: u64 = 64 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 
@@ -269,6 +271,30 @@ fn handle_client(
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AcceptAction {
+    Retry(Duration),
+    Stop,
+}
+
+fn accept_error_action(err: &std::io::Error, tx_closed: bool, prev_backoff: Duration) -> AcceptAction {
+    if tx_closed {
+        return AcceptAction::Stop;
+    }
+    // Fatal listener errors (EBADF = 9, ENOTSOCK = 88 on Linux) cannot recover by retrying.
+    if matches!(err.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported)
+        || matches!(err.raw_os_error(), Some(9 | 88))
+    {
+        return AcceptAction::Stop;
+    }
+    let next = if prev_backoff.is_zero() {
+        ACCEPT_BACKOFF_INITIAL
+    } else {
+        prev_backoff.saturating_mul(2).min(ACCEPT_BACKOFF_MAX)
+    };
+    AcceptAction::Retry(next)
+}
+
 pub fn start_socket_server(
     listener: UnixListener,
     tx: async_channel::Sender<(IpcCommand, SyncSender<IpcResponse>)>,
@@ -276,16 +302,29 @@ pub fn start_socket_server(
     let spawn_result = std::thread::Builder::new()
         .name("dynamusic-ipc".to_string())
         .spawn(move || {
+            let mut backoff = Duration::ZERO;
             for incoming in listener.incoming() {
                 match incoming {
                     Ok(stream) => {
-                        if !handle_client(stream, &tx) {
+                        backoff = Duration::ZERO;
+                        if tx.is_closed() || !handle_client(stream, &tx) {
                             break;
                         }
                     }
-                    Err(err) => {
-                        eprintln!("dynamusic: IPC accept error: {err}");
-                    }
+                    Err(err) => match accept_error_action(&err, tx.is_closed(), backoff) {
+                        AcceptAction::Stop => {
+                            eprintln!("dynamusic: IPC accept loop stopping: {err}");
+                            break;
+                        }
+                        AcceptAction::Retry(delay) => {
+                            eprintln!(
+                                "dynamusic: IPC accept error (retrying in {}ms): {err}",
+                                delay.as_millis()
+                            );
+                            backoff = delay;
+                            std::thread::sleep(delay);
+                        }
+                    },
                 }
             }
         });
@@ -515,5 +554,58 @@ mod tests {
             Some(IpcCommand::VisibilityToggle)
         );
         assert_eq!(command_for_signal(signal_hook::consts::SIGTERM), None);
+    }
+
+    #[test]
+    fn test_accept_error_action_backs_off_and_stops() {
+        let transient = std::io::Error::from_raw_os_error(24); // EMFILE
+        assert_eq!(
+            accept_error_action(&transient, true, Duration::ZERO),
+            AcceptAction::Stop
+        );
+        assert_eq!(
+            accept_error_action(&std::io::Error::from(ErrorKind::InvalidInput), false, Duration::ZERO),
+            AcceptAction::Stop
+        );
+        assert_eq!(
+            accept_error_action(&std::io::Error::from(ErrorKind::Unsupported), false, Duration::ZERO),
+            AcceptAction::Stop
+        );
+        assert_eq!(
+            accept_error_action(&std::io::Error::from_raw_os_error(9), false, Duration::ZERO),
+            AcceptAction::Stop
+        );
+
+        let d1 = accept_error_action(&transient, false, Duration::ZERO);
+        assert_eq!(d1, AcceptAction::Retry(ACCEPT_BACKOFF_INITIAL));
+        let d2 = accept_error_action(&transient, false, ACCEPT_BACKOFF_INITIAL);
+        assert_eq!(d2, AcceptAction::Retry(Duration::from_millis(100)));
+        let capped = accept_error_action(&transient, false, Duration::from_millis(800));
+        assert_eq!(capped, AcceptAction::Retry(ACCEPT_BACKOFF_MAX));
+    }
+
+    #[test]
+    fn test_socket_server_exits_when_channel_closed() {
+        let sock = std::env::temp_dir().join(format!("dyn_closed_{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        let listener = bind_listener(&sock).unwrap();
+        let (tx, rx) = async_channel::bounded(4);
+        drop(rx);
+        start_socket_server(listener, tx);
+
+        // First connection wakes the accept loop and observes tx.is_closed().
+        let _ = UnixStream::connect(&sock).unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        let mut closed = false;
+        while std::time::Instant::now() < deadline {
+            if UnixStream::connect(&sock).is_err() {
+                closed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(closed, "IPC server should stop accepting after channel closes");
+        let _ = std::fs::remove_file(&sock);
     }
 }
