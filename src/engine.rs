@@ -454,13 +454,8 @@ pub fn start(
     });
 
     let search_tx_clone = search_tx.clone();
-    let current_scope_clone = q_panel_rc.current_scope.clone();
-    q_panel_rc.search_bar.connect_changed(move |entry| {
-        let text = entry.text().to_string();
-        if !text.starts_with('/') {
-            let scope = current_scope_clone.borrow().clone();
-            let _ = search_tx_clone.send_blocking((scope, text));
-        }
+    q_panel_rc.set_on_search(move |scope, text| {
+        let _ = search_tx_clone.try_send((scope.as_tag().to_string(), text));
     });
 
     // --- THE MAIN FRAME CLOCK ---

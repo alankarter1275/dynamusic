@@ -44,10 +44,59 @@ fn main() {
         let (cmd_tx, cmd_rx) = async_channel::bounded::<backend::BackendCommand>(20);
         backend::start_worker(cmd_rx);
 
+        // Temporary adapter from mpd_client::BackendCommand to legacy backend::BackendCommand
+        // until Task 10 wires main.rs directly to mpd_client::start_worker.
+        let (queue_cmd_tx, queue_cmd_rx) =
+            async_channel::bounded::<mpd_client::BackendCommand>(20);
+        let legacy_cmd_tx = cmd_tx.clone();
+        gtk4::glib::spawn_future_local(async move {
+            while let Ok(cmd) = queue_cmd_rx.recv().await {
+                let legacy = match cmd {
+                    mpd_client::BackendCommand::PlayQueue(pos) => {
+                        Some(backend::BackendCommand::PlayQueue(pos))
+                    }
+                    mpd_client::BackendCommand::MoveQueue(from, to) => {
+                        Some(backend::BackendCommand::MoveQueue(from, to))
+                    }
+                    mpd_client::BackendCommand::DeleteQueue(pos) => {
+                        Some(backend::BackendCommand::DeleteQueue(pos))
+                    }
+                    mpd_client::BackendCommand::SmartInsert(uri, pos) => {
+                        Some(backend::BackendCommand::SmartInsert(uri, pos))
+                    }
+                    mpd_client::BackendCommand::PlayNext(uri) => {
+                        Some(backend::BackendCommand::PlayNext(uri))
+                    }
+                    mpd_client::BackendCommand::ClearAndPlayAlbum { album, .. } => {
+                        Some(backend::BackendCommand::ClearAndPlayAlbum(album))
+                    }
+                    mpd_client::BackendCommand::CropAndLoadMaster => {
+                        Some(backend::BackendCommand::CropAndLoadMaster)
+                    }
+                    mpd_client::BackendCommand::CropAndLoadPlaylist(name) => {
+                        Some(backend::BackendCommand::CropAndLoadPlaylist(name))
+                    }
+                    mpd_client::BackendCommand::InsertAlbumNext { album, .. } => {
+                        Some(backend::BackendCommand::InsertAlbumNext(album))
+                    }
+                    mpd_client::BackendCommand::AppendAlbumEnd { album, .. } => {
+                        Some(backend::BackendCommand::AppendAlbumEnd(album))
+                    }
+                    mpd_client::BackendCommand::SaveQueue(name) => {
+                        Some(backend::BackendCommand::SaveQueue(name))
+                    }
+                    _ => None,
+                };
+                if let Some(legacy_cmd) = legacy {
+                    let _ = legacy_cmd_tx.try_send(legacy_cmd);
+                }
+            }
+        });
+
         // 3. Build the Queue Panel
         let q_panel_rc = Rc::new(queue::QueuePanel::new(
             widgets.view_stack.clone(),
-            cmd_tx.clone(),
+            queue_cmd_tx,
         ));
         widgets
             .view_stack
