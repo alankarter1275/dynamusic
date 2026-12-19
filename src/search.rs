@@ -360,6 +360,19 @@ pub fn parse_track_response(lines: &[String], scope: SearchScope, query: &str) -
     }
 }
 
+fn best_metadata_score(matcher: &SkimMatcherV2, item: &TrackData, needle: &str) -> Option<i64> {
+    [
+        Some(item.title.as_str()),
+        Some(item.artist.as_str()),
+        item.album.as_deref(),
+        item.album_artist.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|field| matcher.fuzzy_match(field, needle))
+    .max()
+}
+
 pub fn rank_fuzzy(items: Vec<TrackData>, query: &str) -> Vec<TrackData> {
     let needle = query.trim();
     if needle.is_empty() {
@@ -371,22 +384,43 @@ pub fn rank_fuzzy(items: Vec<TrackData>, query: &str) -> Vec<TrackData> {
         .into_iter()
         .enumerate()
         .filter_map(|(idx, item)| {
-            let best = [
-                Some(item.title.as_str()),
-                Some(item.artist.as_str()),
-                item.album.as_deref(),
-                item.album_artist.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .filter_map(|field| matcher.fuzzy_match(field, needle))
-            .max()?;
+            let best = best_metadata_score(&matcher, &item, needle)?;
             Some((best, idx, item))
         })
         .collect();
 
     scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     scored.into_iter().map(|(_, _, item)| item).collect()
+}
+
+fn rank_fuzzy_preserving(items: Vec<TrackData>, query: &str) -> Vec<TrackData> {
+    let needle = query.trim();
+    if needle.is_empty() {
+        return items;
+    }
+
+    let matcher = SkimMatcherV2::default();
+    let mut matched: Vec<(u8, i64, usize, TrackData)> = Vec::new();
+    let mut unmatched: Vec<TrackData> = Vec::new();
+
+    for (idx, item) in items.into_iter().enumerate() {
+        if let Some(score) = best_metadata_score(&matcher, &item, needle) {
+            matched.push((2, score, idx, item));
+        } else if let Some(score) = matcher.fuzzy_match(&item.file_uri, needle) {
+            matched.push((1, score, idx, item));
+        } else {
+            unmatched.push(item);
+        }
+    }
+
+    matched.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let mut out: Vec<TrackData> = matched.into_iter().map(|(_, _, _, item)| item).collect();
+    out.extend(unmatched);
+    out
 }
 
 fn execute_search_cmd(
@@ -462,7 +496,7 @@ pub fn start_search_worker(
                         if scope == SearchScope::Playlist {
                             parsed
                         } else {
-                            rank_fuzzy(parsed, &query)
+                            rank_fuzzy_preserving(parsed, &query)
                         }
                     }
                     Err(err) => {
@@ -722,5 +756,53 @@ mod tests {
         assert_eq!(received[0].0, 2);
         assert_eq!(received[0].1.len(), 1);
         assert_eq!(received[0].1[0].title, "Fast Song");
+    }
+
+    #[test]
+    fn test_search_worker_any_scope_preserves_other_tag_matches_and_ranks_title_first() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let srv = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(b"OK MPD 0.23.5\n").unwrap();
+            stream.flush().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() > 0 {
+                let reply = concat!(
+                    "file: misc/01.flac\nTitle: Nightfall\nArtist: Band\nAlbum: Echoes\nDate: 1999\nTime: 210\n",
+                    "file: archive/1999/02.flac\nTitle: B-Side\nArtist: Other\nAlbum: Vault\nTime: 180\n",
+                    "file: pop/03.flac\nTitle: 1999\nArtist: Prince\nAlbum: Hits\nTime: 240\n",
+                    "OK\n",
+                );
+                reader.get_mut().write_all(reply.as_bytes()).unwrap();
+                reader.get_mut().flush().unwrap();
+            }
+        });
+
+        let ep = MpdEndpoint {
+            address: addr.to_string(),
+            is_unix: false,
+            password: None,
+        };
+        let gen = Arc::new(AtomicUsize::new(1));
+        let (req_tx, req_rx) = async_channel::unbounded();
+        let (res_tx, res_rx) = async_channel::unbounded();
+
+        start_search_worker(ep, req_rx, Arc::clone(&gen), res_tx);
+        req_tx
+            .send_blocking((SearchScope::Any, "1999".to_string()))
+            .unwrap();
+        drop(req_tx);
+
+        let (res_gen, tracks) = res_rx.recv_blocking().unwrap();
+        srv.join().unwrap();
+
+        assert_eq!(res_gen, 1);
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks[0].title, "1999");
+        assert_eq!(tracks[1].title, "B-Side");
+        assert_eq!(tracks[2].title, "Nightfall");
     }
 }
