@@ -89,7 +89,7 @@ pub fn start(
         anim_playing: Cell::new(false),
     });
 
-    let bar_targets = Arc::new(Mutex::new([3.5f64; 8]));
+    let bar_targets = Arc::new(Mutex::new(vec![3.5f64; 8]));
     let is_mpd_playing = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // --- CHANNELS ---
@@ -483,7 +483,13 @@ pub fn start(
         let mpd_state = s_clock.current_mpd_state.get();
         let is_playing = mpd_state == MpdState::Playing;
         let mut current_bars = s_clock.visualizer_current.borrow_mut();
-        let targets = *main_bar_targets.lock().unwrap();
+        let mut targets = [3.5f64; 8];
+        {
+            let guard = main_bar_targets.lock().unwrap_or_else(|e| e.into_inner());
+            for (dst, src) in targets.iter_mut().zip(guard.iter()) {
+                *dst = *src;
+            }
+        }
 
         // Smooth visualizer alpha transition: 1.0 when playing, 0.50 when paused
         let target_vis_alpha = if is_playing { 1.0 } else { 0.50 };
@@ -1646,5 +1652,10 @@ pub fn start(
     backend::start_idle_watcher(mpd_sender);
 
     let is_mpd_playing_thread = is_mpd_playing.clone();
-    crate::visualizer::spawn_audio_thread(is_mpd_playing_thread, bar_targets.clone());
+    crate::visualizer::spawn_audio_thread(
+        crate::config::VisualizerConfig::default(),
+        is_mpd_playing_thread.clone(),
+        is_mpd_playing_thread,
+        bar_targets.clone(),
+    );
 }

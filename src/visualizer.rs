@@ -1,162 +1,347 @@
+use crate::config::{VisSource, VisualizerConfig};
 use num_complex::Complex;
 use rustfft::FftPlanner;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const FFT_SIZE: usize = 2048;
 const HOP_SIZE: usize = 512;
-const NUM_BARS: usize = 8;
+const MONSTERCAT_FACTOR: f64 = 1.60;
+const INTEGRAL_SMOOTHING: f64 = 0.77;
+const GRAVITY: f64 = 0.045;
+const RESTING_DOT_PX: f64 = 3.5;
+const MAX_BAR_DELTA_PX: f64 = 11.5;
+const IDLE_SLEEP: Duration = Duration::from_millis(100);
+const SOURCE_RETRY_SLEEP: Duration = Duration::from_millis(500);
+
+pub struct AudioSourceHandle {
+    child: Option<std::process::Child>,
+    reader: Box<dyn Read + Send>,
+}
+
+impl Drop for AudioSourceHandle {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Computes strictly monotonic logarithmic FFT bin cutoffs (45 Hz to min(12 kHz, Nyquist)).
+pub fn compute_cutoffs(num_bars: usize, fft_size: usize, sample_rate: u32) -> Vec<usize> {
+    if num_bars == 0 || fft_size < 2 || sample_rate == 0 {
+        return Vec::new();
+    }
+    let max_bin = fft_size / 2;
+    let sr = sample_rate as f64;
+    let max_freq = (sr * 0.5).min(12000.0).max(45.0);
+    let mut cutoffs = Vec::with_capacity(num_bars + 1);
+    for i in 0..=num_bars {
+        let freq = 45.0 * (max_freq / 45.0).powf(i as f64 / num_bars as f64);
+        let mut bin = ((freq * fft_size as f64 / sr).floor() as usize).clamp(1, max_bin);
+        if let Some(&prev) = cutoffs.last() {
+            if bin <= prev {
+                bin = (prev + 1).min(max_bin);
+            }
+        }
+        cutoffs.push(bin);
+    }
+    cutoffs
+}
+
+/// Bilateral Monstercat smoothing filter to turn isolated peaks into a wave.
+pub fn apply_monstercat(raw: &[f64], factor: f64) -> Vec<f64> {
+    let mut wave = raw.to_vec();
+    if wave.len() <= 1 || !factor.is_finite() || factor <= 0.0 {
+        return wave;
+    }
+    for i in 1..wave.len() {
+        wave[i] = wave[i].max(wave[i - 1] / factor);
+    }
+    for i in (0..wave.len() - 1).rev() {
+        wave[i] = wave[i].max(wave[i + 1] / factor);
+    }
+    wave
+}
+
+/// Exponential moving average filter to soften rapid frame-to-frame spikes.
+pub fn apply_integral(prev: &mut [f64], wave: &[f64], smoothing: f64) {
+    let alpha = smoothing.clamp(0.0, 1.0);
+    let inv = 1.0 - alpha;
+    for (p, &w) in prev.iter_mut().zip(wave.iter()) {
+        *p = *p * alpha + w * inv;
+    }
+}
+
+/// Quadratic peak hang-time gravity using saturating counters to prevent overflow.
+pub fn apply_quadratic_gravity(
+    target: &[f64],
+    bars: &mut [f64],
+    fall_counters: &mut [u32],
+    gravity: f64,
+) {
+    for ((&t, bar), counter) in target
+        .iter()
+        .zip(bars.iter_mut())
+        .zip(fall_counters.iter_mut())
+    {
+        if t >= *bar {
+            *bar = t.max(0.0);
+            *counter = 0;
+        } else if *bar <= 0.0 {
+            *bar = 0.0;
+        } else {
+            let next = counter.saturating_add(1);
+            *counter = next;
+            let t_f = next as f64;
+            let drop = gravity * t_f * t_f;
+            *bar = (*bar - drop).max(t).max(0.0);
+        }
+    }
+}
+
+/// Asymmetric dual-speed automatic sensitivity control clamped to [0.2, 5.0].
+pub fn update_autosens(mut sens: f64, bars: &[f64], total_rms: f64) -> f64 {
+    let peak_val = bars.iter().fold(0.0f64, |a, &b| a.max(b)) * sens;
+    if peak_val > 1.0 {
+        let overshoot = peak_val - 1.0;
+        sens *= 1.0 - (overshoot * 0.25).min(0.5);
+    } else if total_rms > 0.003 {
+        sens = (sens * 1.002).min(5.0);
+    }
+    sens.max(0.2)
+}
+
+fn open_fifo(path: &str) -> Option<(AudioSourceHandle, bool)> {
+    if !std::path::Path::new(path).exists() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    Some((
+        AudioSourceHandle {
+            child: None,
+            reader: Box::new(file),
+        },
+        true,
+    ))
+}
+
+fn open_parec(bin: &str, sample_rate: u32) -> Option<(AudioSourceHandle, bool)> {
+    let rate_arg = format!("--rate={sample_rate}");
+    let mut child = std::process::Command::new(bin)
+        .args([
+            "--channels=1",
+            &rate_arg,
+            "--format=s16le",
+            "--latency-msec=10",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    Some((
+        AudioSourceHandle {
+            child: Some(child),
+            reader: Box::new(stdout),
+        },
+        false,
+    ))
+}
+
+pub(crate) fn open_audio_source(
+    source: VisSource,
+    fifo_path: &str,
+    parec_bin: &str,
+    sample_rate: u32,
+) -> Option<(AudioSourceHandle, bool)> {
+    match source {
+        VisSource::Auto => open_fifo(fifo_path).or_else(|| open_parec(parec_bin, sample_rate)),
+        VisSource::Fifo => open_fifo(fifo_path),
+        VisSource::Parec => open_parec(parec_bin, sample_rate),
+    }
+}
+
+fn sleep_until_next_tick(next_tick: &mut Instant, frame_dur: Duration) {
+    *next_tick += frame_dur;
+    let now = Instant::now();
+    if *next_tick > now {
+        std::thread::sleep(*next_tick - now);
+    } else {
+        *next_tick = now;
+    }
+}
 
 pub fn spawn_audio_thread(
-    is_mpd_playing_thread: Arc<AtomicBool>,
-    bar_targets: Arc<Mutex<[f64; NUM_BARS]>>,
+    cfg: VisualizerConfig,
+    is_active: Arc<AtomicBool>,
+    is_playing: Arc<AtomicBool>,
+    bar_targets: Arc<Mutex<Vec<f64>>>,
 ) {
-    // Shared audio ring buffer between reader and DSP thread
+    let sample_rate = cfg.sample_rate.max(1);
+    let num_bars = cfg.num_bars.max(1);
+    let fps = cfg.fps.max(1);
+    let frame_dur = Duration::from_secs_f64(1.0 / fps as f64);
+    let source = cfg.source;
+    let fifo_path = cfg.fifo_path;
+
     let ring_buffer = Arc::new(Mutex::new(vec![0.0f32; FFT_SIZE]));
 
-    // --- THREAD 1: Audio Reader Thread (Non-blocking I/O) ---
+    // --- THREAD 1: Audio Reader Thread ---
     let ring_reader = ring_buffer.clone();
-    let is_playing_reader = is_mpd_playing_thread.clone();
-    std::thread::Builder::new()
+    let is_active_reader = is_active.clone();
+    let is_playing_reader = is_playing.clone();
+    if let Err(err) = std::thread::Builder::new()
         .name("audio_reader".into())
         .stack_size(256 * 1024)
         .spawn(move || {
             let mut hop_samples = vec![0.0f32; HOP_SIZE];
-            let fifo_path = "/tmp/mpd.fifo";
+            let mut pcm_buf = Vec::new();
+            let mut active_source: Option<(AudioSourceHandle, bool)> = None;
 
             loop {
-                let reader_is_stereo: bool;
-                let mut reader: Box<dyn Read> = if std::path::Path::new(fifo_path).exists() {
-                    match std::fs::File::open(fifo_path) {
-                        Ok(file) => {
-                            reader_is_stereo = true;
-                            Box::new(file)
-                        }
-                        Err(_) => {
-                            if let Ok(mut child) = std::process::Command::new("parec")
-                                .args(["--channels=1", "--rate=44100", "--format=s16le", "--latency-msec=10"])
-                                .stdout(std::process::Stdio::piped())
-                                .spawn()
-                            {
-                                reader_is_stereo = false;
-                                Box::new(child.stdout.take().unwrap())
-                            } else {
-                                std::thread::sleep(std::time::Duration::from_millis(500));
-                                continue;
-                            }
-                        }
-                    }
-                } else if let Ok(mut child) = std::process::Command::new("parec")
-                    .args(["--channels=1", "--rate=44100", "--format=s16le", "--latency-msec=10"])
-                    .stdout(std::process::Stdio::piped())
-                    .spawn()
+                if !is_active_reader.load(Ordering::Relaxed)
+                    || !is_playing_reader.load(Ordering::Relaxed)
                 {
-                    reader_is_stereo = false;
-                    Box::new(child.stdout.take().unwrap())
-                } else {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    if active_source.take().is_some() {
+                        ring_reader
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .fill(0.0);
+                    }
+                    std::thread::sleep(IDLE_SLEEP);
                     continue;
-                };
+                }
 
-                let mut pcm_buf = vec![0u8; if reader_is_stereo { HOP_SIZE * 4 } else { HOP_SIZE * 2 }];
-
-                while reader.read_exact(&mut pcm_buf).is_ok() {
-                    if !is_playing_reader.load(Ordering::Relaxed) {
-                        std::thread::sleep(std::time::Duration::from_millis(30));
+                if active_source.is_none() {
+                    active_source = open_audio_source(source, &fifo_path, "parec", sample_rate);
+                    if active_source.is_none() {
+                        std::thread::sleep(SOURCE_RETRY_SLEEP);
                         continue;
-                    }
-
-                    // Convert 16-bit PCM chunk into mono f32 samples (-1.0 to 1.0)
-                    if reader_is_stereo {
-                        for (i, chunk) in pcm_buf.chunks_exact(4).enumerate() {
-                            let left = i16::from_le_bytes([chunk[0], chunk[1]]) as f32;
-                            let right = i16::from_le_bytes([chunk[2], chunk[3]]) as f32;
-                            hop_samples[i] = (left + right) / (2.0 * 32768.0);
-                        }
-                    } else {
-                        for (i, chunk) in pcm_buf.chunks_exact(2).enumerate() {
-                            hop_samples[i] = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0;
-                        }
-                    }
-
-                    // Slide ring buffer: shift left by HOP_SIZE and append new samples
-                    if let Ok(mut buf) = ring_reader.lock() {
-                        buf.copy_within(HOP_SIZE..FFT_SIZE, 0);
-                        buf[FFT_SIZE - HOP_SIZE..FFT_SIZE].copy_from_slice(&hop_samples);
                     }
                 }
 
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                let Some((handle, reader_is_stereo)) = active_source.as_mut() else {
+                    continue;
+                };
+                let needed = if *reader_is_stereo {
+                    HOP_SIZE * 4
+                } else {
+                    HOP_SIZE * 2
+                };
+                if pcm_buf.len() != needed {
+                    pcm_buf.resize(needed, 0);
+                }
+
+                if handle.reader.read_exact(&mut pcm_buf).is_err() {
+                    active_source = None;
+                    std::thread::sleep(IDLE_SLEEP);
+                    continue;
+                }
+
+                if !is_active_reader.load(Ordering::Relaxed)
+                    || !is_playing_reader.load(Ordering::Relaxed)
+                {
+                    active_source = None;
+                    ring_reader
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .fill(0.0);
+                    std::thread::sleep(IDLE_SLEEP);
+                    continue;
+                }
+
+                if *reader_is_stereo {
+                    for (i, chunk) in pcm_buf.chunks_exact(4).enumerate() {
+                        let left = i16::from_le_bytes([chunk[0], chunk[1]]) as f32;
+                        let right = i16::from_le_bytes([chunk[2], chunk[3]]) as f32;
+                        hop_samples[i] = (left + right) / (2.0 * 32768.0);
+                    }
+                } else {
+                    for (i, chunk) in pcm_buf.chunks_exact(2).enumerate() {
+                        hop_samples[i] = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0;
+                    }
+                }
+
+                let mut buf = ring_reader.lock().unwrap_or_else(|e| e.into_inner());
+                buf.copy_within(HOP_SIZE..FFT_SIZE, 0);
+                buf[FFT_SIZE - HOP_SIZE..FFT_SIZE].copy_from_slice(&hop_samples);
             }
         })
-        .unwrap();
+    {
+        eprintln!("dynamusic: failed to spawn audio_reader thread: {err}");
+        return;
+    }
 
-    // --- THREAD 2: CAVA 4-Stage DSP & Physical Simulation Thread (Steady 60 FPS) ---
-    std::thread::Builder::new()
+    // --- THREAD 2: 4-Stage CAVA DSP Thread ---
+    if let Err(err) = std::thread::Builder::new()
         .name("cava_dsp_engine".into())
         .stack_size(256 * 1024)
         .spawn(move || {
-            // Precompute Hann window to prevent spectral leakage
-            let mut hann = [0.0f32; FFT_SIZE];
-            for n in 0..FFT_SIZE {
-                hann[n] = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * n as f32 / (FFT_SIZE as f32 - 1.0)).cos());
-            }
+            let hann: Vec<f32> = (0..FFT_SIZE)
+                .map(|n| {
+                    0.5 * (1.0
+                        - (2.0 * std::f32::consts::PI * n as f32 / (FFT_SIZE as f32 - 1.0)).cos())
+                })
+                .collect();
 
-            // Precompute CAVA logarithmic cutoffs for 8 bars (45 Hz to 12,000 Hz)
-            let mut cutoffs = [0usize; NUM_BARS + 1];
-            for i in 0..=NUM_BARS {
-                let freq = 45.0 * (12000.0f64 / 45.0).powf(i as f64 / NUM_BARS as f64);
-                let bin = ((freq * FFT_SIZE as f64 / 44100.0).floor() as usize).max(1);
-                cutoffs[i] = bin;
-                if i > 0 && cutoffs[i] <= cutoffs[i - 1] {
-                    cutoffs[i] = cutoffs[i - 1] + 1;
-                }
-            }
+            let cutoffs = compute_cutoffs(num_bars, FFT_SIZE, sample_rate);
+            let eq_weights: Vec<f64> = (0..num_bars).map(|i| 1.25f64.powi(i as i32)).collect();
 
-            // Perceptual pink noise (+3 dB/octave) compensation curve
-            let mut eq_weights = [1.0f64; NUM_BARS];
-            for i in 0..NUM_BARS {
-                eq_weights[i] = 1.0 * 1.25f64.powi(i as i32);
-            }
-
-            // RustFFT planner
             let mut planner = FftPlanner::<f32>::new();
             let fft = planner.plan_fft_forward(FFT_SIZE);
             let mut complex_buf = vec![Complex { re: 0.0f32, im: 0.0f32 }; FFT_SIZE];
 
-            // CAVA State variables
-            let mut integral_val = [0.0f64; NUM_BARS];
-            let mut cava_bars = [0.0f64; NUM_BARS];
-            let mut fall_counters = [0u32; NUM_BARS];
+            let mut raw_bars = vec![0.0f64; num_bars];
+            let zeros = vec![0.0f64; num_bars];
+            let mut integral_val = vec![0.0f64; num_bars];
+            let mut cava_bars = vec![0.0f64; num_bars];
+            let mut fall_counters = vec![0u32; num_bars];
             let mut sens: f64 = 1.0;
+            let mut next_tick = Instant::now();
 
             loop {
-                let is_playing = is_mpd_playing_thread.load(Ordering::Relaxed);
+                let active = is_active.load(Ordering::Relaxed);
+                let playing = is_playing.load(Ordering::Relaxed);
 
-                if !is_playing {
-                    // When paused, smoothly float down to resting dots (3.5px)
-                    for i in 0..NUM_BARS {
-                        fall_counters[i] += 1;
-                        let drop = 0.045 * (fall_counters[i] * fall_counters[i]) as f64;
-                        cava_bars[i] = (cava_bars[i] - drop).max(0.0);
-                        integral_val[i] = 0.0;
+                if !active || !playing {
+                    if cava_bars.iter().all(|&b| b <= 0.0) {
+                        std::thread::sleep(IDLE_SLEEP);
+                        next_tick = Instant::now();
+                        continue;
                     }
-                    if let Ok(mut t) = bar_targets.lock() {
-                        for i in 0..NUM_BARS {
-                            t[i] = cava_bars[i] * 11.5 + 3.5;
+
+                    integral_val.fill(0.0);
+                    apply_quadratic_gravity(&zeros, &mut cava_bars, &mut fall_counters, GRAVITY);
+                    sens = 1.0;
+
+                    {
+                        let mut t = bar_targets.lock().unwrap_or_else(|e| e.into_inner());
+                        if t.len() != num_bars {
+                            t.resize(num_bars, RESTING_DOT_PX);
+                        }
+                        for (dst, &bar) in t.iter_mut().zip(cava_bars.iter()) {
+                            *dst = bar * MAX_BAR_DELTA_PX + RESTING_DOT_PX;
                         }
                     }
-                    sens = 1.0;
-                    std::thread::sleep(std::time::Duration::from_millis(16));
+
+                    sleep_until_next_tick(&mut next_tick, frame_dur);
                     continue;
                 }
 
-                // Copy samples from ring buffer and apply Hann window
                 let mut total_rms = 0.0f64;
-                if let Ok(buf) = ring_buffer.lock() {
-                    for i in 0..FFT_SIZE {
-                        let sample = buf[i];
+                {
+                    let buf = ring_buffer.lock().unwrap_or_else(|e| e.into_inner());
+                    for (i, &sample) in buf.iter().enumerate() {
                         total_rms += (sample * sample) as f64;
                         complex_buf[i].re = sample * hann[i];
                         complex_buf[i].im = 0.0;
@@ -164,81 +349,44 @@ pub fn spawn_audio_thread(
                 }
                 total_rms = (total_rms / FFT_SIZE as f64).sqrt();
 
-                // Compute Forward FFT
                 fft.process(&mut complex_buf);
 
-                // Extract RMS magnitude for each of the 8 logarithmic frequency bands
-                let mut raw_bars = [0.0f64; NUM_BARS];
-                for i in 0..NUM_BARS {
+                for i in 0..num_bars {
                     let start_bin = cutoffs[i];
-                    let end_bin = cutoffs[i + 1];
+                    let end_bin = cutoffs[i + 1].min(complex_buf.len());
                     let mut sum_sq = 0.0f64;
-                    for k in start_bin..end_bin {
-                        let re = complex_buf[k].re as f64;
-                        let im = complex_buf[k].im as f64;
+                    for c in &complex_buf[start_bin..end_bin] {
+                        let re = c.re as f64;
+                        let im = c.im as f64;
                         sum_sq += re * re + im * im;
                     }
-                    let bin_count = (end_bin - start_bin).max(1) as f64;
+                    let bin_count = end_bin.saturating_sub(start_bin).max(1) as f64;
                     let band_rms = (sum_sq / bin_count).sqrt() / (FFT_SIZE as f64 / 2.0);
                     raw_bars[i] = band_rms * eq_weights[i] * 12.0;
                 }
 
-                // --- STAGE 1: CAVA Monstercat Bilateral Filter (Liquid Wave) ---
-                const MONSTERCAT_FACTOR: f64 = 1.60;
-                let mut wave_bars = raw_bars;
-                // Left-to-right pass
-                for i in 1..NUM_BARS {
-                    wave_bars[i] = wave_bars[i].max(wave_bars[i - 1] / MONSTERCAT_FACTOR);
-                }
-                // Right-to-left pass
-                for i in (0..NUM_BARS - 1).rev() {
-                    wave_bars[i] = wave_bars[i].max(wave_bars[i + 1] / MONSTERCAT_FACTOR);
-                }
+                let wave_bars = apply_monstercat(&raw_bars, MONSTERCAT_FACTOR);
+                apply_integral(&mut integral_val, &wave_bars, INTEGRAL_SMOOTHING);
+                apply_quadratic_gravity(&integral_val, &mut cava_bars, &mut fall_counters, GRAVITY);
+                sens = update_autosens(sens, &cava_bars, total_rms);
 
-                // --- STAGE 2: CAVA Integral / Temporal Rise Filter (EMA Low-Pass) ---
-                // Prevents strobing and harsh spikes on transients
-                for i in 0..NUM_BARS {
-                    integral_val[i] = integral_val[i] * 0.77 + wave_bars[i] * 0.23;
-                }
-
-                // --- STAGE 3: CAVA Quadratic "Peak Hang-Time" Gravity Filter ---
-                // delta_y = g * t^2 provides a brief hang-time at the peak before accelerating downward
-                for i in 0..NUM_BARS {
-                    if integral_val[i] >= cava_bars[i] {
-                        cava_bars[i] = integral_val[i];
-                        fall_counters[i] = 0;
-                    } else {
-                        fall_counters[i] += 1;
-                        let drop = 0.045 * (fall_counters[i] * fall_counters[i]) as f64;
-                        cava_bars[i] = (cava_bars[i] - drop).max(integral_val[i]).max(0.0);
+                {
+                    let mut t = bar_targets.lock().unwrap_or_else(|e| e.into_inner());
+                    if t.len() != num_bars {
+                        t.resize(num_bars, RESTING_DOT_PX);
+                    }
+                    for (dst, &bar) in t.iter_mut().zip(cava_bars.iter()) {
+                        let normalized = (bar * sens).clamp(0.0, 1.0);
+                        *dst = normalized * MAX_BAR_DELTA_PX + RESTING_DOT_PX;
                     }
                 }
 
-                // --- STAGE 4: CAVA Asymmetric Dual-Speed Autosens (Dynamic AGC) ---
-                let peak_val = cava_bars.iter().fold(0.0f64, |a, &b| a.max(b)) * sens;
-                if peak_val > 1.0 {
-                    // Instant overshoot suppression (prevents bars sticking to the ceiling)
-                    let overshoot = peak_val - 1.0;
-                    sens *= 1.0 - (overshoot * 0.25).min(0.5);
-                } else if total_rms > 0.003 {
-                    // Gentle upward recovery during quiet musical passages
-                    sens = (sens * 1.002).min(5.0);
-                }
-                sens = sens.max(0.2);
-
-                // Output mapped heights: 3.5px resting dot to 15.0px max height
-                if let Ok(mut t) = bar_targets.lock() {
-                    for i in 0..NUM_BARS {
-                        let normalized = (cava_bars[i] * sens).clamp(0.0, 1.0);
-                        t[i] = normalized * 11.5 + 3.5;
-                    }
-                }
-
-                // Solid 60 FPS update rate (16.6ms)
-                std::thread::sleep(std::time::Duration::from_millis(16));
+                sleep_until_next_tick(&mut next_tick, frame_dur);
             }
         })
-        .unwrap();
+    {
+        eprintln!("dynamusic: failed to spawn cava_dsp_engine thread: {err}");
+    }
 }
 
 #[cfg(test)]
@@ -246,57 +394,99 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_cava_logarithmic_cutoffs_monotonic() {
-        let mut cutoffs = [0usize; NUM_BARS + 1];
-        for i in 0..=NUM_BARS {
-            let freq = 45.0 * (12000.0f64 / 45.0).powf(i as f64 / NUM_BARS as f64);
-            let bin = ((freq * FFT_SIZE as f64 / 44100.0).floor() as usize).max(1);
-            cutoffs[i] = bin;
-            if i > 0 && cutoffs[i] <= cutoffs[i - 1] {
-                cutoffs[i] = cutoffs[i - 1] + 1;
-            }
+    fn test_cutoffs_monotonic_44100_and_48000() {
+        let cutoffs_44k = compute_cutoffs(8, FFT_SIZE, 44100);
+        let cutoffs_48k = compute_cutoffs(8, FFT_SIZE, 48000);
+
+        assert_eq!(cutoffs_44k.len(), 9);
+        assert_eq!(cutoffs_48k.len(), 9);
+        assert!(cutoffs_44k[0] >= 1);
+        assert!(cutoffs_44k[8] <= FFT_SIZE / 2);
+        assert!(cutoffs_48k[0] >= 1);
+        assert!(cutoffs_48k[8] <= FFT_SIZE / 2);
+
+        for i in 1..cutoffs_44k.len() {
+            assert!(
+                cutoffs_44k[i] > cutoffs_44k[i - 1],
+                "44.1kHz cutoffs must be strictly monotonic"
+            );
+            assert!(
+                cutoffs_48k[i] > cutoffs_48k[i - 1],
+                "48kHz cutoffs must be strictly monotonic"
+            );
         }
-        for i in 1..=NUM_BARS {
-            assert!(cutoffs[i] > cutoffs[i - 1], "Bar cutoffs must be strictly monotonic");
-        }
-        assert!(cutoffs[0] >= 1);
-        assert!(cutoffs[NUM_BARS] <= FFT_SIZE / 2);
+        assert_ne!(
+            cutoffs_44k, cutoffs_48k,
+            "48 kHz bins must differ from 44.1 kHz bins"
+        );
     }
 
     #[test]
-    fn test_cava_monstercat_filter_wave() {
+    fn test_monstercat_wave_symmetry() {
         let mut raw = [0.0f64; 8];
-        raw[3] = 1.0; // Single isolated peak in the center
-        let mut wave = raw;
-        const MONSTERCAT: f64 = 1.6;
-        for i in 1..8 {
-            wave[i] = wave[i].max(wave[i - 1] / MONSTERCAT);
-        }
-        for i in (0..7).rev() {
-            wave[i] = wave[i].max(wave[i + 1] / MONSTERCAT);
-        }
-        // Adjacent bars must be lifted into a wave
-        assert!((wave[2] - 1.0 / 1.6).abs() < 1e-4);
-        assert!((wave[4] - 1.0 / 1.6).abs() < 1e-4);
-        assert!((wave[1] - 1.0 / (1.6 * 1.6)).abs() < 1e-4);
-        assert!((wave[5] - 1.0 / (1.6 * 1.6)).abs() < 1e-4);
+        raw[3] = 1.0;
+        let wave = apply_monstercat(&raw, 1.6);
+
+        assert!((wave[3] - 1.0).abs() < 1e-6);
+        assert!((wave[2] - 1.0 / 1.6).abs() < 1e-6);
+        assert!((wave[4] - 1.0 / 1.6).abs() < 1e-6);
+        assert!((wave[1] - 1.0 / 2.56).abs() < 1e-6);
+        assert!((wave[5] - 1.0 / 2.56).abs() < 1e-6);
     }
 
     #[test]
-    fn test_cava_quadratic_gravity_hang_time() {
-        let mut bar = 1.0f64;
-        let target = 0.0f64;
+    fn test_quadratic_gravity_hang_time_and_no_overflow() {
+        let target = [0.0f64; 1];
+        let mut bars = [2.0f64; 1];
+        let mut fall_counters = [0u32; 1];
         let mut drops = Vec::new();
-        for t in 1..=5 {
-            let drop = 0.045 * (t * t) as f64;
-            bar = (bar - drop).max(target);
-            drops.push(drop);
+
+        for _ in 0..5 {
+            let before = bars[0];
+            apply_quadratic_gravity(&target, &mut bars, &mut fall_counters, 0.045);
+            drops.push(before - bars[0]);
         }
-        // First drop should be small (apex hang-time)
-        assert!((drops[0] - 0.045).abs() < 1e-4);
-        // Subsequent drops accelerate quadratically
-        assert!((drops[1] - 0.180).abs() < 1e-4);
-        assert!((drops[2] - 0.405).abs() < 1e-4);
+        assert!((drops[0] - 0.045).abs() < 1e-6);
+        assert!((drops[1] - 0.180).abs() < 1e-6);
+        assert!((drops[2] - 0.405).abs() < 1e-6);
+        assert!((drops[3] - 0.720).abs() < 1e-6);
+        assert_eq!(bars[0], 0.0);
+
+        for _ in 0..100_000 {
+            apply_quadratic_gravity(&target, &mut bars, &mut fall_counters, 0.045);
+        }
+        assert_eq!(bars[0], 0.0);
+        assert!(
+            fall_counters[0] < 65_536,
+            "fall_counters must stay bounded once settled at 0.0"
+        );
+    }
+
+    #[test]
+    fn test_autosens_clamps_bounds() {
+        let high = [10.0f64; 8];
+        let mut sens = 1.0;
+        for _ in 0..50 {
+            sens = update_autosens(sens, &high, 0.5);
+        }
+        assert!((sens - 0.2).abs() < 1e-6);
+
+        let quiet = [0.01f64; 8];
+        let mut sens_up = 1.0;
+        for _ in 0..2_000 {
+            sens_up = update_autosens(sens_up, &quiet, 0.05);
+        }
+        assert!((sens_up - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_missing_fifo_and_parec_command_fails_gracefully() {
+        let res = open_audio_source(
+            crate::config::VisSource::Auto,
+            "/tmp/definitely-does-not-exist-dynamusic.fifo",
+            "definitely-does-not-exist-parec-bin",
+            48000,
+        );
+        assert!(res.is_none());
     }
 }
-
