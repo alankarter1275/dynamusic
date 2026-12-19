@@ -12,11 +12,12 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DEFAULT_HOST: &str = "127.0.0.1";
 const DEFAULT_PORT: u16 = 6600;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const VOLUME_ERROR_TOAST_COOLDOWN: Duration = Duration::from_secs(2);
 const IDLE_RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const ART_DEBOUNCE: Duration = Duration::from_millis(150);
 const ART_SIZE: i32 = 180;
@@ -539,6 +540,52 @@ fn send_toast(event_tx: &async_channel::Sender<BackendEvent>, message: String, i
     let _ = event_tx.send_blocking(BackendEvent::Toast { message, is_error });
 }
 
+fn command_error_message(cmd: &BackendCommand, err: &str) -> String {
+    match cmd {
+        BackendCommand::TogglePlay => format!("Playback command failed: {err}"),
+        BackendCommand::Next => format!("Failed to skip track: {err}"),
+        BackendCommand::Prev => format!("Failed to go to previous track: {err}"),
+        BackendCommand::Seek(_) => format!("Failed to seek: {err}"),
+        BackendCommand::CycleRepeat => format!("Failed to change repeat mode: {err}"),
+        BackendCommand::ToggleShuffle => format!("Failed to toggle shuffle: {err}"),
+        BackendCommand::PlayQueue(_) => format!("Failed to play queue item: {err}"),
+        BackendCommand::MoveQueue(_, _) => format!("Failed to move queue item: {err}"),
+        BackendCommand::DeleteQueue(_) => format!("Failed to remove queue item: {err}"),
+        BackendCommand::SmartInsert(_, _) => format!("Failed to add track: {err}"),
+        BackendCommand::PlayNext(_) => format!("Failed to queue next: {err}"),
+        BackendCommand::ClearAndPlayAlbum { album, .. } => {
+            format!("Failed to play album '{album}': {err}")
+        }
+        BackendCommand::CropAndLoadMaster => format!("Failed to load master library: {err}"),
+        BackendCommand::CropAndLoadPlaylist(name) => {
+            format!("Failed to load playlist '{name}': {err}")
+        }
+        BackendCommand::InsertAlbumNext { album, .. } => {
+            format!("Failed to queue album '{album}': {err}")
+        }
+        BackendCommand::AppendAlbumEnd { album, .. } => {
+            format!("Failed to append album '{album}': {err}")
+        }
+        BackendCommand::SaveQueue(name) => format!("Failed to save playlist '{name}': {err}"),
+        BackendCommand::SetVolume(_) => format!("Failed to set volume: {err}"),
+    }
+}
+
+fn emit_cmd_error(
+    event_tx: &async_channel::Sender<BackendEvent>,
+    cmd: &BackendCommand,
+    err: &str,
+    last_vol_err_toast: &mut Option<Instant>,
+) {
+    if matches!(cmd, BackendCommand::SetVolume(_)) {
+        if last_vol_err_toast.is_some_and(|t| t.elapsed() < VOLUME_ERROR_TOAST_COOLDOWN) {
+            return;
+        }
+        *last_vol_err_toast = Some(Instant::now());
+    }
+    send_toast(event_tx, command_error_message(cmd, err), true);
+}
+
 fn run_command_on_conn(
     conn: &mut RawMpdConn,
     cmd: &BackendCommand,
@@ -611,17 +658,11 @@ fn run_command_on_conn(
                     conn.send_cmd_lines(&format!("move {existing_pos} {clamped}"))?;
                 }
             } else {
-                let lines = match conn.send_cmd_lines(&format!("addid \"{escaped}\"")) {
-                    Ok(lines) => lines,
-                    Err(CmdError::Ack(ack)) => {
-                        send_toast(event_tx, format!("Failed to add track: {ack}"), true);
-                        return Ok(());
-                    }
-                    Err(err) => return Err(err),
-                };
+                let lines = conn.send_cmd_lines(&format!("addid \"{escaped}\""))?;
                 let Some(song_id) = parse_addid_response(&lines.join("\n")) else {
-                    send_toast(event_tx, format!("Failed to add track '{uri}'"), true);
-                    return Ok(());
+                    return Err(CmdError::Ack(format!(
+                        "addid returned no song ID for '{uri}'"
+                    )));
                 };
                 let clamped = (*target_pos).min(st.queue_len);
                 conn.send_cmd_lines(&format!("moveid {song_id} {clamped}"))?;
@@ -637,17 +678,11 @@ fn run_command_on_conn(
             .min(st.queue_len);
 
             let escaped = escape_mpd_arg(uri);
-            let lines = match conn.send_cmd_lines(&format!("addid \"{escaped}\"")) {
-                Ok(lines) => lines,
-                Err(CmdError::Ack(ack)) => {
-                    send_toast(event_tx, format!("Failed to queue next: {ack}"), true);
-                    return Ok(());
-                }
-                Err(err) => return Err(err),
-            };
+            let lines = conn.send_cmd_lines(&format!("addid \"{escaped}\""))?;
             let Some(song_id) = parse_addid_response(&lines.join("\n")) else {
-                send_toast(event_tx, format!("Failed to queue next: '{uri}'"), true);
-                return Ok(());
+                return Err(CmdError::Ack(format!(
+                    "addid returned no song ID for '{uri}'"
+                )));
             };
             conn.send_cmd_lines(&format!("moveid {song_id} {target}"))?;
         }
@@ -713,42 +748,11 @@ fn run_command_on_conn(
             match conn.send_cmd_lines(&format!("rm \"{escaped}\"")) {
                 Ok(_) => {}
                 Err(CmdError::Ack(ack)) if is_no_such_playlist_ack(&ack) => {}
-                Err(CmdError::Ack(ack)) => {
-                    send_toast(
-                        event_tx,
-                        format!("Failed to replace playlist '{name}': {ack}"),
-                        true,
-                    );
-                    return Ok(());
-                }
-                Err(err) => {
-                    send_toast(
-                        event_tx,
-                        format!("Failed to save playlist '{name}': {err}"),
-                        true,
-                    );
-                    return Err(err);
-                }
+                Err(err) => return Err(err),
             }
 
-            match conn.send_cmd_lines(&format!("save \"{escaped}\"")) {
-                Ok(_) => send_toast(event_tx, format!("Saved playlist '{name}'"), false),
-                Err(CmdError::Ack(ack)) => {
-                    send_toast(
-                        event_tx,
-                        format!("Failed to save playlist '{name}': {ack}"),
-                        true,
-                    );
-                }
-                Err(err) => {
-                    send_toast(
-                        event_tx,
-                        format!("Failed to save playlist '{name}': {err}"),
-                        true,
-                    );
-                    return Err(err);
-                }
-            }
+            conn.send_cmd_lines(&format!("save \"{escaped}\""))?;
+            send_toast(event_tx, format!("Saved playlist '{name}'"), false);
         }
         BackendCommand::SetVolume(vol) => {
             let clamped = (*vol).clamp(0, 100);
@@ -767,26 +771,22 @@ pub fn start_worker(
         .name("dynamusic-mpd-worker".to_string())
         .spawn(move || {
             let mut conn_opt = RawMpdConn::connect(&ep).ok();
+            let mut last_vol_err_toast: Option<Instant> = None;
 
             while let Ok(cmd) = rx.recv_blocking() {
+                if let Some(conn) = conn_opt.as_mut() {
+                    if let Err(CmdError::Io(err)) = conn.send_cmd_lines("ping") {
+                        eprintln!("dynamusic: MPD connection stale ({err}), reconnecting");
+                        conn_opt = None;
+                    }
+                }
+
                 if conn_opt.is_none() {
                     match RawMpdConn::connect(&ep) {
                         Ok(conn) => conn_opt = Some(conn),
                         Err(err) => {
                             eprintln!("dynamusic: MPD worker connect failed: {err}");
-                            if let BackendCommand::SaveQueue(ref name) = cmd {
-                                send_toast(
-                                    &event_tx,
-                                    format!("Failed to save playlist '{name}': {err}"),
-                                    true,
-                                );
-                            } else if matches!(cmd, BackendCommand::PlayNext(_)) {
-                                send_toast(
-                                    &event_tx,
-                                    format!("Failed to queue next: {err}"),
-                                    true,
-                                );
-                            }
+                            emit_cmd_error(&event_tx, &cmd, &err, &mut last_vol_err_toast);
                             continue;
                         }
                     }
@@ -798,13 +798,19 @@ pub fn start_worker(
                 };
 
                 match res {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        if matches!(cmd, BackendCommand::SetVolume(_)) {
+                            last_vol_err_toast = None;
+                        }
+                    }
                     Err(CmdError::Ack(ack)) => {
                         eprintln!("dynamusic: MPD command error: {ack}");
+                        emit_cmd_error(&event_tx, &cmd, &ack, &mut last_vol_err_toast);
                     }
                     Err(CmdError::Io(err)) => {
                         eprintln!("dynamusic: MPD worker I/O error: {err}");
                         conn_opt = None;
+                        emit_cmd_error(&event_tx, &cmd, &err, &mut last_vol_err_toast);
                     }
                 }
             }
@@ -1342,5 +1348,184 @@ mod tests {
         let scaled = decode_and_scale_art(&png).expect("should decode and scale PNG");
         assert_eq!(scaled.width(), ART_SIZE);
         assert_eq!(scaled.height(), ART_SIZE);
+    }
+
+    #[test]
+    fn test_worker_emits_error_toast_for_non_save_command_ack_and_connect_error() {
+        let (ep, handle) = start_mock_mpd(move |stream| {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                let cmd = line.trim_end_matches(['\r', '\n']);
+                let reply = if cmd == "next" {
+                    "ACK [4@0] {next} permission denied\n"
+                } else {
+                    "OK\n"
+                };
+                reader.get_mut().write_all(reply.as_bytes()).unwrap();
+                reader.get_mut().flush().unwrap();
+            }
+        });
+
+        let (cmd_tx, cmd_rx) = async_channel::bounded(4);
+        let (event_tx, event_rx) = async_channel::bounded(4);
+        start_worker(ep, cmd_rx, event_tx);
+        cmd_tx.send_blocking(BackendCommand::Next).unwrap();
+        drop(cmd_tx);
+
+        let mut events = Vec::new();
+        while let Ok(ev) = event_rx.recv_blocking() {
+            events.push(ev);
+        }
+        handle.join().unwrap();
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            BackendEvent::Toast { message, is_error } => {
+                assert!(*is_error);
+                assert!(message.contains("Failed to skip track"));
+            }
+            BackendEvent::ArtLoaded { .. } => panic!("unexpected ArtLoaded event"),
+        }
+
+        // Connect error on a closed port also surfaces an error toast.
+        let closed_addr = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().to_string()
+        };
+        let closed_ep = MpdEndpoint {
+            address: closed_addr,
+            is_unix: false,
+            password: None,
+        };
+        let (cmd_tx2, cmd_rx2) = async_channel::bounded(4);
+        let (event_tx2, event_rx2) = async_channel::bounded(4);
+        start_worker(closed_ep, cmd_rx2, event_tx2);
+        cmd_tx2.send_blocking(BackendCommand::Next).unwrap();
+        drop(cmd_tx2);
+
+        let mut events2 = Vec::new();
+        while let Ok(ev) = event_rx2.recv_blocking() {
+            events2.push(ev);
+        }
+        assert_eq!(events2.len(), 1);
+        match &events2[0] {
+            BackendEvent::Toast { message, is_error } => {
+                assert!(*is_error);
+                assert!(message.contains("Failed to skip track"));
+            }
+            BackendEvent::ArtLoaded { .. } => panic!("unexpected ArtLoaded event"),
+        }
+    }
+
+    #[test]
+    fn test_worker_save_queue_failure_does_not_double_toast() {
+        let (ep, handle) = start_mock_mpd(move |stream| {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                let cmd = line.trim_end_matches(['\r', '\n']);
+                let reply = if cmd == "rm \"denied\"" {
+                    "ACK [4@0] {rm} permission denied\n"
+                } else if cmd == "rm \"diskfull\"" {
+                    "ACK [50@0] {rm} No such playlist\n"
+                } else if cmd == "save \"diskfull\"" {
+                    "ACK [52@0] {save} disk full\n"
+                } else {
+                    "OK\n"
+                };
+                reader.get_mut().write_all(reply.as_bytes()).unwrap();
+                reader.get_mut().flush().unwrap();
+            }
+        });
+
+        let (cmd_tx, cmd_rx) = async_channel::bounded(4);
+        let (event_tx, event_rx) = async_channel::bounded(4);
+        start_worker(ep, cmd_rx, event_tx);
+        cmd_tx
+            .send_blocking(BackendCommand::SaveQueue("denied".to_string()))
+            .unwrap();
+        cmd_tx
+            .send_blocking(BackendCommand::SaveQueue("diskfull".to_string()))
+            .unwrap();
+        drop(cmd_tx);
+
+        let mut events = Vec::new();
+        while let Ok(ev) = event_rx.recv_blocking() {
+            events.push(ev);
+        }
+        handle.join().unwrap();
+        assert_eq!(events.len(), 2);
+        for (ev, name) in events.iter().zip(["denied", "diskfull"]) {
+            match ev {
+                BackendEvent::Toast { message, is_error } => {
+                    assert!(*is_error);
+                    assert!(message.contains(&format!("Failed to save playlist '{name}'")));
+                }
+                BackendEvent::ArtLoaded { .. } => panic!("unexpected ArtLoaded event"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_worker_reconnects_on_stale_dropped_connection_and_executes_command() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_srv = Arc::clone(&seen);
+
+        let handle = std::thread::spawn(move || {
+            // First connection sends banner, then drops on the first probe (simulating idle timeout).
+            let (mut stale, _) = listener.accept().unwrap();
+            stale.write_all(b"OK MPD 0.23.5\n").unwrap();
+            stale.flush().unwrap();
+            let mut stale_reader = BufReader::new(stale);
+            let mut line = String::new();
+            let _ = stale_reader.read_line(&mut line);
+            drop(stale_reader);
+
+            // Second connection succeeds and receives the real command.
+            let (mut fresh, _) = listener.accept().unwrap();
+            fresh.write_all(b"OK MPD 0.23.5\n").unwrap();
+            fresh.flush().unwrap();
+            let mut fresh_reader = BufReader::new(fresh);
+            loop {
+                line.clear();
+                if fresh_reader.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                let cmd = line.trim_end_matches(['\r', '\n']).to_string();
+                seen_srv.lock().unwrap().push(cmd);
+                fresh_reader.get_mut().write_all(b"OK\n").unwrap();
+                fresh_reader.get_mut().flush().unwrap();
+            }
+        });
+
+        let ep = MpdEndpoint {
+            address: addr.to_string(),
+            is_unix: false,
+            password: None,
+        };
+        let (cmd_tx, cmd_rx) = async_channel::bounded(4);
+        let (event_tx, event_rx) = async_channel::bounded(4);
+        start_worker(ep, cmd_rx, event_tx);
+        cmd_tx.send_blocking(BackendCommand::Next).unwrap();
+        drop(cmd_tx);
+
+        let mut events = Vec::new();
+        while let Ok(ev) = event_rx.recv_blocking() {
+            events.push(ev);
+        }
+        handle.join().unwrap();
+        assert!(events.is_empty(), "stale reconnect should not emit error toast");
+        let cmds = seen.lock().unwrap().clone();
+        assert_eq!(cmds, vec!["next".to_string()]);
     }
 }
