@@ -607,7 +607,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     let (event_tx, event_rx) = async_channel::bounded::<BackendEvent>(32);
     let (idle_tx, idle_rx) = async_channel::bounded::<()>(20);
     let (snap_tx, snap_rx) = async_channel::bounded::<MpdSnapshot>(4);
-    let (search_tx, search_rx) = async_channel::bounded::<(SearchScope, String)>(64);
+    let (search_tx, search_rx) = async_channel::bounded::<(usize, SearchScope, String)>(64);
     let (search_res_tx, search_res_rx) = async_channel::bounded::<(usize, Vec<TrackData>)>(16);
     let (ipc_tx, ipc_rx) =
         async_channel::bounded::<(IpcCommand, std::sync::mpsc::SyncSender<IpcResponse>)>(16);
@@ -699,12 +699,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let qp_cb = q_panel.clone();
         let snap_cb = latest_snap.clone();
         q_panel.set_on_search(move |scope, query| {
-            search_gen_cb.fetch_add(1, Ordering::SeqCst);
+            let my_gen = search_gen_cb.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
             if scope == SearchScope::Any && query.trim().is_empty() {
                 restore_queue_from_snapshot(&qp_cb, &snap_cb);
                 return;
             }
-            if let Err(err) = search_tx_cb.try_send((scope, query)) {
+            if let Err(err) = search_tx_cb.try_send((my_gen, scope, query)) {
                 eprintln!("dynamusic: failed to enqueue search query: {err}");
             }
         });
@@ -799,7 +799,14 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 return Propagation::Stop;
             }
 
-            if keyval == Key::slash && !qp.search_bar.has_focus() && !qp.save_entry.has_focus() {
+            if keyval == Key::slash
+                && !entry_focused
+                && !mask.intersects(
+                    ModifierType::CONTROL_MASK
+                        | ModifierType::ALT_MASK
+                        | ModifierType::SUPER_MASK,
+                )
+            {
                 if wc.active_room() != Room::Music {
                     wc.open_room(Room::Music);
                 }
@@ -854,10 +861,14 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     }
     {
         let qp = q_panel.clone();
+        let wc = win_ctrl.clone();
         let gen_ref = search_gen.clone();
         glib::spawn_future_local(async move {
             while let Ok((gen, tracks)) = search_res_rx.recv().await {
-                if gen == gen_ref.load(Ordering::SeqCst) {
+                if gen == gen_ref.load(Ordering::SeqCst)
+                    && wc.is_expanded()
+                    && !is_unfiltered_queue(&qp)
+                {
                     qp.update(tracks, true, 0);
                 }
             }

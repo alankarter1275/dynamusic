@@ -5,7 +5,7 @@ use crate::queue::TrackData;
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -461,7 +461,7 @@ fn execute_search_cmd(
 
 pub fn start_search_worker(
     ep: MpdEndpoint,
-    rx: async_channel::Receiver<(SearchScope, String)>,
+    rx: async_channel::Receiver<(usize, SearchScope, String)>,
     gen: Arc<AtomicUsize>,
     res_tx: async_channel::Sender<(usize, Vec<TrackData>)>,
 ) {
@@ -470,13 +470,12 @@ pub fn start_search_worker(
         .spawn(move || {
             let mut conn_opt: Option<RawMpdConn> = None;
 
-            while let Ok((mut scope, mut query)) = rx.recv_blocking() {
-                let mut my_gen = gen.load(Ordering::SeqCst);
+            while let Ok((mut my_gen, mut scope, mut query)) = rx.recv_blocking() {
                 std::thread::sleep(SEARCH_DEBOUNCE);
-                while let Ok((s, q)) = rx.try_recv() {
+                while let Ok((g, s, q)) = rx.try_recv() {
+                    my_gen = g;
                     scope = s;
                     query = q;
-                    my_gen = gen.load(Ordering::SeqCst);
                 }
 
                 if !is_current_gen(&gen, my_gen) {
@@ -525,6 +524,7 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn test_build_mpd_search_cmd_pages_and_escapes() {
@@ -732,7 +732,7 @@ mod tests {
         start_search_worker(ep, req_rx, Arc::clone(&gen), res_tx);
 
         req_tx
-            .send_blocking((SearchScope::Title, "slow".to_string()))
+            .send_blocking((1, SearchScope::Title, "slow".to_string()))
             .unwrap();
         // Wait until the slow request is actually in flight on the mock MPD socket.
         started_rx
@@ -742,7 +742,7 @@ mod tests {
         // Advance generation and enqueue newer query while slow query is still running.
         gen.store(2, Ordering::SeqCst);
         req_tx
-            .send_blocking((SearchScope::Title, "fast".to_string()))
+            .send_blocking((2, SearchScope::Title, "fast".to_string()))
             .unwrap();
         drop(req_tx);
 
@@ -792,7 +792,7 @@ mod tests {
 
         start_search_worker(ep, req_rx, Arc::clone(&gen), res_tx);
         req_tx
-            .send_blocking((SearchScope::Any, "1999".to_string()))
+            .send_blocking((1, SearchScope::Any, "1999".to_string()))
             .unwrap();
         drop(req_tx);
 
@@ -804,5 +804,39 @@ mod tests {
         assert_eq!(tracks[0].title, "1999");
         assert_eq!(tracks[1].title, "B-Side");
         assert_eq!(tracks[2].title, "Nightfall");
+    }
+
+    #[test]
+    fn test_search_worker_drops_queued_stale_generation_before_exec() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ep = MpdEndpoint {
+            address: addr.to_string(),
+            is_unix: false,
+            password: None,
+        };
+        drop(listener);
+
+        let gen = Arc::new(AtomicUsize::new(1));
+        let (req_tx, req_rx) = async_channel::unbounded();
+        let (res_tx, res_rx) = async_channel::unbounded();
+
+        // Enqueue a gen-1 query, then bump generation (simulating clear/collapse) before worker wakes.
+        req_tx
+            .send_blocking((1, SearchScope::Title, "stale".to_string()))
+            .unwrap();
+        gen.store(2, Ordering::SeqCst);
+        drop(req_tx);
+
+        start_search_worker(ep, req_rx, Arc::clone(&gen), res_tx);
+
+        let mut received = Vec::new();
+        while let Ok(item) = res_rx.recv_blocking() {
+            received.push(item);
+        }
+        assert!(
+            received.is_empty(),
+            "stale gen-1 query must be dropped instead of tagged with gen 2"
+        );
     }
 }
