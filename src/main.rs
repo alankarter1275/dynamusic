@@ -402,6 +402,11 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 data: Some(data),
             }
         }
+        IpcCommand::Drop { .. } | IpcCommand::DropClear => IpcResponse {
+            ok: false,
+            message: Some("drop tray not wired yet".to_string()),
+            data: None,
+        },
     }
 }
 
