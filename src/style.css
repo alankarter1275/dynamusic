@@ -708,17 +708,17 @@ button.drop-badge.drop-warn {
 }
 
 button.rec-pill-btn {
-    background: alpha(@fg_main, 0.08);
+    background: alpha(@fg_main, 0.1);
     color: @fg_muted;
     border: none;
     box-shadow: none;
     border-radius: 999px;
-    min-width: 0px;
-    min-height: 0px;
-    padding: 0px 5px;
+    min-width: 24px;
+    min-height: 20px;
+    padding: 0px 7px;
     margin: 0px;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
-    font-size: 10px;
+    font-size: 12px;
 }
 button.rec-pill-btn:hover {
     background: alpha(@accent, 0.25);

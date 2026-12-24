@@ -289,6 +289,7 @@ pub fn build(app: &Application) -> AppWidgets {
     let main_container = Box::new(Orientation::Vertical, 0);
     main_container.set_widget_name("main_container");
     main_container.add_css_class("ui-hide");
+    main_container.set_can_target(false);
 
     let room_tabs = Box::new(Orientation::Horizontal, 4);
     room_tabs.add_css_class("room-tabs");
