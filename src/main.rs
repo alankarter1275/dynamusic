@@ -517,6 +517,14 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 data: Some(serde_json::json!({ "total": 0 })),
             }
         }
+        IpcCommand::RecordToggle { .. }
+        | IpcCommand::RecordStatus
+        | IpcCommand::Dnd { .. }
+        | IpcCommand::Coffee { .. } => IpcResponse {
+            ok: false,
+            message: Some("action center not wired yet".to_string()),
+            data: None,
+        },
     }
 }
 
