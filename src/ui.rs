@@ -25,8 +25,10 @@ pub struct AppWidgets {
     #[allow(dead_code)]
     pub room_tabs: Box,
     pub music_tab_btn: Button,
+    pub actions_tab_btn: Button,
     pub drop_tab_btn: Button,
     pub drop_badge_btn: Button,
+    pub rec_badge_btn: Button,
     pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
@@ -305,6 +307,12 @@ pub fn build(app: &Application) -> AppWidgets {
     music_tab_btn.set_tooltip_text(Some("Music"));
     room_tabs.append(&music_tab_btn);
 
+    let actions_tab_btn = Button::with_label("Actions");
+    actions_tab_btn.add_css_class("room-tab-btn");
+    actions_tab_btn.set_can_focus(false);
+    actions_tab_btn.set_tooltip_text(Some("Action Center"));
+    room_tabs.append(&actions_tab_btn);
+
     let drop_tab_btn = Button::with_label("Drop Tray");
     drop_tab_btn.add_css_class("room-tab-btn");
     drop_tab_btn.set_can_focus(false);
@@ -523,10 +531,19 @@ pub fn build(app: &Application) -> AppWidgets {
     drop_badge_btn.set_visible(false);
     drop_badge_btn.set_tooltip_text(Some("Open staged files in Drop Tray"));
 
+    let rec_badge_btn = Button::with_label("󰑊 00:00");
+    rec_badge_btn.add_css_class("rec-badge");
+    rec_badge_btn.set_can_focus(false);
+    rec_badge_btn.set_valign(Align::Center);
+    rec_badge_btn.set_halign(Align::End);
+    rec_badge_btn.set_visible(false);
+    rec_badge_btn.set_tooltip_text(Some("Stop screen recording"));
+
     let pill_row = Box::new(Orientation::Horizontal, 4);
     pill_row.set_halign(Align::Fill);
     pill_row.set_valign(Align::Center);
     pill_row.append(&content_stack);
+    pill_row.append(&rec_badge_btn);
     pill_row.append(&drop_badge_btn);
 
     let overlay = Overlay::new();
@@ -546,8 +563,10 @@ pub fn build(app: &Application) -> AppWidgets {
         main_container,
         room_tabs,
         music_tab_btn,
+        actions_tab_btn,
         drop_tab_btn,
         drop_badge_btn,
+        rec_badge_btn,
         room_stack,
         content_stack,
         view_stack,

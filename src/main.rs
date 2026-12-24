@@ -1,6 +1,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod action_center;
 mod config;
 mod drop_tray;
 mod ipc;
@@ -9,6 +10,7 @@ mod player_view;
 mod queue;
 mod search;
 mod state;
+mod system;
 mod toast;
 mod ui;
 mod visualizer;
@@ -17,7 +19,7 @@ use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib::{self, Propagation};
 use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, Button, EventControllerKey, GestureClick};
-use ipc::{IpcCommand, IpcResponse};
+use ipc::{IpcCommand, IpcResponse, RecordMode, ToggleAction};
 use mpd_client::{BackendCommand, BackendEvent, MpdSnapshot, MpdState, RepeatMode};
 use queue::{QueuePanel, TrackData};
 use search::SearchScope;
@@ -235,7 +237,13 @@ fn sync_shuffle_ui(widgets: &AppWidgets, random: bool) {
     }
 }
 
-fn sync_room_tabs_and_badge(widgets: &AppWidgets, win_ctrl: &WindowController, drop_count: usize) {
+fn sync_room_tabs_and_badge(
+    widgets: &AppWidgets,
+    win_ctrl: &WindowController,
+    drop_count: usize,
+    recording: bool,
+    recording_secs: u64,
+) {
     let active = win_ctrl.active_room();
     let show_drop_tab = drop_count > 0 || active == Room::DropTray;
     widgets.drop_tab_btn.set_visible(show_drop_tab);
@@ -245,25 +253,47 @@ fn sync_room_tabs_and_badge(widgets: &AppWidgets, win_ctrl: &WindowController, d
         "Drop Tray".to_string()
     });
 
-    if active == Room::Music {
-        widgets.music_tab_btn.add_css_class("active");
-        widgets.drop_tab_btn.remove_css_class("active");
-    } else if active == Room::DropTray {
-        widgets.drop_tab_btn.add_css_class("active");
-        widgets.music_tab_btn.remove_css_class("active");
-    } else {
-        widgets.music_tab_btn.remove_css_class("active");
-        widgets.drop_tab_btn.remove_css_class("active");
+    for (btn, room) in [
+        (&widgets.music_tab_btn, Room::Music),
+        (&widgets.actions_tab_btn, Room::ActionCenter),
+        (&widgets.drop_tab_btn, Room::DropTray),
+    ] {
+        if active == room {
+            btn.add_css_class("active");
+        } else {
+            btn.remove_css_class("active");
+        }
     }
 
-    let show_badge = drop_count > 0 && !win_ctrl.is_expanded();
-    if show_badge {
-        widgets.morph_box.add_css_class("has-drop");
+    let expanded = win_ctrl.is_expanded();
+    let show_rec = recording && !expanded;
+    if show_rec {
+        widgets.rec_badge_btn.set_label(&format!(
+            "󰑊 {}",
+            system::format_elapsed_mm_ss(recording_secs)
+        ));
+    }
+    widgets.rec_badge_btn.set_visible(show_rec);
+
+    let show_drop = drop_count > 0 && !expanded;
+    if show_drop {
         widgets.drop_badge_btn.set_label(&format!("󰆏 {drop_count}"));
+    }
+    widgets.drop_badge_btn.set_visible(show_drop);
+
+    if show_rec || show_drop {
+        widgets.morph_box.add_css_class("has-drop");
     } else {
         widgets.morph_box.remove_css_class("has-drop");
     }
-    widgets.drop_badge_btn.set_visible(show_badge);
+}
+
+fn apply_toggle_action(current: bool, action: ToggleAction) -> bool {
+    match action {
+        ToggleAction::Toggle => !current,
+        ToggleAction::On => true,
+        ToggleAction::Off => false,
+    }
 }
 
 #[derive(Clone)]
@@ -273,6 +303,12 @@ struct RuntimeCtx {
     win_ctrl: Rc<WindowController>,
     q_panel: Rc<QueuePanel>,
     drop_tray: Rc<drop_tray::DropTrayPanel>,
+    action_center: Rc<action_center::ActionCenterPanel>,
+    coffee: Rc<RefCell<system::CoffeeInhibitor>>,
+    dnd_enabled: Rc<Cell<bool>>,
+    rec_active: Rc<Cell<bool>>,
+    rec_secs: Rc<Cell<u64>>,
+    rec_timer_running: Rc<Cell<bool>>,
     player: player_view::PlayerHandles,
     latest_snap: Rc<RefCell<Option<MpdSnapshot>>>,
     cmd_tx: async_channel::Sender<BackendCommand>,
@@ -282,6 +318,70 @@ struct RuntimeCtx {
     ep: mpd_client::MpdEndpoint,
     music_dir: Option<PathBuf>,
     event_tx: async_channel::Sender<BackendEvent>,
+}
+
+fn ensure_recording_timer(ctx: &RuntimeCtx) {
+    if ctx.rec_timer_running.get() {
+        return;
+    }
+    ctx.rec_timer_running.set(true);
+    let c = ctx.clone();
+    glib::timeout_add_local(Duration::from_secs(1), move || {
+        let (active, secs) = system::check_recording_status();
+        c.rec_active.set(active);
+        c.rec_secs.set(secs);
+        c.action_center.set_recording_ui(active, secs);
+        sync_room_tabs_and_badge(&c.widgets, &c.win_ctrl, c.drop_tray.count(), active, secs);
+        if active {
+            glib::ControlFlow::Continue
+        } else {
+            c.rec_timer_running.set(false);
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+fn set_coffee_state(ctx: &RuntimeCtx, enable: bool) -> Result<bool, String> {
+    let active = ctx.coffee.borrow_mut().set_enabled(enable)?;
+    ctx.action_center.set_coffee_ui(active);
+    ctx.widgets.toast.show(
+        if active {
+            "Coffee mode enabled"
+        } else {
+            "Coffee mode disabled"
+        },
+        false,
+    );
+    Ok(active)
+}
+
+fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
+    ctx.dnd_enabled.set(enable);
+    ctx.action_center.set_dnd_ui(enable);
+    ctx.widgets.toast.show(
+        if enable {
+            "Do Not Disturb enabled"
+        } else {
+            "Do Not Disturb disabled"
+        },
+        false,
+    );
+}
+
+fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<(), String> {
+    system::run_recording_script(mode, audio)?;
+    let c = ctx.clone();
+    glib::timeout_add_local_once(Duration::from_millis(500), move || {
+        let (active, secs) = system::check_recording_status();
+        c.rec_active.set(active);
+        c.rec_secs.set(secs);
+        c.action_center.set_recording_ui(active, secs);
+        sync_room_tabs_and_badge(&c.widgets, &c.win_ctrl, c.drop_tray.count(), active, secs);
+        if active {
+            ensure_recording_timer(&c);
+        }
+    });
+    Ok(())
 }
 
 fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
@@ -429,6 +529,10 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 "random": random,
                 "repeat_mode": repeat_mode_name(repeat_mode),
                 "drop_count": ctx.drop_tray.count(),
+                "dnd": ctx.dnd_enabled.get(),
+                "coffee": ctx.coffee.borrow_mut().is_enabled(),
+                "recording": ctx.rec_active.get(),
+                "recording_secs": ctx.rec_secs.get(),
             });
             IpcResponse {
                 ok: true,
@@ -459,7 +563,13 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                     ctx.win_ctrl.open_room(Room::DropTray);
                 }
             }
-            sync_room_tabs_and_badge(&ctx.widgets, &ctx.win_ctrl, total);
+            sync_room_tabs_and_badge(
+                &ctx.widgets,
+                &ctx.win_ctrl,
+                total,
+                ctx.rec_active.get(),
+                ctx.rec_secs.get(),
+            );
 
             if !report.missing.is_empty() && !has_valid && !ctx.win_ctrl.is_expanded() {
                 let badge = ctx.widgets.drop_badge_btn.clone();
@@ -510,21 +620,75 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
         }
         IpcCommand::DropClear => {
             ctx.drop_tray.clear();
-            sync_room_tabs_and_badge(&ctx.widgets, &ctx.win_ctrl, 0);
+            sync_room_tabs_and_badge(
+                &ctx.widgets,
+                &ctx.win_ctrl,
+                0,
+                ctx.rec_active.get(),
+                ctx.rec_secs.get(),
+            );
             IpcResponse {
                 ok: true,
                 message: Some("drop tray cleared".to_string()),
                 data: Some(serde_json::json!({ "total": 0 })),
             }
         }
-        IpcCommand::RecordToggle { .. }
-        | IpcCommand::RecordStatus
-        | IpcCommand::Dnd { .. }
-        | IpcCommand::Coffee { .. } => IpcResponse {
-            ok: false,
-            message: Some("action center not wired yet".to_string()),
-            data: None,
+        IpcCommand::RecordToggle { mode, audio } => match trigger_recording(ctx, mode, audio) {
+            Ok(()) => IpcResponse {
+                ok: true,
+                message: Some("toggled screen recording".to_string()),
+                data: None,
+            },
+            Err(err) => IpcResponse {
+                ok: false,
+                message: Some(err),
+                data: None,
+            },
         },
+        IpcCommand::RecordStatus => {
+            let (active, secs) = system::check_recording_status();
+            ctx.rec_active.set(active);
+            ctx.rec_secs.set(secs);
+            ctx.action_center.set_recording_ui(active, secs);
+            sync_room_tabs_and_badge(&ctx.widgets, &ctx.win_ctrl, ctx.drop_tray.count(), active, secs);
+            if active {
+                ensure_recording_timer(ctx);
+            }
+            IpcResponse {
+                ok: true,
+                message: None,
+                data: Some(serde_json::json!({
+                    "recording": active,
+                    "elapsed_secs": secs,
+                    "formatted": system::format_elapsed_mm_ss(secs),
+                })),
+            }
+        }
+        IpcCommand::Dnd { action } => {
+            let next = apply_toggle_action(ctx.dnd_enabled.get(), action);
+            set_dnd_state(ctx, next);
+            IpcResponse {
+                ok: true,
+                message: Some(if next { "dnd on" } else { "dnd off" }.to_string()),
+                data: Some(serde_json::json!({ "dnd": next })),
+            }
+        }
+        IpcCommand::Coffee { action } => {
+            let curr = ctx.coffee.borrow_mut().is_enabled();
+            let target = apply_toggle_action(curr, action);
+            match set_coffee_state(ctx, target) {
+                Ok(active) => IpcResponse {
+                    ok: true,
+                    message: Some(if active { "coffee on" } else { "coffee off" }.to_string()),
+                    data: Some(serde_json::json!({ "coffee": active })),
+                },
+                Err(err) => IpcResponse {
+                    ok: false,
+                    message: Some(err),
+                    data: None,
+                },
+            }
+        }
     }
 }
 
@@ -761,11 +925,19 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         widgets.room_stack.clone(),
     ));
 
+    let coffee = Rc::new(RefCell::new(system::CoffeeInhibitor::new()));
+    let dnd_enabled = Rc::new(Cell::new(false));
+    let rec_active = Rc::new(Cell::new(false));
+    let rec_secs = Rc::new(Cell::new(0_u64));
+    let rec_timer_running = Rc::new(Cell::new(false));
+
     let drop_tray = {
         let w_change = widgets.clone();
         let wc_change = win_ctrl.clone();
+        let ra_change = rec_active.clone();
+        let rs_change = rec_secs.clone();
         let on_change: Rc<dyn Fn(usize)> = Rc::new(move |count| {
-            sync_room_tabs_and_badge(&w_change, &wc_change, count);
+            sync_room_tabs_and_badge(&w_change, &wc_change, count, ra_change.get(), rs_change.get());
         });
         let toast_ref = widgets.toast.clone();
         let on_toast: Rc<dyn Fn(&str, bool)> = Rc::new(move |msg, is_err| {
@@ -781,6 +953,62 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .room_stack
         .add_named(&drop_tray.container, Some(Room::DropTray.as_name()));
 
+    let action_center = {
+        let toast_ref = widgets.toast.clone();
+        let on_toast: Rc<dyn Fn(&str, bool)> = Rc::new(move |msg, is_err| {
+            toast_ref.show(msg, is_err);
+        });
+        let wc_close = win_ctrl.clone();
+        let on_close: Rc<dyn Fn()> = Rc::new(move || {
+            wc_close.close();
+        });
+        let coffee_ref = coffee.clone();
+        let toast_coffee = widgets.toast.clone();
+        let on_toggle_coffee: Rc<dyn Fn(bool)> = Rc::new(move |enable| {
+            match coffee_ref.borrow_mut().set_enabled(enable) {
+                Ok(active) => toast_coffee.show(
+                    if active {
+                        "Coffee mode enabled"
+                    } else {
+                        "Coffee mode disabled"
+                    },
+                    false,
+                ),
+                Err(err) => toast_coffee.show(&err, true),
+            }
+        });
+        let dnd_ref = dnd_enabled.clone();
+        let toast_dnd = widgets.toast.clone();
+        let on_toggle_dnd: Rc<dyn Fn(bool)> = Rc::new(move |enable| {
+            dnd_ref.set(enable);
+            toast_dnd.show(
+                if enable {
+                    "Do Not Disturb enabled"
+                } else {
+                    "Do Not Disturb disabled"
+                },
+                false,
+            );
+        });
+        let toast_rec = widgets.toast.clone();
+        let on_record: Rc<dyn Fn(RecordMode, bool)> = Rc::new(move |mode, audio| {
+            if let Err(err) = system::run_recording_script(mode, audio) {
+                toast_rec.show(&err, true);
+            }
+        });
+        Rc::new(action_center::ActionCenterPanel::new(
+            cfg.commands.clone(),
+            on_toast,
+            on_close,
+            on_toggle_coffee,
+            on_toggle_dnd,
+            on_record,
+        ))
+    };
+    widgets
+        .room_stack
+        .add_named(&action_center.container, Some(Room::ActionCenter.as_name()));
+
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone(), bar_targets.clone());
 
     let ctx = RuntimeCtx {
@@ -789,6 +1017,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         win_ctrl: win_ctrl.clone(),
         q_panel: q_panel.clone(),
         drop_tray: drop_tray.clone(),
+        action_center: action_center.clone(),
+        coffee: coffee.clone(),
+        dnd_enabled: dnd_enabled.clone(),
+        rec_active: rec_active.clone(),
+        rec_secs: rec_secs.clone(),
+        rec_timer_running: rec_timer_running.clone(),
         player: player.clone(),
         latest_snap: latest_snap.clone(),
         cmd_tx: cmd_tx.clone(),
@@ -811,6 +1045,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let pill_gen = pill_anim_gen.clone();
         let search_gen_win = search_gen.clone();
         let dt_win = drop_tray.clone();
+        let ac_win = action_center.clone();
+        let ra_win = rec_active.clone();
+        let rs_win = rec_secs.clone();
+        let ctx_win = ctx.clone();
         let mw = widgets.clone();
         win_ctrl.set_on_change(move || {
             pill_gen.set(pill_gen.get().wrapping_add(1));
@@ -824,19 +1062,28 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             vis_active.store(visible && !expanded, Ordering::Relaxed);
             pl.wake_tick();
 
-            sync_room_tabs_and_badge(&mw, &wc, dt_win.count());
+            sync_room_tabs_and_badge(&mw, &wc, dt_win.count(), ra_win.get(), rs_win.get());
 
             if expanded {
                 if active_room == Room::DropTray {
                     dt_win.set_open(true);
+                    ac_win.reset_power_confirms();
+                } else if active_room == Room::ActionCenter {
+                    dt_win.set_open(false);
+                    ac_win.refresh();
+                    if system::check_recording_status().0 {
+                        ensure_recording_timer(&ctx_win);
+                    }
                 } else {
                     dt_win.set_open(false);
+                    ac_win.reset_power_confirms();
                     if is_unfiltered_queue(&qp) {
                         restore_queue_from_snapshot(&qp, &snap_ref);
                     }
                 }
             } else {
                 search_gen_win.fetch_add(1, Ordering::SeqCst);
+                ac_win.reset_power_confirms();
                 if !animating {
                     qp.clear_search();
                     qp.clear_ephemeral_rows();
@@ -846,8 +1093,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
     }
 
-    // Room tab buttons and collapsed drop badge route through WindowController so
-    // Overlay (Music) <-> Floating (Drop Tray) re-anchors cleanly.
+    // Room tab buttons and collapsed badges route through WindowController so
+    // transitions stay smooth and recording can be stopped in one click.
     {
         let w = widgets.clone();
         let st = state.clone();
@@ -861,6 +1108,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     }
     {
         let wc = win_ctrl.clone();
+        widgets.actions_tab_btn.connect_clicked(move |_| {
+            wc.open_room(Room::ActionCenter);
+        });
+    }
+    {
+        let wc = win_ctrl.clone();
         widgets.drop_tab_btn.connect_clicked(move |_| {
             wc.open_room(Room::DropTray);
         });
@@ -870,6 +1123,23 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         widgets.drop_badge_btn.connect_clicked(move |_| {
             wc.open_room(Room::DropTray);
         });
+    }
+    {
+        let ctx_rec = ctx.clone();
+        widgets.rec_badge_btn.connect_clicked(move |_| {
+            let _ = trigger_recording(&ctx_rec, RecordMode::Full, false);
+        });
+    }
+    // Check once on startup if a recording is already running.
+    {
+        let (active, secs) = system::check_recording_status();
+        ctx.rec_active.set(active);
+        ctx.rec_secs.set(secs);
+        if active {
+            ctx.action_center.set_recording_ui(true, secs);
+            sync_room_tabs_and_badge(&ctx.widgets, &ctx.win_ctrl, ctx.drop_tray.count(), true, secs);
+            ensure_recording_timer(&ctx);
+        }
     }
 
     // Search callback: bump generation, immediately restore cached queue on empty `Any`.
@@ -935,7 +1205,11 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
             if let Some(widget) = gesture.widget() {
                 if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
-                    if picked == w.drop_badge_btn || picked.is_ancestor(&w.drop_badge_btn) {
+                    if picked == w.drop_badge_btn
+                        || picked.is_ancestor(&w.drop_badge_btn)
+                        || picked == w.rec_badge_btn
+                        || picked.is_ancestor(&w.rec_badge_btn)
+                    {
                         return;
                     }
                 }
