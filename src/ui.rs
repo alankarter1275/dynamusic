@@ -28,7 +28,10 @@ pub struct AppWidgets {
     pub actions_tab_btn: Button,
     pub drop_tab_btn: Button,
     pub drop_badge_btn: Button,
-    pub rec_badge_btn: Button,
+    pub rec_pill_box: Box,
+    pub rec_timer_label: Label,
+    pub rec_pill_pause_btn: Button,
+    pub rec_pill_stop_btn: Button,
     pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
@@ -531,19 +534,35 @@ pub fn build(app: &Application) -> AppWidgets {
     drop_badge_btn.set_visible(false);
     drop_badge_btn.set_tooltip_text(Some("Open staged files in Drop Tray"));
 
-    let rec_badge_btn = Button::with_label("󰑊 00:00");
-    rec_badge_btn.add_css_class("rec-badge");
-    rec_badge_btn.set_can_focus(false);
-    rec_badge_btn.set_valign(Align::Center);
-    rec_badge_btn.set_halign(Align::End);
-    rec_badge_btn.set_visible(false);
-    rec_badge_btn.set_tooltip_text(Some("Open recording controls (pause / stop)"));
+    let rec_pill_box = Box::new(Orientation::Horizontal, 4);
+    rec_pill_box.add_css_class("rec-pill");
+    rec_pill_box.set_valign(Align::Center);
+    rec_pill_box.set_halign(Align::Center);
+    rec_pill_box.set_visible(false);
+
+    let rec_timer_label = Label::new(Some("󰑊 00:00"));
+    rec_timer_label.add_css_class("rec-timer-label");
+
+    let rec_pill_pause_btn = Button::with_label("󰏤");
+    rec_pill_pause_btn.add_css_class("rec-pill-btn");
+    rec_pill_pause_btn.set_can_focus(false);
+    rec_pill_pause_btn.set_tooltip_text(Some("Pause / Resume recording"));
+
+    let rec_pill_stop_btn = Button::with_label("󰓛");
+    rec_pill_stop_btn.add_css_class("rec-pill-btn");
+    rec_pill_stop_btn.add_css_class("stop");
+    rec_pill_stop_btn.set_can_focus(false);
+    rec_pill_stop_btn.set_tooltip_text(Some("Stop recording"));
+
+    rec_pill_box.append(&rec_timer_label);
+    rec_pill_box.append(&rec_pill_pause_btn);
+    rec_pill_box.append(&rec_pill_stop_btn);
 
     let pill_row = Box::new(Orientation::Horizontal, 4);
-    pill_row.set_halign(Align::Fill);
+    pill_row.set_halign(Align::Center);
     pill_row.set_valign(Align::Center);
     pill_row.append(&content_stack);
-    pill_row.append(&rec_badge_btn);
+    pill_row.append(&rec_pill_box);
     pill_row.append(&drop_badge_btn);
 
     let overlay = Overlay::new();
@@ -566,7 +585,10 @@ pub fn build(app: &Application) -> AppWidgets {
         actions_tab_btn,
         drop_tab_btn,
         drop_badge_btn,
-        rec_badge_btn,
+        rec_pill_box,
+        rec_timer_label,
+        rec_pill_pause_btn,
+        rec_pill_stop_btn,
         room_stack,
         content_stack,
         view_stack,

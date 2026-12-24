@@ -240,6 +240,7 @@ fn sync_shuffle_ui(widgets: &AppWidgets, random: bool) {
 fn sync_room_tabs_and_badge(
     widgets: &AppWidgets,
     win_ctrl: &WindowController,
+    mpd_state: MpdState,
     drop_count: usize,
     recording: bool,
     recording_paused: bool,
@@ -268,23 +269,39 @@ fn sync_room_tabs_and_badge(
 
     let expanded = win_ctrl.is_expanded();
     let show_rec = recording && !expanded;
+    let show_drop = drop_count > 0 && !expanded;
+
+    // Collapsed pill priority: Recording > Drop (when idle) > Music > Arch logo.
+    // Hide the Arch logo whenever recording or files are staged.
+    let hide_content_stack = !expanded && (show_rec || (show_drop && mpd_state == MpdState::Stopped));
+    widgets.content_stack.set_visible(!hide_content_stack);
+
     if show_rec {
         let icon = if recording_paused { "󰏤" } else { "󰑊" };
-        widgets.rec_badge_btn.set_label(&format!(
+        widgets.rec_timer_label.set_label(&format!(
             "{icon} {}",
             system::format_elapsed_mm_ss(recording_secs)
         ));
         if recording_paused {
-            widgets.rec_badge_btn.add_css_class("paused");
+            widgets.rec_timer_label.add_css_class("paused");
+            widgets.rec_pill_pause_btn.set_label("󰐊");
         } else {
-            widgets.rec_badge_btn.remove_css_class("paused");
+            widgets.rec_timer_label.remove_css_class("paused");
+            widgets.rec_pill_pause_btn.set_label("󰏤");
         }
     }
-    widgets.rec_badge_btn.set_visible(show_rec);
+    widgets.rec_pill_box.set_visible(show_rec);
 
-    let show_drop = drop_count > 0 && !expanded;
     if show_drop {
-        widgets.drop_badge_btn.set_label(&format!("󰆏 {drop_count}"));
+        widgets.drop_badge_btn.set_label(&if mpd_state == MpdState::Stopped && !show_rec {
+            if drop_count == 1 {
+                "󰆏 1 file".to_string()
+            } else {
+                format!("󰆏 {drop_count} files")
+            }
+        } else {
+            format!("󰆏 {drop_count}")
+        });
     }
     widgets.drop_badge_btn.set_visible(show_drop);
 
@@ -335,18 +352,26 @@ fn ensure_recording_timer(ctx: &RuntimeCtx) {
     ctx.rec_timer_running.set(true);
     let c = ctx.clone();
     glib::timeout_add_local(Duration::from_secs(1), move || {
-        let (active, paused, secs) = system::check_recording_detail();
+        let (active, paused, _wall_secs) = system::check_recording_detail();
+        let next_secs = if !active {
+            0
+        } else if !paused {
+            c.rec_secs.get().saturating_add(1)
+        } else {
+            c.rec_secs.get()
+        };
         c.rec_active.set(active);
         c.rec_paused.set(paused);
-        c.rec_secs.set(secs);
-        c.action_center.set_recording_ui(active, paused, secs);
+        c.rec_secs.set(next_secs);
+        c.action_center.set_recording_ui(active, paused, next_secs);
         sync_room_tabs_and_badge(
             &c.widgets,
             &c.win_ctrl,
+            c.state.current_mpd_state.get(),
             c.drop_tray.count(),
             active,
             paused,
-            secs,
+            next_secs,
         );
         if active {
             glib::ControlFlow::Continue
@@ -393,7 +418,14 @@ fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<
     });
     let c = ctx.clone();
     glib::spawn_future_local(async move {
-        if let Ok((active, paused, secs)) = rx.recv().await {
+        if let Ok((active, paused, wall_secs)) = rx.recv().await {
+            let secs = if !active {
+                0
+            } else if c.rec_active.get() {
+                c.rec_secs.get()
+            } else {
+                wall_secs
+            };
             c.rec_active.set(active);
             c.rec_paused.set(paused);
             c.rec_secs.set(secs);
@@ -401,6 +433,7 @@ fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<
             sync_room_tabs_and_badge(
                 &c.widgets,
                 &c.win_ctrl,
+                c.state.current_mpd_state.get(),
                 c.drop_tray.count(),
                 active,
                 paused,
@@ -416,7 +449,8 @@ fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<
 
 fn toggle_pause_recording(ctx: &RuntimeCtx) -> Result<bool, String> {
     let paused = system::toggle_recording_pause()?;
-    let (active, _, secs) = system::check_recording_detail();
+    let (active, _, _wall_secs) = system::check_recording_detail();
+    let secs = if active { ctx.rec_secs.get() } else { 0 };
     ctx.rec_active.set(active);
     ctx.rec_paused.set(paused);
     ctx.rec_secs.set(secs);
@@ -424,6 +458,7 @@ fn toggle_pause_recording(ctx: &RuntimeCtx) -> Result<bool, String> {
     sync_room_tabs_and_badge(
         &ctx.widgets,
         &ctx.win_ctrl,
+        ctx.state.current_mpd_state.get(),
         ctx.drop_tray.count(),
         active,
         paused,
@@ -623,6 +658,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             sync_room_tabs_and_badge(
                 &ctx.widgets,
                 &ctx.win_ctrl,
+                ctx.state.current_mpd_state.get(),
                 total,
                 ctx.rec_active.get(),
                 ctx.rec_paused.get(),
@@ -681,6 +717,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             sync_room_tabs_and_badge(
                 &ctx.widgets,
                 &ctx.win_ctrl,
+                ctx.state.current_mpd_state.get(),
                 0,
                 ctx.rec_active.get(),
                 ctx.rec_paused.get(),
@@ -717,7 +754,14 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             },
         },
         IpcCommand::RecordStatus => {
-            let (active, paused, secs) = system::check_recording_detail();
+            let (active, paused, wall_secs) = system::check_recording_detail();
+            let secs = if !active {
+                0
+            } else if ctx.rec_active.get() {
+                ctx.rec_secs.get()
+            } else {
+                wall_secs
+            };
             ctx.rec_active.set(active);
             ctx.rec_paused.set(paused);
             ctx.rec_secs.set(secs);
@@ -725,6 +769,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             sync_room_tabs_and_badge(
                 &ctx.widgets,
                 &ctx.win_ctrl,
+                ctx.state.current_mpd_state.get(),
                 ctx.drop_tray.count(),
                 active,
                 paused,
@@ -1018,10 +1063,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let ra_change = rec_active.clone();
         let rp_change = rec_paused.clone();
         let rs_change = rec_secs.clone();
+        let st_change = state.clone();
         let on_change: Rc<dyn Fn(usize)> = Rc::new(move |count| {
             sync_room_tabs_and_badge(
                 &w_change,
                 &wc_change,
+                st_change.current_mpd_state.get(),
                 count,
                 ra_change.get(),
                 rp_change.get(),
@@ -1165,13 +1212,21 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     }
     {
         let ctx_for_rec = ctx.clone();
-        action_center.set_on_recording_detected(move |active, paused, secs| {
+        action_center.set_on_recording_detected(move |active, paused, wall_secs| {
+            let secs = if !active {
+                0
+            } else if ctx_for_rec.rec_active.get() {
+                ctx_for_rec.rec_secs.get()
+            } else {
+                wall_secs
+            };
             ctx_for_rec.rec_active.set(active);
             ctx_for_rec.rec_paused.set(paused);
             ctx_for_rec.rec_secs.set(secs);
             sync_room_tabs_and_badge(
                 &ctx_for_rec.widgets,
                 &ctx_for_rec.win_ctrl,
+                ctx_for_rec.state.current_mpd_state.get(),
                 ctx_for_rec.drop_tray.count(),
                 active,
                 paused,
@@ -1218,6 +1273,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             sync_room_tabs_and_badge(
                 &mw,
                 &wc,
+                st.current_mpd_state.get(),
                 dt_win.count(),
                 ra_win.get(),
                 rp_win.get(),
@@ -1288,9 +1344,17 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
     }
     {
-        let wc = win_ctrl.clone();
-        widgets.rec_badge_btn.connect_clicked(move |_| {
-            wc.open_room(Room::ActionCenter);
+        let ctx_pause = ctx.clone();
+        widgets.rec_pill_pause_btn.connect_clicked(move |_| {
+            if let Err(err) = toggle_pause_recording(&ctx_pause) {
+                ctx_pause.widgets.toast.show(&err, true);
+            }
+        });
+    }
+    {
+        let ctx_stop = ctx.clone();
+        widgets.rec_pill_stop_btn.connect_clicked(move |_| {
+            let _ = trigger_recording(&ctx_stop, RecordMode::Full, false);
         });
     }
     // Check once on startup if a recording is already running.
@@ -1304,6 +1368,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             sync_room_tabs_and_badge(
                 &ctx.widgets,
                 &ctx.win_ctrl,
+                ctx.state.current_mpd_state.get(),
                 ctx.drop_tray.count(),
                 true,
                 paused,
@@ -1370,6 +1435,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let qp = q_panel.clone();
         let snap_ref = latest_snap.clone();
         let dt_open = drop_tray.clone();
+        let ra_open = rec_active.clone();
         open_gesture.connect_pressed(move |gesture, _, x, y| {
             if wc.is_expanded() {
                 return;
@@ -1378,15 +1444,19 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
                     if picked == w.drop_badge_btn
                         || picked.is_ancestor(&w.drop_badge_btn)
-                        || picked == w.rec_badge_btn
-                        || picked.is_ancestor(&w.rec_badge_btn)
+                        || picked == w.rec_pill_pause_btn
+                        || picked.is_ancestor(&w.rec_pill_pause_btn)
+                        || picked == w.rec_pill_stop_btn
+                        || picked.is_ancestor(&w.rec_pill_stop_btn)
                     {
                         return;
                     }
                 }
             }
             gesture.set_state(gtk4::EventSequenceState::Claimed);
-            if dt_open.count() > 0 {
+            if ra_open.get() {
+                wc.open_room(Room::ActionCenter);
+            } else if dt_open.count() > 0 {
                 wc.open_room(Room::DropTray);
             } else {
                 prepare_music_page(&w, &st, &wc, &qp, &snap_ref);

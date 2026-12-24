@@ -52,8 +52,12 @@ entry:focus-visible {
 }
 
 #morph_box.has-drop {
-    padding-left: 10px;
-    padding-right: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+#morph_box.expanded.has-drop {
+    padding: 0px;
 }
 
 #morph_box.expanded {
@@ -687,28 +691,45 @@ button.drop-badge.drop-warn {
 
 /* --- ACTION CENTER & RECORDING INDICATOR (M2) --- */
 
-button.rec-badge {
-    background: alpha(@danger, 0.22);
+.rec-pill {
+    padding: 0px 2px;
+}
+
+.rec-timer-label {
     color: @danger;
-    border: 1px solid alpha(@danger, 0.55);
-    box-shadow: none;
-    border-radius: 999px;
-    min-width: 0px;
-    min-height: 0px;
-    padding: 0px 6px;
-    margin: 0px 0px 0px 2px;
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 11px;
     font-weight: bold;
+    padding: 0px 4px 0px 2px;
 }
-button.rec-badge:hover {
-    background: alpha(@danger, 0.35);
-    color: @fg_main;
-}
-button.rec-badge.paused {
-    background: alpha(@accent, 0.2);
-    border-color: alpha(@accent, 0.5);
+.rec-timer-label.paused {
     color: @accent;
+}
+
+button.rec-pill-btn {
+    background: alpha(@fg_main, 0.08);
+    color: @fg_muted;
+    border: none;
+    box-shadow: none;
+    border-radius: 999px;
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0px 4px;
+    margin: 0px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 11px;
+}
+button.rec-pill-btn:hover {
+    background: alpha(@accent, 0.25);
+    color: @accent;
+}
+button.rec-pill-btn.stop {
+    color: @danger;
+    background: alpha(@danger, 0.16);
+}
+button.rec-pill-btn.stop:hover {
+    background: alpha(@danger, 0.32);
+    color: @fg_main;
 }
 
 .action-center-panel {
