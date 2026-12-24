@@ -162,7 +162,6 @@ impl ClipboardPanel {
 
         let text_scroll = ScrolledWindow::new();
         text_scroll.set_policy(PolicyType::Automatic, PolicyType::Automatic);
-        text_scroll.set_can_focus(false);
         let preview_text = Label::new(None);
         preview_text.add_css_class("clip-preview-text");
         preview_text.set_wrap(true);
@@ -199,7 +198,7 @@ impl ClipboardPanel {
         editor_scroll.set_policy(PolicyType::Automatic, PolicyType::Automatic);
         editor_scroll.set_hexpand(true);
         editor_scroll.set_vexpand(true);
-        editor_scroll.set_can_focus(false);
+        editor_scroll.set_can_focus(true);
         let editor_view = TextView::new();
         editor_view.add_css_class("clip-editor-view");
         editor_view.set_editable(true);
@@ -1237,9 +1236,7 @@ impl ClipboardPanel {
                 p.is_editing.set(true);
                 p.main_stack.set_visible_child_name("editor");
                 let ev = p.editor_view.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_millis(30), move || {
-                    ev.set_editable(true);
-                    ev.set_cursor_visible(true);
+                glib::idle_add_local_once(move || {
                     ev.grab_focus();
                     ev.place_cursor_onscreen();
                 });
