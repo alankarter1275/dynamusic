@@ -22,9 +22,11 @@ pub struct AppWidgets {
     pub bg_catcher: Box,
     pub morph_box: Box,
     pub main_container: Box,
-    // M1–M6 will populate additional room tab buttons here.
     #[allow(dead_code)]
     pub room_tabs: Box,
+    pub music_tab_btn: Button,
+    pub drop_tab_btn: Button,
+    pub drop_badge_btn: Button,
     pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
@@ -291,19 +293,24 @@ pub fn build(app: &Application) -> AppWidgets {
     let room_stack = Stack::new();
     room_stack.set_transition_type(StackTransitionType::Crossfade);
     room_stack.set_transition_duration(180);
+    room_stack.set_hhomogeneous(false);
+    room_stack.set_vhomogeneous(false);
     room_stack.set_hexpand(true);
     room_stack.set_vexpand(true);
 
-    // M0 exposes only the Music room; future room buttons remain hidden until M1–M6 enable them.
     let music_tab_btn = Button::with_label("Music");
     music_tab_btn.add_css_class("room-tab-btn");
     music_tab_btn.add_css_class("active");
+    music_tab_btn.set_can_focus(false);
     music_tab_btn.set_tooltip_text(Some("Music"));
-    let room_stack_for_tab = room_stack.clone();
-    music_tab_btn.connect_clicked(move |_| {
-        room_stack_for_tab.set_visible_child_name(Room::Music.as_name());
-    });
     room_tabs.append(&music_tab_btn);
+
+    let drop_tab_btn = Button::with_label("Drop Tray");
+    drop_tab_btn.add_css_class("room-tab-btn");
+    drop_tab_btn.set_can_focus(false);
+    drop_tab_btn.set_tooltip_text(Some("File Drop Tray"));
+    drop_tab_btn.set_visible(false);
+    room_tabs.append(&drop_tab_btn);
 
     let view_stack = Stack::new();
     view_stack.set_transition_type(StackTransitionType::SlideLeftRight);
@@ -508,8 +515,22 @@ pub fn build(app: &Application) -> AppWidgets {
     toast_overlay.set_measure_overlay(&toast.widget, false);
     main_container.append(&toast_overlay);
 
+    let drop_badge_btn = Button::with_label("󰆏 0");
+    drop_badge_btn.add_css_class("drop-badge");
+    drop_badge_btn.set_can_focus(false);
+    drop_badge_btn.set_valign(Align::Center);
+    drop_badge_btn.set_halign(Align::End);
+    drop_badge_btn.set_visible(false);
+    drop_badge_btn.set_tooltip_text(Some("Open staged files in Drop Tray"));
+
+    let pill_row = Box::new(Orientation::Horizontal, 4);
+    pill_row.set_halign(Align::Fill);
+    pill_row.set_valign(Align::Center);
+    pill_row.append(&content_stack);
+    pill_row.append(&drop_badge_btn);
+
     let overlay = Overlay::new();
-    overlay.set_child(Some(&content_stack));
+    overlay.set_child(Some(&pill_row));
     overlay.add_overlay(&main_container);
     overlay.set_measure_overlay(&main_container, false);
 
@@ -524,6 +545,9 @@ pub fn build(app: &Application) -> AppWidgets {
         morph_box,
         main_container,
         room_tabs,
+        music_tab_btn,
+        drop_tab_btn,
+        drop_badge_btn,
         room_stack,
         content_stack,
         view_stack,

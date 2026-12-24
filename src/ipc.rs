@@ -13,7 +13,7 @@ const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
 const MAX_COMMAND_BYTES: u64 = 64 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 
-const USAGE: &str = "Usage: dynamusic [toggle [room] | open <room> | close | visibility-toggle | play-pause | next | prev | reload-css | status --json]";
+const USAGE: &str = "Usage: dynamusic [toggle [room] | open <room> | close | visibility-toggle | play-pause | next | prev | reload-css | status --json | drop <path>... | drop-clear]";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -27,6 +27,8 @@ pub enum IpcCommand {
     Prev,
     ReloadCss,
     StatusJson,
+    Drop { paths: Vec<String> },
+    DropClear,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +86,14 @@ fn usage_error(reason: &str) -> String {
 }
 
 pub fn parse_cli_args(args: &[String]) -> Option<Result<IpcCommand, String>> {
+    let cwd = std::env::current_dir().ok();
+    parse_cli_args_with_cwd(args, cwd.as_deref())
+}
+
+pub fn parse_cli_args_with_cwd(
+    args: &[String],
+    cwd: Option<&Path>,
+) -> Option<Result<IpcCommand, String>> {
     let result = match args {
         [] => return None,
         [cmd] if cmd == "toggle" => Ok(IpcCommand::Toggle { room: None }),
@@ -112,6 +122,31 @@ pub fn parse_cli_args(args: &[String]) -> Option<Result<IpcCommand, String>> {
         [cmd] if cmd == "reload-css" => Ok(IpcCommand::ReloadCss),
         [cmd, flag] if cmd == "status" && flag == "--json" => Ok(IpcCommand::StatusJson),
         [cmd, ..] if cmd == "status" => Err(usage_error("Expected 'status --json'")),
+        [cmd] if cmd == "drop" => Err(usage_error("Missing path(s) for 'drop'")),
+        [cmd, rest @ ..] if cmd == "drop" => {
+            if rest.iter().any(|p| p.is_empty()) {
+                Err(usage_error("Drop path cannot be empty"))
+            } else {
+                let paths = rest
+                    .iter()
+                    .map(|raw| {
+                        let p = Path::new(raw);
+                        if p.is_absolute() {
+                            raw.clone()
+                        } else if let Some(base) = cwd {
+                            base.join(p).to_string_lossy().into_owned()
+                        } else {
+                            raw.clone()
+                        }
+                    })
+                    .collect();
+                Ok(IpcCommand::Drop { paths })
+            }
+        }
+        [cmd] if cmd == "drop-clear" => Ok(IpcCommand::DropClear),
+        [cmd, ..] if cmd == "drop-clear" => {
+            Err(usage_error("Unexpected extra arguments for 'drop-clear'"))
+        }
         [cmd, ..] => Err(usage_error(&format!("Invalid arguments for command '{cmd}'"))),
     };
 
@@ -376,6 +411,34 @@ pub fn start_signal_watcher(tx: async_channel::Sender<IpcCommand>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_drop_resolves_relative_paths_and_rejects_empty() {
+        let cwd = Path::new("/home/u/pics");
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["drop".into()], Some(cwd)),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["drop".into(), "".into()], Some(cwd)),
+            Some(Err(_))
+        ));
+        match parse_cli_args_with_cwd(&["drop".into(), "a.png".into(), "/tmp/b.txt".into()], Some(cwd))
+        {
+            Some(Ok(IpcCommand::Drop { paths })) => {
+                assert_eq!(paths, vec!["/home/u/pics/a.png", "/tmp/b.txt"]);
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["drop-clear".into()], Some(cwd)),
+            Some(Ok(IpcCommand::DropClear))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["drop-clear".into(), "extra".into()], Some(cwd)),
+            Some(Err(_))
+        ));
+    }
 
     #[test]
     fn test_parse_cli_args_variants() {
