@@ -32,11 +32,13 @@ pub struct ActionCenterPanel {
     btn_bal: Button,
     btn_save: Button,
     rec_idle_box: GtkBox,
+    rec_active_box: GtkBox,
     rec_audio_btn: ToggleButton,
+    rec_pause_btn: Button,
     rec_stop_btn: Button,
     power_buttons: Rc<RefCell<Vec<(String, Button, String, u64)>>>,
     on_toast: Rc<dyn Fn(&str, bool)>,
-    on_recording_detected: Rc<RefCell<Option<Rc<dyn Fn(bool, u64)>>>>,
+    on_recording_detected: Rc<RefCell<Option<Rc<dyn Fn(bool, bool, u64)>>>>,
 }
 
 impl ActionCenterPanel {
@@ -48,6 +50,7 @@ impl ActionCenterPanel {
         on_toggle_coffee: Rc<dyn Fn(bool)>,
         on_toggle_dnd: Rc<dyn Fn(bool)>,
         on_record: Rc<dyn Fn(RecordMode, bool)>,
+        on_record_pause: Rc<dyn Fn()>,
     ) -> Self {
         let suppress_signals = Rc::new(Cell::new(false));
         let vol_timer_gen = Rc::new(Cell::new(0_u64));
@@ -236,15 +239,26 @@ impl ActionCenterPanel {
         rec_idle_box.append(&rec_region_btn);
         rec_idle_box.append(&rec_audio_btn);
 
-        let rec_stop_btn = Button::with_label("󰑊 Stop Recording (00:00)");
+        let rec_active_box = GtkBox::new(Orientation::Horizontal, 6);
+        rec_active_box.set_hexpand(true);
+        rec_active_box.set_visible(false);
+
+        let rec_pause_btn = Button::with_label("󰏤 Pause");
+        rec_pause_btn.add_css_class("ac-seg-btn");
+        rec_pause_btn.set_hexpand(true);
+        rec_pause_btn.set_can_focus(false);
+
+        let rec_stop_btn = Button::with_label("󰑊 Stop (00:00)");
         rec_stop_btn.add_css_class("ac-rec-stop-btn");
         rec_stop_btn.set_hexpand(true);
         rec_stop_btn.set_can_focus(false);
-        rec_stop_btn.set_visible(false);
+
+        rec_active_box.append(&rec_pause_btn);
+        rec_active_box.append(&rec_stop_btn);
 
         rec_card.append(&rec_label);
         rec_card.append(&rec_idle_box);
-        rec_card.append(&rec_stop_btn);
+        rec_card.append(&rec_active_box);
         container.append(&rec_card);
 
         // --- POWER ACTIONS (Lock immediate; others inline 2-click confirm) ---
@@ -295,7 +309,9 @@ impl ActionCenterPanel {
             btn_bal,
             btn_save,
             rec_idle_box,
+            rec_active_box,
             rec_audio_btn,
+            rec_pause_btn,
             rec_stop_btn,
             power_buttons: power_buttons.clone(),
             on_toast: on_toast.clone(),
@@ -480,6 +496,12 @@ impl ActionCenterPanel {
             });
         }
         {
+            let on_pause = on_record_pause;
+            panel.rec_pause_btn.connect_clicked(move |_| {
+                on_pause();
+            });
+        }
+        {
             let on_rec = on_record;
             panel.rec_stop_btn.connect_clicked(move |_| {
                 on_rec(RecordMode::Full, false);
@@ -551,7 +573,7 @@ impl ActionCenterPanel {
         panel
     }
 
-    pub fn set_on_recording_detected(&self, cb: impl Fn(bool, u64) + 'static) {
+    pub fn set_on_recording_detected(&self, cb: impl Fn(bool, bool, u64) + 'static) {
         *self.on_recording_detected.borrow_mut() = Some(Rc::new(cb));
     }
 
@@ -631,9 +653,9 @@ impl ActionCenterPanel {
         });
 
         self.highlight_profile(snap.power_profile);
-        self.set_recording_ui(snap.recording, snap.recording_secs);
+        self.set_recording_ui(snap.recording, snap.recording_paused, snap.recording_secs);
         if let Some(cb) = self.on_recording_detected.borrow().clone() {
-            cb(snap.recording, snap.recording_secs);
+            cb(snap.recording, snap.recording_paused, snap.recording_secs);
         }
 
         self.suppress_signals.set(false);
@@ -651,12 +673,19 @@ impl ActionCenterPanel {
         self.suppress_signals.set(false);
     }
 
-    pub fn set_recording_ui(&self, active: bool, secs: u64) {
+    pub fn set_recording_ui(&self, active: bool, paused: bool, secs: u64) {
         self.rec_idle_box.set_visible(!active);
-        self.rec_stop_btn.set_visible(active);
+        self.rec_active_box.set_visible(active);
         if active {
+            if paused {
+                self.rec_pause_btn.set_label("󰐊 Resume");
+                self.rec_pause_btn.add_css_class("active");
+            } else {
+                self.rec_pause_btn.set_label("󰏤 Pause");
+                self.rec_pause_btn.remove_css_class("active");
+            }
             self.rec_stop_btn.set_label(&format!(
-                "󰑊 Stop Recording ({})",
+                "󰑊 Stop ({})",
                 system::format_elapsed_mm_ss(secs)
             ));
         }

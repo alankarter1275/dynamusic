@@ -45,6 +45,7 @@ pub enum IpcCommand {
     Drop { paths: Vec<String> },
     DropClear,
     RecordToggle { mode: RecordMode, audio: bool },
+    RecordPause,
     RecordStatus,
     Dnd { action: ToggleAction },
     Coffee { action: ToggleAction },
@@ -174,6 +175,10 @@ pub fn parse_cli_args_with_cwd(
             .ok_or_else(|| usage_error("Expected 'record-toggle full|region [--audio]'")),
         [cmd, ..] if cmd == "record-toggle" => {
             Err(usage_error("Expected 'record-toggle full|region [--audio]'"))
+        }
+        [cmd] if cmd == "record-pause" => Ok(IpcCommand::RecordPause),
+        [cmd, ..] if cmd == "record-pause" => {
+            Err(usage_error("Unexpected extra arguments for 'record-pause'"))
         }
         [cmd] if cmd == "record-status" => Ok(IpcCommand::RecordStatus),
         [cmd, ..] if cmd == "record-status" => {

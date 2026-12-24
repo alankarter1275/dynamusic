@@ -55,6 +55,7 @@ pub struct SystemSnapshot {
     pub wifi: RadioState,
     pub bt: RadioState,
     pub recording: bool,
+    pub recording_paused: bool,
     pub recording_secs: u64,
 }
 
@@ -259,23 +260,54 @@ fn run_capture(program: &str, args: &[&str]) -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
-pub fn check_recording_status() -> (bool, u64) {
-    let active = Command::new("pgrep")
-        .args(["-x", "wl-screenrec"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !active {
-        return (false, 0);
-    }
+pub fn parse_proc_is_stopped(stat_contents: &str) -> bool {
+    let Some((_, after_comm)) = stat_contents.rsplit_once(") ") else {
+        return false;
+    };
+    matches!(after_comm.chars().next(), Some('T' | 't'))
+}
+
+fn find_recording_pid() -> Option<u32> {
+    let out = run_capture("pgrep", &["-x", "wl-screenrec"])?;
+    out.lines().next()?.trim().parse().ok()
+}
+
+pub fn check_recording_detail() -> (bool, bool, u64) {
+    let Some(pid) = find_recording_pid() else {
+        return (false, false, 0);
+    };
+    let paused = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .map(|s| parse_proc_is_stopped(&s))
+        .unwrap_or(false);
     let secs = std::fs::metadata(Path::new(RECORDING_STATE_FILE))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
         .map(|d: Duration| d.as_secs())
         .unwrap_or(0);
-    (true, secs)
+    (true, paused, secs)
+}
+
+pub fn toggle_recording_pause() -> Result<bool, String> {
+    let Some(pid) = find_recording_pid() else {
+        return Err("No active recording".to_string());
+    };
+    let paused = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .map(|s| parse_proc_is_stopped(&s))
+        .unwrap_or(false);
+    let sig = if paused { "-CONT" } else { "-STOP" };
+    let status = Command::new("kill")
+        .args([sig, &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("Failed to signal wl-screenrec: {err}"))?;
+    if status.success() {
+        Ok(!paused)
+    } else {
+        Err("Failed to toggle recording pause".to_string())
+    }
 }
 
 pub fn probe_snapshot() -> SystemSnapshot {
@@ -308,7 +340,7 @@ pub fn probe_snapshot() -> SystemSnapshot {
         .as_deref()
         .map(parse_bluetoothctl)
         .unwrap_or_default();
-    let (recording, recording_secs) = check_recording_status();
+    let (recording, recording_paused, recording_secs) = check_recording_detail();
 
     SystemSnapshot {
         sink,
@@ -318,6 +350,7 @@ pub fn probe_snapshot() -> SystemSnapshot {
         wifi,
         bt,
         recording,
+        recording_paused,
         recording_secs,
     }
 }
@@ -608,5 +641,13 @@ mod tests {
         assert_eq!(format_elapsed_mm_ss(0), "00:00");
         assert_eq!(format_elapsed_mm_ss(75), "01:15");
         assert_eq!(format_elapsed_mm_ss(3661), "61:01");
+    }
+
+    #[test]
+    fn test_parse_proc_is_stopped() {
+        assert!(!parse_proc_is_stopped("1234 (wl-screenrec) S 1 1234"));
+        assert!(parse_proc_is_stopped("1234 (wl-screenrec) T 1 1234"));
+        assert!(parse_proc_is_stopped("1234 (my (app)) t 1 1234"));
+        assert!(!parse_proc_is_stopped("malformed"));
     }
 }

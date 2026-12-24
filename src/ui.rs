@@ -537,7 +537,7 @@ pub fn build(app: &Application) -> AppWidgets {
     rec_badge_btn.set_valign(Align::Center);
     rec_badge_btn.set_halign(Align::End);
     rec_badge_btn.set_visible(false);
-    rec_badge_btn.set_tooltip_text(Some("Stop screen recording"));
+    rec_badge_btn.set_tooltip_text(Some("Open recording controls (pause / stop)"));
 
     let pill_row = Box::new(Orientation::Horizontal, 4);
     pill_row.set_halign(Align::Fill);

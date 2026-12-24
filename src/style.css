@@ -705,6 +705,11 @@ button.rec-badge:hover {
     background: alpha(@danger, 0.35);
     color: @fg_main;
 }
+button.rec-badge.paused {
+    background: alpha(@accent, 0.2);
+    border-color: alpha(@accent, 0.5);
+    color: @accent;
+}
 
 .action-center-panel {
     padding: 10px 14px 12px 14px;
