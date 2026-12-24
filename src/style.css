@@ -1070,7 +1070,7 @@ entry.clip-search {
     background: transparent;
     color: @fg_main;
     font-family: 'JetBrainsMono Nerd Font Propo', monospace;
-    font-size: 12px;
+    font-size: 15px;
 }
 
 .clip-confirm-bar {

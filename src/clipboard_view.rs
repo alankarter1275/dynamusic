@@ -133,7 +133,7 @@ impl ClipboardPanel {
         let paned = Paned::new(Orientation::Horizontal);
         paned.set_hexpand(true);
         paned.set_vexpand(true);
-        paned.set_position(320);
+        paned.set_position(220);
         paned.set_shrink_start_child(false);
         paned.set_shrink_end_child(false);
 
@@ -199,11 +199,15 @@ impl ClipboardPanel {
         editor_scroll.set_can_focus(false);
         let editor_view = TextView::new();
         editor_view.add_css_class("clip-editor-view");
+        editor_view.set_editable(true);
+        editor_view.set_cursor_visible(true);
+        editor_view.set_focusable(true);
+        editor_view.set_can_focus(true);
         editor_view.set_wrap_mode(WrapMode::WordChar);
-        editor_view.set_left_margin(10);
-        editor_view.set_right_margin(10);
-        editor_view.set_top_margin(8);
-        editor_view.set_bottom_margin(8);
+        editor_view.set_left_margin(14);
+        editor_view.set_right_margin(14);
+        editor_view.set_top_margin(10);
+        editor_view.set_bottom_margin(10);
         editor_view.set_monospace(true);
         editor_scroll.set_child(Some(&editor_view));
 
@@ -852,6 +856,8 @@ impl ClipboardPanel {
     fn build_row(&self, item: &ClipItem) -> ListBoxRow {
         let row = ListBoxRow::new();
         row.add_css_class("clip-row");
+        let fixed_h = if item.meta.is_empty() { 30 } else { 40 };
+        row.set_size_request(-1, fixed_h);
         if self.selected_ids.borrow().contains(&item.id) {
             row.add_css_class("clip-marked");
         }
@@ -859,15 +865,14 @@ impl ClipboardPanel {
         let text_col = GtkBox::new(Orientation::Vertical, 1);
         text_col.set_margin_start(10);
         text_col.set_margin_end(8);
-        text_col.set_margin_top(5);
-        text_col.set_margin_bottom(5);
+        text_col.set_valign(Align::Center);
         text_col.set_hexpand(true);
 
         let title = Label::new(Some(&item.title));
         title.add_css_class("clip-row-title");
         title.set_halign(Align::Start);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        title.set_max_width_chars(38);
+        title.set_max_width_chars(24);
         text_col.append(&title);
 
         if !item.meta.is_empty() {
@@ -895,19 +900,17 @@ impl ClipboardPanel {
     }
 
     fn scroll_to_row(&self, idx: i32) {
-        let Some(row) = self.list_box.row_at_index(idx) else {
-            return;
-        };
         let vadj = self.list_scroll.vadjustment();
         let page = vadj.page_size();
         if page <= 1.0 {
             return;
         }
-        let Some(bounds) = row.compute_bounds(&self.list_box) else {
-            return;
+        let row_h = if self.kind.get() == ClipKind::Image {
+            42.0
+        } else {
+            32.0
         };
-        let row_top = bounds.y() as f64;
-        let row_h = (bounds.height() as f64).max(24.0);
+        let row_top = (idx.max(0) as f64) * row_h;
         let row_bot = row_top + row_h;
         let margin = (row_h * 3.0).min((page - row_h).max(0.0) / 2.0);
         let view_top = vadj.value();
@@ -915,9 +918,9 @@ impl ClipboardPanel {
         let max_val = (vadj.upper() - page).max(0.0);
 
         if row_top - margin < view_top {
-            vadj.set_value((row_top - margin).clamp(0.0, max_val));
+            vadj.set_value((row_top - margin).clamp(0.0, max_val).round());
         } else if row_bot + margin > view_bot {
-            vadj.set_value((row_bot + margin - page).clamp(0.0, max_val));
+            vadj.set_value((row_bot + margin - page).clamp(0.0, max_val).round());
         }
     }
 
@@ -1217,7 +1220,10 @@ impl ClipboardPanel {
                 *p.editing_item.borrow_mut() = Some(item);
                 p.is_editing.set(true);
                 p.main_stack.set_visible_child_name("editor");
-                p.editor_view.grab_focus();
+                let ev = p.editor_view.clone();
+                glib::idle_add_local_once(move || {
+                    ev.grab_focus();
+                });
             }
         });
     }
