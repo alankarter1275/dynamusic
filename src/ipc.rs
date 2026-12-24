@@ -13,7 +13,22 @@ const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
 const MAX_COMMAND_BYTES: u64 = 64 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 
-const USAGE: &str = "Usage: dynamusic [toggle [room] | open <room> | close | visibility-toggle | play-pause | next | prev | reload-css | status --json | drop <path>... | drop-clear]";
+const USAGE: &str = "Usage: dynamusic [toggle [room] | open <room> | close | visibility-toggle | play-pause | next | prev | reload-css | status --json | drop <path>... | drop-clear | record-toggle full|region [--audio] | record-status | dnd toggle|on|off | coffee toggle|on|off]";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordMode {
+    Full,
+    Region,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToggleAction {
+    Toggle,
+    On,
+    Off,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -29,6 +44,10 @@ pub enum IpcCommand {
     StatusJson,
     Drop { paths: Vec<String> },
     DropClear,
+    RecordToggle { mode: RecordMode, audio: bool },
+    RecordStatus,
+    Dnd { action: ToggleAction },
+    Coffee { action: ToggleAction },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,10 +166,48 @@ pub fn parse_cli_args_with_cwd(
         [cmd, ..] if cmd == "drop-clear" => {
             Err(usage_error("Unexpected extra arguments for 'drop-clear'"))
         }
+        [cmd, mode] if cmd == "record-toggle" => parse_record_mode(mode)
+            .map(|mode| IpcCommand::RecordToggle { mode, audio: false })
+            .ok_or_else(|| usage_error("Expected 'record-toggle full|region [--audio]'")),
+        [cmd, mode, flag] if cmd == "record-toggle" && flag == "--audio" => parse_record_mode(mode)
+            .map(|mode| IpcCommand::RecordToggle { mode, audio: true })
+            .ok_or_else(|| usage_error("Expected 'record-toggle full|region [--audio]'")),
+        [cmd, ..] if cmd == "record-toggle" => {
+            Err(usage_error("Expected 'record-toggle full|region [--audio]'"))
+        }
+        [cmd] if cmd == "record-status" => Ok(IpcCommand::RecordStatus),
+        [cmd, ..] if cmd == "record-status" => {
+            Err(usage_error("Unexpected extra arguments for 'record-status'"))
+        }
+        [cmd, act] if cmd == "dnd" => parse_toggle_action(act)
+            .map(|action| IpcCommand::Dnd { action })
+            .ok_or_else(|| usage_error("Expected 'dnd toggle|on|off'")),
+        [cmd, ..] if cmd == "dnd" => Err(usage_error("Expected 'dnd toggle|on|off'")),
+        [cmd, act] if cmd == "coffee" => parse_toggle_action(act)
+            .map(|action| IpcCommand::Coffee { action })
+            .ok_or_else(|| usage_error("Expected 'coffee toggle|on|off'")),
+        [cmd, ..] if cmd == "coffee" => Err(usage_error("Expected 'coffee toggle|on|off'")),
         [cmd, ..] => Err(usage_error(&format!("Invalid arguments for command '{cmd}'"))),
     };
 
     Some(result)
+}
+
+fn parse_record_mode(raw: &str) -> Option<RecordMode> {
+    match raw {
+        "full" => Some(RecordMode::Full),
+        "region" => Some(RecordMode::Region),
+        _ => None,
+    }
+}
+
+fn parse_toggle_action(raw: &str) -> Option<ToggleAction> {
+    match raw {
+        "toggle" => Some(ToggleAction::Toggle),
+        "on" => Some(ToggleAction::On),
+        "off" => Some(ToggleAction::Off),
+        _ => None,
+    }
 }
 
 pub fn bind_listener(path: &Path) -> Result<UnixListener, String> {
@@ -411,6 +468,62 @@ pub fn start_signal_watcher(tx: async_channel::Sender<IpcCommand>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_m2_action_center_commands() {
+        let cwd = Path::new("/tmp");
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["record-toggle".into(), "full".into()], Some(cwd)),
+            Some(Ok(IpcCommand::RecordToggle {
+                mode: RecordMode::Full,
+                audio: false
+            }))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(
+                &["record-toggle".into(), "region".into(), "--audio".into()],
+                Some(cwd)
+            ),
+            Some(Ok(IpcCommand::RecordToggle {
+                mode: RecordMode::Region,
+                audio: true
+            }))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["record-toggle".into(), "window".into()], Some(cwd)),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["record-status".into()], Some(cwd)),
+            Some(Ok(IpcCommand::RecordStatus))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["dnd".into(), "on".into()], Some(cwd)),
+            Some(Ok(IpcCommand::Dnd {
+                action: ToggleAction::On
+            }))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["coffee".into(), "toggle".into()], Some(cwd)),
+            Some(Ok(IpcCommand::Coffee {
+                action: ToggleAction::Toggle
+            }))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["coffee".into(), "off".into()], Some(cwd)),
+            Some(Ok(IpcCommand::Coffee {
+                action: ToggleAction::Off
+            }))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["dnd".into()], Some(cwd)),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            parse_cli_args_with_cwd(&["coffee".into(), "maybe".into()], Some(cwd)),
+            Some(Err(_))
+        ));
+    }
 
     #[test]
     fn test_parse_drop_resolves_relative_paths_and_rejects_empty() {

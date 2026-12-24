@@ -25,8 +25,12 @@ pub struct AppWidgets {
     #[allow(dead_code)]
     pub room_tabs: Box,
     pub music_tab_btn: Button,
+    pub actions_tab_btn: Button,
     pub drop_tab_btn: Button,
     pub drop_badge_btn: Button,
+    pub rec_pill_box: Box,
+    pub rec_timer_label: Label,
+    pub rec_pill_stop_btn: Button,
     pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
@@ -284,6 +288,7 @@ pub fn build(app: &Application) -> AppWidgets {
     let main_container = Box::new(Orientation::Vertical, 0);
     main_container.set_widget_name("main_container");
     main_container.add_css_class("ui-hide");
+    main_container.set_can_target(false);
 
     let room_tabs = Box::new(Orientation::Horizontal, 4);
     room_tabs.add_css_class("room-tabs");
@@ -304,6 +309,12 @@ pub fn build(app: &Application) -> AppWidgets {
     music_tab_btn.set_can_focus(false);
     music_tab_btn.set_tooltip_text(Some("Music"));
     room_tabs.append(&music_tab_btn);
+
+    let actions_tab_btn = Button::with_label("Actions");
+    actions_tab_btn.add_css_class("room-tab-btn");
+    actions_tab_btn.set_can_focus(false);
+    actions_tab_btn.set_tooltip_text(Some("Action Center"));
+    room_tabs.append(&actions_tab_btn);
 
     let drop_tab_btn = Button::with_label("Drop Tray");
     drop_tab_btn.add_css_class("room-tab-btn");
@@ -523,10 +534,34 @@ pub fn build(app: &Application) -> AppWidgets {
     drop_badge_btn.set_visible(false);
     drop_badge_btn.set_tooltip_text(Some("Open staged files in Drop Tray"));
 
+    let rec_pill_box = Box::new(Orientation::Horizontal, 6);
+    rec_pill_box.add_css_class("rec-pill");
+    rec_pill_box.set_valign(Align::Center);
+    rec_pill_box.set_halign(Align::Center);
+    rec_pill_box.set_visible(false);
+
+    let rec_timer_label = Label::new(Some("󰑊 00:00"));
+    rec_timer_label.add_css_class("rec-timer-label");
+    rec_timer_label.set_valign(Align::Center);
+    rec_timer_label.set_yalign(0.5);
+
+    let rec_pill_stop_btn = Button::with_label("■");
+    rec_pill_stop_btn.add_css_class("rec-pill-btn");
+    rec_pill_stop_btn.add_css_class("stop");
+    rec_pill_stop_btn.set_can_focus(false);
+    rec_pill_stop_btn.set_halign(Align::Center);
+    rec_pill_stop_btn.set_valign(Align::Center);
+    rec_pill_stop_btn.set_tooltip_text(Some("Stop recording"));
+
+    rec_pill_box.append(&rec_timer_label);
+    rec_pill_box.append(&rec_pill_stop_btn);
+
     let pill_row = Box::new(Orientation::Horizontal, 4);
-    pill_row.set_halign(Align::Fill);
+    pill_row.set_halign(Align::Center);
     pill_row.set_valign(Align::Center);
+    pill_row.set_size_request(-1, 25);
     pill_row.append(&content_stack);
+    pill_row.append(&rec_pill_box);
     pill_row.append(&drop_badge_btn);
 
     let overlay = Overlay::new();
@@ -546,8 +581,12 @@ pub fn build(app: &Application) -> AppWidgets {
         main_container,
         room_tabs,
         music_tab_btn,
+        actions_tab_btn,
         drop_tab_btn,
         drop_badge_btn,
+        rec_pill_box,
+        rec_timer_label,
+        rec_pill_stop_btn,
         room_stack,
         content_stack,
         view_stack,
