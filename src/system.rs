@@ -32,9 +32,9 @@ impl PowerProfile {
 
     pub fn tlp_arg(self) -> Option<&'static str> {
         match self {
-            Self::Performance => Some("ac"),
-            Self::Balanced => Some("start"),
-            Self::PowerSaver => Some("bat"),
+            Self::Performance => Some("performance"),
+            Self::Balanced => Some("balanced"),
+            Self::PowerSaver => Some("power-saver"),
             Self::Unknown => None,
         }
     }
@@ -99,25 +99,36 @@ pub fn parse_tlp_profile(output: &str) -> PowerProfile {
     }
 }
 
-pub fn parse_iwctl_wifi(output: &str) -> RadioState {
-    let mut powered = false;
-    let mut connected_label = None;
-
+pub fn parse_iwctl_device_powered(output: &str) -> bool {
     for raw in output.lines() {
         let line = strip_ansi(raw);
         let lower = line.to_ascii_lowercase();
         if lower.contains("powered") {
             let rhs = line.split_once("Powered").or_else(|| line.split_once("powered"));
             if let Some((_, val)) = rhs {
-                let v = val.trim().to_ascii_lowercase();
-                powered = v.starts_with("on");
+                return val.trim().to_ascii_lowercase().starts_with("on");
             }
         }
-        if lower.contains("connected network") {
-            if let Some((_, val)) = line.split_once("network") {
-                let ssid = val.trim();
-                if !ssid.is_empty() {
-                    connected_label = Some(ssid.to_string());
+    }
+    false
+}
+
+pub fn parse_iwctl_wifi(device_output: &str, station_output: Option<&str>) -> RadioState {
+    let powered = parse_iwctl_device_powered(device_output);
+    let mut connected_label = None;
+
+    if powered {
+        if let Some(st_out) = station_output {
+            for raw in st_out.lines() {
+                let line = strip_ansi(raw);
+                let lower = line.to_ascii_lowercase();
+                if lower.contains("connected network") {
+                    if let Some((_, val)) = line.split_once("network") {
+                        let ssid = val.trim();
+                        if !ssid.is_empty() {
+                            connected_label = Some(ssid.to_string());
+                        }
+                    }
                 }
             }
         }
@@ -281,10 +292,18 @@ pub fn probe_snapshot() -> SystemSnapshot {
         .as_deref()
         .map(parse_tlp_profile)
         .unwrap_or(PowerProfile::Unknown);
-    let wifi = run_capture("iwctl", &["station", "wlan0", "show"])
-        .as_deref()
-        .map(parse_iwctl_wifi)
-        .unwrap_or_default();
+    let wifi = match run_capture("iwctl", &["device", "wlan0", "show"]) {
+        Some(dev_out) => {
+            let powered = parse_iwctl_device_powered(&dev_out);
+            let station_out = if powered {
+                run_capture("iwctl", &["station", "wlan0", "show"])
+            } else {
+                None
+            };
+            parse_iwctl_wifi(&dev_out, station_out.as_deref())
+        }
+        None => RadioState::default(),
+    };
     let bt = run_capture("bluetoothctl", &["show"])
         .as_deref()
         .map(parse_bluetoothctl)
@@ -436,7 +455,7 @@ pub fn set_power_profile(profile: PowerProfile) -> Result<PowerProfile, String> 
     Ok(profile)
 }
 
-pub fn run_recording_script(mode: RecordMode, audio: bool) -> Result<(), String> {
+pub fn run_recording_script(mode: RecordMode, audio: bool) -> Result<Child, String> {
     let home = std::env::var_os("HOME").ok_or_else(|| "HOME not set".to_string())?;
     let script = Path::new(&home).join(".local/bin/screenrecord.sh");
     let mut cmd = Command::new(script);
@@ -451,8 +470,7 @@ pub fn run_recording_script(mode: RecordMode, audio: bool) -> Result<(), String>
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|err| format!("Failed to run screenrecord.sh: {err}"))?;
-    Ok(())
+        .map_err(|err| format!("Failed to run screenrecord.sh: {err}"))
 }
 
 pub fn spawn_power_action(action: &str) -> Result<(), String> {
@@ -549,19 +567,29 @@ mod tests {
     }
 
     #[test]
+    fn test_tlp_profile_args_match_tlp_111() {
+        assert_eq!(PowerProfile::Performance.tlp_arg(), Some("performance"));
+        assert_eq!(PowerProfile::Balanced.tlp_arg(), Some("balanced"));
+        assert_eq!(PowerProfile::PowerSaver.tlp_arg(), Some("power-saver"));
+        assert_eq!(PowerProfile::Unknown.tlp_arg(), None);
+    }
+
+    #[test]
     fn test_parse_iwctl_wifi_states() {
-        let connected = "\x1b[90mStation: wlan0\x1b[0m\n  Powered              on\n  Connected network    HomeWiFi\n";
+        let dev_on = "\x1b[90mDevice: wlan0\x1b[0m\n  Powered              on\n";
+        let station_connected =
+            "\x1b[90mStation: wlan0\x1b[0m\n  State                connected\n  Connected network    Redmi 10\n";
         assert_eq!(
-            parse_iwctl_wifi(connected),
+            parse_iwctl_wifi(dev_on, Some(station_connected)),
             RadioState {
                 powered: true,
-                connected_label: Some("HomeWiFi".to_string())
+                connected_label: Some("Redmi 10".to_string())
             }
         );
 
-        let off = "  Powered              off\n";
+        let dev_off = "  Powered              off\n";
         assert_eq!(
-            parse_iwctl_wifi(off),
+            parse_iwctl_wifi(dev_off, Some(station_connected)),
             RadioState {
                 powered: false,
                 connected_label: None

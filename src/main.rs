@@ -369,16 +369,22 @@ fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
 }
 
 fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<(), String> {
-    system::run_recording_script(mode, audio)?;
+    let mut child = system::run_recording_script(mode, audio)?;
+    let (tx, rx) = async_channel::bounded::<(bool, u64)>(1);
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        let _ = tx.send_blocking(system::check_recording_status());
+    });
     let c = ctx.clone();
-    glib::timeout_add_local_once(Duration::from_millis(500), move || {
-        let (active, secs) = system::check_recording_status();
-        c.rec_active.set(active);
-        c.rec_secs.set(secs);
-        c.action_center.set_recording_ui(active, secs);
-        sync_room_tabs_and_badge(&c.widgets, &c.win_ctrl, c.drop_tray.count(), active, secs);
-        if active {
-            ensure_recording_timer(&c);
+    glib::spawn_future_local(async move {
+        if let Ok((active, secs)) = rx.recv().await {
+            c.rec_active.set(active);
+            c.rec_secs.set(secs);
+            c.action_center.set_recording_ui(active, secs);
+            sync_room_tabs_and_badge(&c.widgets, &c.win_ctrl, c.drop_tray.count(), active, secs);
+            if active {
+                ensure_recording_timer(&c);
+            }
         }
     });
     Ok(())
@@ -953,6 +959,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .room_stack
         .add_named(&drop_tray.container, Some(Room::DropTray.as_name()));
 
+    let coffee_for_shutdown = coffee.clone();
+    let rec_trigger_slot: Rc<RefCell<Option<Rc<dyn Fn(RecordMode, bool)>>>> =
+        Rc::new(RefCell::new(None));
+
     let action_center = {
         let toast_ref = widgets.toast.clone();
         let on_toast: Rc<dyn Fn(&str, bool)> = Rc::new(move |msg, is_err| {
@@ -964,6 +974,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
         let coffee_ref = coffee.clone();
         let toast_coffee = widgets.toast.clone();
+        let ac_coffee_slot: Rc<RefCell<Option<action_center::ActionCenterPanel>>> =
+            Rc::new(RefCell::new(None));
+        let ac_coffee_cb = ac_coffee_slot.clone();
         let on_toggle_coffee: Rc<dyn Fn(bool)> = Rc::new(move |enable| {
             match coffee_ref.borrow_mut().set_enabled(enable) {
                 Ok(active) => toast_coffee.show(
@@ -974,7 +987,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     },
                     false,
                 ),
-                Err(err) => toast_coffee.show(&err, true),
+                Err(err) => {
+                    if let Some(ac) = ac_coffee_cb.borrow().as_ref() {
+                        ac.set_coffee_ui(false);
+                    }
+                    toast_coffee.show(&err, true);
+                }
             }
         });
         let dnd_ref = dnd_enabled.clone();
@@ -990,20 +1008,22 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 false,
             );
         });
-        let toast_rec = widgets.toast.clone();
+        let slot_rec = rec_trigger_slot.clone();
         let on_record: Rc<dyn Fn(RecordMode, bool)> = Rc::new(move |mode, audio| {
-            if let Err(err) = system::run_recording_script(mode, audio) {
-                toast_rec.show(&err, true);
+            if let Some(cb) = slot_rec.borrow().as_ref() {
+                cb(mode, audio);
             }
         });
-        Rc::new(action_center::ActionCenterPanel::new(
+        let panel = action_center::ActionCenterPanel::new(
             cfg.commands.clone(),
             on_toast,
             on_close,
             on_toggle_coffee,
             on_toggle_dnd,
             on_record,
-        ))
+        );
+        *ac_coffee_slot.borrow_mut() = Some(panel.clone());
+        Rc::new(panel)
     };
     widgets
         .room_stack
@@ -1034,6 +1054,36 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         event_tx: event_tx.clone(),
     };
 
+    // Bind Action Center recording callback and shutdown cleanup.
+    {
+        let ctx_rec = ctx.clone();
+        *rec_trigger_slot.borrow_mut() = Some(Rc::new(move |mode, audio| {
+            if let Err(err) = trigger_recording(&ctx_rec, mode, audio) {
+                ctx_rec.widgets.toast.show(&err, true);
+            }
+        }));
+    }
+    {
+        let ctx_for_rec = ctx.clone();
+        action_center.set_on_recording_detected(move |active, secs| {
+            ctx_for_rec.rec_active.set(active);
+            ctx_for_rec.rec_secs.set(secs);
+            sync_room_tabs_and_badge(
+                &ctx_for_rec.widgets,
+                &ctx_for_rec.win_ctrl,
+                ctx_for_rec.drop_tray.count(),
+                active,
+                secs,
+            );
+            if active {
+                ensure_recording_timer(&ctx_for_rec);
+            }
+        });
+    }
+    widgets.window.connect_destroy(move |_| {
+        coffee_for_shutdown.borrow_mut().stop();
+    });
+
     // Update visualizer activity, tick wake, and queue cleanup on window transitions.
     {
         let wc = win_ctrl.clone();
@@ -1048,7 +1098,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let ac_win = action_center.clone();
         let ra_win = rec_active.clone();
         let rs_win = rec_secs.clone();
-        let ctx_win = ctx.clone();
+        let ac_was_open = Cell::new(false);
         let mw = widgets.clone();
         win_ctrl.set_on_change(move || {
             pill_gen.set(pill_gen.get().wrapping_add(1));
@@ -1064,15 +1114,18 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
 
             sync_room_tabs_and_badge(&mw, &wc, dt_win.count(), ra_win.get(), rs_win.get());
 
+            let ac_is_open = expanded && active_room == Room::ActionCenter;
+            let entered_ac = ac_is_open && !ac_was_open.get();
+            ac_was_open.set(ac_is_open);
+
             if expanded {
                 if active_room == Room::DropTray {
                     dt_win.set_open(true);
                     ac_win.reset_power_confirms();
                 } else if active_room == Room::ActionCenter {
                     dt_win.set_open(false);
-                    ac_win.refresh();
-                    if system::check_recording_status().0 {
-                        ensure_recording_timer(&ctx_win);
+                    if entered_ac {
+                        ac_win.refresh();
                     }
                 } else {
                     dt_win.set_open(false);

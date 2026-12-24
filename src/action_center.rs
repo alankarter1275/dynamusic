@@ -35,9 +35,8 @@ pub struct ActionCenterPanel {
     rec_audio_btn: ToggleButton,
     rec_stop_btn: Button,
     power_buttons: Rc<RefCell<Vec<(String, Button, String, u64)>>>,
-    vol_timer_gen: Rc<Cell<u64>>,
-    bright_timer_gen: Rc<Cell<u64>>,
     on_toast: Rc<dyn Fn(&str, bool)>,
+    on_recording_detected: Rc<RefCell<Option<Rc<dyn Fn(bool, u64)>>>>,
 }
 
 impl ActionCenterPanel {
@@ -299,9 +298,8 @@ impl ActionCenterPanel {
             rec_audio_btn,
             rec_stop_btn,
             power_buttons: power_buttons.clone(),
-            vol_timer_gen: vol_timer_gen.clone(),
-            bright_timer_gen: bright_timer_gen.clone(),
             on_toast: on_toast.clone(),
+            on_recording_detected: Rc::new(RefCell::new(None)),
         };
 
         // Wire TUI fallback buttons
@@ -512,7 +510,7 @@ impl ActionCenterPanel {
             let toast_cb = on_toast.clone();
             btn.connect_clicked(move |b| {
                 let armed = {
-                    let mut list = pb.borrow_mut();
+                    let list = pb.borrow();
                     list[idx].3 != 0
                 };
                 if armed {
@@ -551,6 +549,10 @@ impl ActionCenterPanel {
         }
 
         panel
+    }
+
+    pub fn set_on_recording_detected(&self, cb: impl Fn(bool, u64) + 'static) {
+        *self.on_recording_detected.borrow_mut() = Some(Rc::new(cb));
     }
 
     pub fn refresh(&self) {
@@ -630,6 +632,9 @@ impl ActionCenterPanel {
 
         self.highlight_profile(snap.power_profile);
         self.set_recording_ui(snap.recording, snap.recording_secs);
+        if let Some(cb) = self.on_recording_detected.borrow().clone() {
+            cb(snap.recording, snap.recording_secs);
+        }
 
         self.suppress_signals.set(false);
     }
@@ -689,7 +694,7 @@ fn wire_tui_button(btn: &Button, cmd: String, on_close: Rc<dyn Fn()>) {
 
 fn spawn_and_refresh(
     action: impl FnOnce() -> Result<(), String> + Send + 'static,
-    on_ok: impl FnOnce() + 'static,
+    on_done: impl FnOnce() + 'static,
     on_toast: Rc<dyn Fn(&str, bool)>,
 ) {
     let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
@@ -698,10 +703,10 @@ fn spawn_and_refresh(
     });
     glib::spawn_future_local(async move {
         if let Ok(res) = rx.recv().await {
-            match res {
-                Ok(()) => on_ok(),
-                Err(err) => on_toast(&err, true),
+            if let Err(err) = res {
+                on_toast(&err, true);
             }
+            on_done();
         }
     });
 }
