@@ -243,7 +243,6 @@ fn sync_room_tabs_and_badge(
     mpd_state: MpdState,
     drop_count: usize,
     recording: bool,
-    recording_paused: bool,
     recording_secs: u64,
 ) {
     let active = win_ctrl.active_room();
@@ -272,23 +271,14 @@ fn sync_room_tabs_and_badge(
     let show_drop = drop_count > 0 && !expanded;
 
     // Collapsed pill priority: Recording > Drop (when idle) > Music > Arch logo.
-    // Hide the Arch logo whenever recording or files are staged.
     let hide_content_stack = !expanded && (show_rec || (show_drop && mpd_state == MpdState::Stopped));
     widgets.content_stack.set_visible(!hide_content_stack);
 
     if show_rec {
-        let icon = if recording_paused { "󰏤" } else { "󰑊" };
         widgets.rec_timer_label.set_label(&format!(
-            "{icon} {}",
+            "󰑊 {}",
             system::format_elapsed_mm_ss(recording_secs)
         ));
-        if recording_paused {
-            widgets.rec_timer_label.add_css_class("paused");
-            widgets.rec_pill_pause_btn.set_label("󰐊");
-        } else {
-            widgets.rec_timer_label.remove_css_class("paused");
-            widgets.rec_pill_pause_btn.set_label("󰏤");
-        }
     }
     widgets.rec_pill_box.set_visible(show_rec);
 
@@ -331,7 +321,6 @@ struct RuntimeCtx {
     coffee: Rc<RefCell<system::CoffeeInhibitor>>,
     dnd_enabled: Rc<Cell<bool>>,
     rec_active: Rc<Cell<bool>>,
-    rec_paused: Rc<Cell<bool>>,
     rec_secs: Rc<Cell<u64>>,
     rec_timer_running: Rc<Cell<bool>>,
     player: player_view::PlayerHandles,
@@ -352,26 +341,17 @@ fn ensure_recording_timer(ctx: &RuntimeCtx) {
     ctx.rec_timer_running.set(true);
     let c = ctx.clone();
     glib::timeout_add_local(Duration::from_secs(1), move || {
-        let (active, paused, _wall_secs) = system::check_recording_detail();
-        let next_secs = if !active {
-            0
-        } else if !paused {
-            c.rec_secs.get().saturating_add(1)
-        } else {
-            c.rec_secs.get()
-        };
+        let (active, secs) = system::check_recording_detail();
         c.rec_active.set(active);
-        c.rec_paused.set(paused);
-        c.rec_secs.set(next_secs);
-        c.action_center.set_recording_ui(active, paused, next_secs);
+        c.rec_secs.set(secs);
+        c.action_center.set_recording_ui(active, secs);
         sync_room_tabs_and_badge(
             &c.widgets,
             &c.win_ctrl,
             c.state.current_mpd_state.get(),
             c.drop_tray.count(),
             active,
-            paused,
-            next_secs,
+            secs,
         );
         if active {
             glib::ControlFlow::Continue
@@ -411,32 +391,23 @@ fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
 
 fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<(), String> {
     let mut child = system::run_recording_script(mode, audio)?;
-    let (tx, rx) = async_channel::bounded::<(bool, bool, u64)>(1);
+    let (tx, rx) = async_channel::bounded::<(bool, u64)>(1);
     std::thread::spawn(move || {
         let _ = child.wait();
         let _ = tx.send_blocking(system::check_recording_detail());
     });
     let c = ctx.clone();
     glib::spawn_future_local(async move {
-        if let Ok((active, paused, wall_secs)) = rx.recv().await {
-            let secs = if !active {
-                0
-            } else if c.rec_active.get() {
-                c.rec_secs.get()
-            } else {
-                wall_secs
-            };
+        if let Ok((active, secs)) = rx.recv().await {
             c.rec_active.set(active);
-            c.rec_paused.set(paused);
             c.rec_secs.set(secs);
-            c.action_center.set_recording_ui(active, paused, secs);
+            c.action_center.set_recording_ui(active, secs);
             sync_room_tabs_and_badge(
                 &c.widgets,
                 &c.win_ctrl,
                 c.state.current_mpd_state.get(),
                 c.drop_tray.count(),
                 active,
-                paused,
                 secs,
             );
             if active {
@@ -445,34 +416,6 @@ fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<
         }
     });
     Ok(())
-}
-
-fn toggle_pause_recording(ctx: &RuntimeCtx) -> Result<bool, String> {
-    let paused = system::toggle_recording_pause()?;
-    let (active, _, _wall_secs) = system::check_recording_detail();
-    let secs = if active { ctx.rec_secs.get() } else { 0 };
-    ctx.rec_active.set(active);
-    ctx.rec_paused.set(paused);
-    ctx.rec_secs.set(secs);
-    ctx.action_center.set_recording_ui(active, paused, secs);
-    sync_room_tabs_and_badge(
-        &ctx.widgets,
-        &ctx.win_ctrl,
-        ctx.state.current_mpd_state.get(),
-        ctx.drop_tray.count(),
-        active,
-        paused,
-        secs,
-    );
-    ctx.widgets.toast.show(
-        if paused {
-            "Recording paused"
-        } else {
-            "Recording resumed"
-        },
-        false,
-    );
-    Ok(paused)
 }
 
 fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
@@ -623,7 +566,6 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 "dnd": ctx.dnd_enabled.get(),
                 "coffee": ctx.coffee.borrow_mut().is_enabled(),
                 "recording": ctx.rec_active.get(),
-                "recording_paused": ctx.rec_paused.get(),
                 "recording_secs": ctx.rec_secs.get(),
             });
             IpcResponse {
@@ -661,7 +603,6 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 ctx.state.current_mpd_state.get(),
                 total,
                 ctx.rec_active.get(),
-                ctx.rec_paused.get(),
                 ctx.rec_secs.get(),
             );
 
@@ -720,7 +661,6 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 ctx.state.current_mpd_state.get(),
                 0,
                 ctx.rec_active.get(),
-                ctx.rec_paused.get(),
                 ctx.rec_secs.get(),
             );
             IpcResponse {
@@ -741,38 +681,17 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 data: None,
             },
         },
-        IpcCommand::RecordPause => match toggle_pause_recording(ctx) {
-            Ok(paused) => IpcResponse {
-                ok: true,
-                message: Some(if paused { "paused" } else { "resumed" }.to_string()),
-                data: Some(serde_json::json!({ "paused": paused })),
-            },
-            Err(err) => IpcResponse {
-                ok: false,
-                message: Some(err),
-                data: None,
-            },
-        },
         IpcCommand::RecordStatus => {
-            let (active, paused, wall_secs) = system::check_recording_detail();
-            let secs = if !active {
-                0
-            } else if ctx.rec_active.get() {
-                ctx.rec_secs.get()
-            } else {
-                wall_secs
-            };
+            let (active, secs) = system::check_recording_detail();
             ctx.rec_active.set(active);
-            ctx.rec_paused.set(paused);
             ctx.rec_secs.set(secs);
-            ctx.action_center.set_recording_ui(active, paused, secs);
+            ctx.action_center.set_recording_ui(active, secs);
             sync_room_tabs_and_badge(
                 &ctx.widgets,
                 &ctx.win_ctrl,
                 ctx.state.current_mpd_state.get(),
                 ctx.drop_tray.count(),
                 active,
-                paused,
                 secs,
             );
             if active {
@@ -783,7 +702,6 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 message: None,
                 data: Some(serde_json::json!({
                     "recording": active,
-                    "paused": paused,
                     "elapsed_secs": secs,
                     "formatted": system::format_elapsed_mm_ss(secs),
                 })),
@@ -1053,7 +971,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     let coffee = Rc::new(RefCell::new(system::CoffeeInhibitor::new()));
     let dnd_enabled = Rc::new(Cell::new(false));
     let rec_active = Rc::new(Cell::new(false));
-    let rec_paused = Rc::new(Cell::new(false));
     let rec_secs = Rc::new(Cell::new(0_u64));
     let rec_timer_running = Rc::new(Cell::new(false));
 
@@ -1061,7 +978,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let w_change = widgets.clone();
         let wc_change = win_ctrl.clone();
         let ra_change = rec_active.clone();
-        let rp_change = rec_paused.clone();
         let rs_change = rec_secs.clone();
         let st_change = state.clone();
         let on_change: Rc<dyn Fn(usize)> = Rc::new(move |count| {
@@ -1071,7 +987,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 st_change.current_mpd_state.get(),
                 count,
                 ra_change.get(),
-                rp_change.get(),
                 rs_change.get(),
             );
         });
@@ -1092,7 +1007,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     let coffee_for_shutdown = coffee.clone();
     let rec_trigger_slot: Rc<RefCell<Option<Rc<dyn Fn(RecordMode, bool)>>>> =
         Rc::new(RefCell::new(None));
-    let rec_pause_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
     let action_center = {
         let toast_ref = widgets.toast.clone();
@@ -1145,12 +1059,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 cb(mode, audio);
             }
         });
-        let slot_pause = rec_pause_slot.clone();
-        let on_record_pause: Rc<dyn Fn()> = Rc::new(move || {
-            if let Some(cb) = slot_pause.borrow().as_ref() {
-                cb();
-            }
-        });
         let panel = action_center::ActionCenterPanel::new(
             cfg.commands.clone(),
             on_toast,
@@ -1158,7 +1066,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             on_toggle_coffee,
             on_toggle_dnd,
             on_record,
-            on_record_pause,
         );
         *ac_coffee_slot.borrow_mut() = Some(panel.clone());
         Rc::new(panel)
@@ -1179,7 +1086,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         coffee: coffee.clone(),
         dnd_enabled: dnd_enabled.clone(),
         rec_active: rec_active.clone(),
-        rec_paused: rec_paused.clone(),
         rec_secs: rec_secs.clone(),
         rec_timer_running: rec_timer_running.clone(),
         player: player.clone(),
@@ -1193,7 +1099,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         event_tx: event_tx.clone(),
     };
 
-    // Bind Action Center recording callbacks and shutdown cleanup.
+    // Bind Action Center recording callback and shutdown cleanup.
     {
         let ctx_rec = ctx.clone();
         *rec_trigger_slot.borrow_mut() = Some(Rc::new(move |mode, audio| {
@@ -1203,25 +1109,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         }));
     }
     {
-        let ctx_pause = ctx.clone();
-        *rec_pause_slot.borrow_mut() = Some(Rc::new(move || {
-            if let Err(err) = toggle_pause_recording(&ctx_pause) {
-                ctx_pause.widgets.toast.show(&err, true);
-            }
-        }));
-    }
-    {
         let ctx_for_rec = ctx.clone();
-        action_center.set_on_recording_detected(move |active, paused, wall_secs| {
-            let secs = if !active {
-                0
-            } else if ctx_for_rec.rec_active.get() {
-                ctx_for_rec.rec_secs.get()
-            } else {
-                wall_secs
-            };
+        action_center.set_on_recording_detected(move |active, secs| {
             ctx_for_rec.rec_active.set(active);
-            ctx_for_rec.rec_paused.set(paused);
             ctx_for_rec.rec_secs.set(secs);
             sync_room_tabs_and_badge(
                 &ctx_for_rec.widgets,
@@ -1229,7 +1119,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 ctx_for_rec.state.current_mpd_state.get(),
                 ctx_for_rec.drop_tray.count(),
                 active,
-                paused,
                 secs,
             );
             if active {
@@ -1254,7 +1143,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let dt_win = drop_tray.clone();
         let ac_win = action_center.clone();
         let ra_win = rec_active.clone();
-        let rp_win = rec_paused.clone();
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
         let mw = widgets.clone();
@@ -1276,7 +1164,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 st.current_mpd_state.get(),
                 dt_win.count(),
                 ra_win.get(),
-                rp_win.get(),
                 rs_win.get(),
             );
 
@@ -1344,14 +1231,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
     }
     {
-        let ctx_pause = ctx.clone();
-        widgets.rec_pill_pause_btn.connect_clicked(move |_| {
-            if let Err(err) = toggle_pause_recording(&ctx_pause) {
-                ctx_pause.widgets.toast.show(&err, true);
-            }
-        });
-    }
-    {
         let ctx_stop = ctx.clone();
         widgets.rec_pill_stop_btn.connect_clicked(move |_| {
             let _ = trigger_recording(&ctx_stop, RecordMode::Full, false);
@@ -1359,19 +1238,17 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     }
     // Check once on startup if a recording is already running.
     {
-        let (active, paused, secs) = system::check_recording_detail();
+        let (active, secs) = system::check_recording_detail();
         ctx.rec_active.set(active);
-        ctx.rec_paused.set(paused);
         ctx.rec_secs.set(secs);
         if active {
-            ctx.action_center.set_recording_ui(true, paused, secs);
+            ctx.action_center.set_recording_ui(true, secs);
             sync_room_tabs_and_badge(
                 &ctx.widgets,
                 &ctx.win_ctrl,
                 ctx.state.current_mpd_state.get(),
                 ctx.drop_tray.count(),
                 true,
-                paused,
                 secs,
             );
             ensure_recording_timer(&ctx);
@@ -1444,8 +1321,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
                     if picked == w.drop_badge_btn
                         || picked.is_ancestor(&w.drop_badge_btn)
-                        || picked == w.rec_pill_pause_btn
-                        || picked.is_ancestor(&w.rec_pill_pause_btn)
                         || picked == w.rec_pill_stop_btn
                         || picked.is_ancestor(&w.rec_pill_stop_btn)
                     {

@@ -703,9 +703,6 @@ button.drop-badge.drop-warn {
     padding: 0px 3px 0px 0px;
     margin: 0px;
 }
-.rec-timer-label.paused {
-    color: @accent;
-}
 
 button.rec-pill-btn {
     background: alpha(@fg_main, 0.1);
