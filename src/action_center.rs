@@ -27,7 +27,6 @@ pub struct ActionCenterPanel {
     wifi_btn: ToggleButton,
     bt_btn: ToggleButton,
     coffee_btn: ToggleButton,
-    coffee_timer_row: GtkBox,
     coffee_dur_btns: Vec<(Option<u64>, Button)>,
     dnd_btn: ToggleButton,
     btn_perf: Button,
@@ -158,33 +157,16 @@ impl ActionCenterPanel {
         bt_group.append(&bt_btn);
         bt_group.append(&bt_tui_btn);
 
-        let coffee_btn = ToggleButton::with_label("󰅶  Coffee Mode");
-        coffee_btn.add_css_class("ac-tile-btn");
+        let coffee_group = GtkBox::new(Orientation::Horizontal, 4);
+        coffee_group.add_css_class("ac-coffee-group");
+        coffee_group.set_hexpand(true);
+
+        let coffee_btn = ToggleButton::with_label("󰅶 Coffee");
+        coffee_btn.add_css_class("ac-coffee-toggle");
         coffee_btn.set_hexpand(true);
         coffee_btn.set_can_focus(false);
         coffee_btn.set_tooltip_text(Some("Keep screen awake"));
-
-        let dnd_btn = ToggleButton::with_label("󰂛  Do Not Disturb");
-        dnd_btn.add_css_class("ac-tile-btn");
-        dnd_btn.set_hexpand(true);
-        dnd_btn.set_can_focus(false);
-        dnd_btn.set_tooltip_text(Some("Silence notifications"));
-
-        toggles_grid.attach(&wifi_group, 0, 0, 1, 1);
-        toggles_grid.attach(&bt_group, 1, 0, 1, 1);
-        toggles_grid.attach(&coffee_btn, 0, 1, 1, 1);
-        toggles_grid.attach(&dnd_btn, 1, 1, 1, 1);
-        container.append(&toggles_grid);
-
-        // --- COFFEE TIMER PRESETS (shown while Coffee Mode is active) ---
-        let coffee_timer_row = GtkBox::new(Orientation::Horizontal, 6);
-        coffee_timer_row.add_css_class("ac-card");
-        coffee_timer_row.set_visible(false);
-
-        let coffee_timer_label = Label::new(Some("Timer"));
-        coffee_timer_label.add_css_class("ac-section-label");
-        coffee_timer_label.set_margin_end(4);
-        coffee_timer_row.append(&coffee_timer_label);
+        coffee_group.append(&coffee_btn);
 
         let mut coffee_dur_btns = Vec::new();
         for (label, secs) in [
@@ -195,8 +177,7 @@ impl ActionCenterPanel {
             ("∞", None),
         ] {
             let btn = Button::with_label(label);
-            btn.add_css_class("ac-seg-btn");
-            btn.set_hexpand(true);
+            btn.add_css_class("ac-coffee-chip");
             btn.set_can_focus(false);
             if secs.is_none() {
                 btn.add_css_class("active");
@@ -205,10 +186,23 @@ impl ActionCenterPanel {
             btn.connect_clicked(move |_| {
                 on_dur(secs);
             });
-            coffee_timer_row.append(&btn);
+            coffee_group.append(&btn);
             coffee_dur_btns.push((secs, btn));
         }
-        container.append(&coffee_timer_row);
+
+        let dnd_btn = ToggleButton::with_label("󰂛 DND");
+        dnd_btn.add_css_class("ac-tile-btn");
+        dnd_btn.set_can_focus(false);
+        dnd_btn.set_tooltip_text(Some("Silence notifications"));
+
+        let coffee_dnd_row = GtkBox::new(Orientation::Horizontal, 8);
+        coffee_dnd_row.append(&coffee_group);
+        coffee_dnd_row.append(&dnd_btn);
+
+        toggles_grid.attach(&wifi_group, 0, 0, 1, 1);
+        toggles_grid.attach(&bt_group, 1, 0, 1, 1);
+        container.append(&toggles_grid);
+        container.append(&coffee_dnd_row);
 
         // --- POWER PROFILE (TLP 1.11) ---
         let profile_row = GtkBox::new(Orientation::Horizontal, 6);
@@ -333,7 +327,6 @@ impl ActionCenterPanel {
             wifi_btn,
             bt_btn,
             coffee_btn,
-            coffee_timer_row,
             coffee_dur_btns,
             dnd_btn,
             btn_perf,
@@ -693,14 +686,13 @@ impl ActionCenterPanel {
     pub fn set_coffee_ui(&self, enabled: bool, remaining_secs: Option<u64>, selected: Option<u64>) {
         self.suppress_signals.set(true);
         self.coffee_btn.set_active(enabled);
-        self.coffee_timer_row.set_visible(enabled);
         if enabled {
             match remaining_secs {
                 Some(secs) => self.coffee_btn.set_label(&format!(
-                    "󰅶  Coffee · {}",
+                    "󰅶 {}",
                     system::format_elapsed_mm_ss(secs)
                 )),
-                None => self.coffee_btn.set_label("󰅶  Coffee · ∞"),
+                None => self.coffee_btn.set_label("󰅶 Coffee"),
             }
             for (preset, btn) in &self.coffee_dur_btns {
                 if *preset == selected {
@@ -710,7 +702,10 @@ impl ActionCenterPanel {
                 }
             }
         } else {
-            self.coffee_btn.set_label("󰅶  Coffee Mode");
+            self.coffee_btn.set_label("󰅶 Coffee");
+            for (_, btn) in &self.coffee_dur_btns {
+                btn.remove_css_class("active");
+            }
         }
         self.suppress_signals.set(false);
     }

@@ -381,7 +381,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
         ctx.coffee_duration_preset.set(duration);
         ctx.coffee_remaining_secs.set(duration);
         ctx.action_center.set_coffee_ui(true, duration, duration);
-        if let Some(secs) = duration {
+        if let Some(_secs) = duration {
             let c = ctx.clone();
             glib::timeout_add_local(Duration::from_secs(1), move || {
                 if c.coffee_timer_gen.get() != tok {

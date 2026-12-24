@@ -828,6 +828,57 @@ scale.ac-scale slider {
     color: @accent;
 }
 
+.ac-coffee-group {
+    background: alpha(@fg_main, 0.05);
+    border: 1px solid alpha(@fg_main, 0.06);
+    border-radius: 10px;
+    padding: 3px 4px;
+    min-height: 32px;
+}
+
+.ac-coffee-toggle {
+    background: transparent;
+    color: @fg_muted;
+    border: none;
+    box-shadow: none;
+    border-radius: 7px;
+    padding: 0px 8px;
+    min-height: 28px;
+    font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 12px;
+    font-weight: bold;
+}
+.ac-coffee-toggle:hover {
+    background: alpha(@fg_main, 0.08);
+    color: @fg_main;
+}
+.ac-coffee-toggle:checked {
+    background: alpha(@accent, 0.2);
+    color: @accent;
+}
+
+button.ac-coffee-chip {
+    background: alpha(@fg_main, 0.06);
+    color: @fg_muted;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 0px 7px;
+    min-width: 0px;
+    min-height: 24px;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: bold;
+}
+button.ac-coffee-chip:hover {
+    background: alpha(@fg_main, 0.14);
+    color: @fg_main;
+}
+button.ac-coffee-chip.active {
+    background: alpha(@accent, 0.25);
+    color: @accent;
+}
+
 .ac-seg-btn {
     background: alpha(@fg_main, 0.05);
     color: @fg_muted;
