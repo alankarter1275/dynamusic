@@ -50,6 +50,11 @@ window.background {
     padding-right: 12px;
 }
 
+#morph_box.has-drop {
+    padding-left: 10px;
+    padding-right: 6px;
+}
+
 #morph_box.expanded {
     min-width: 530px;
     min-height: 430px;
@@ -513,26 +518,28 @@ entry.save-entry:focus {
 
 /* --- DROP TRAY (M1) --- */
 
-.drop-badge {
-    background: @accent;
-    color: @bg_base;
-    border: none;
+button.drop-badge {
+    background: alpha(@accent, 0.18);
+    color: @accent;
+    border: 1px solid alpha(@accent, 0.35);
     box-shadow: none;
-    border-radius: 10px;
-    min-width: 18px;
-    min-height: 18px;
-    padding: 0px 5px;
-    margin: 0px 6px 0px 2px;
+    border-radius: 999px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px 6px;
+    margin: 0px 0px 0px 2px;
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 11px;
     font-weight: bold;
 }
-.drop-badge:hover {
-    background: mix(@accent, @fg_main, 0.22);
+button.drop-badge:hover {
+    background: alpha(@accent, 0.3);
+    color: @fg_main;
 }
-.drop-badge.drop-warn {
-    background: @danger;
-    color: @bg_base;
+button.drop-badge.drop-warn {
+    background: alpha(@danger, 0.25);
+    border-color: alpha(@danger, 0.6);
+    color: @danger;
 }
 
 .drop-tray-panel {

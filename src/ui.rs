@@ -515,7 +515,7 @@ pub fn build(app: &Application) -> AppWidgets {
     toast_overlay.set_measure_overlay(&toast.widget, false);
     main_container.append(&toast_overlay);
 
-    let drop_badge_btn = Button::with_label("0");
+    let drop_badge_btn = Button::with_label("󰆏 0");
     drop_badge_btn.add_css_class("drop-badge");
     drop_badge_btn.set_can_focus(false);
     drop_badge_btn.set_valign(Align::Center);
@@ -525,7 +525,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let pill_row = Box::new(Orientation::Horizontal, 4);
     pill_row.set_halign(Align::Fill);
-    pill_row.set_valign(Align::Start);
+    pill_row.set_valign(Align::Center);
     pill_row.append(&content_stack);
     pill_row.append(&drop_badge_btn);
 

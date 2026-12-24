@@ -257,8 +257,13 @@ fn sync_room_tabs_and_badge(widgets: &AppWidgets, win_ctrl: &WindowController, d
     }
 
     let show_badge = drop_count > 0 && !win_ctrl.is_expanded();
+    if show_badge {
+        widgets.morph_box.add_css_class("has-drop");
+        widgets.drop_badge_btn.set_label(&format!("󰆏 {drop_count}"));
+    } else {
+        widgets.morph_box.remove_css_class("has-drop");
+    }
     widgets.drop_badge_btn.set_visible(show_badge);
-    widgets.drop_badge_btn.set_label(&drop_count.to_string());
 }
 
 #[derive(Clone)]
@@ -458,16 +463,24 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
 
             if !report.missing.is_empty() && !has_valid && !ctx.win_ctrl.is_expanded() {
                 let badge = ctx.widgets.drop_badge_btn.clone();
+                let morph = ctx.widgets.morph_box.clone();
                 let wc_warn = ctx.win_ctrl.clone();
                 let dt_warn = ctx.drop_tray.clone();
+                morph.add_css_class("has-drop");
                 badge.add_css_class("drop-warn");
                 badge.set_label("!");
                 badge.set_visible(true);
                 glib::timeout_add_local_once(Duration::from_millis(2500), move || {
                     badge.remove_css_class("drop-warn");
                     let count = dt_warn.count();
-                    badge.set_label(&count.to_string());
-                    badge.set_visible(count > 0 && !wc_warn.is_expanded());
+                    let show = count > 0 && !wc_warn.is_expanded();
+                    if show {
+                        morph.add_css_class("has-drop");
+                        badge.set_label(&format!("󰆏 {count}"));
+                    } else {
+                        morph.remove_css_class("has-drop");
+                    }
+                    badge.set_visible(show);
                 });
             }
 

@@ -143,8 +143,8 @@ impl TransitionState {
 
     pub fn target_mode_for(room: Room) -> WindowMode {
         match room {
-            Room::DropTray => WindowMode::Floating,
             Room::Music
+            | Room::DropTray
             | Room::ActionCenter
             | Room::ClipboardText
             | Room::ClipboardImage
@@ -332,7 +332,7 @@ impl WindowController {
         self.set_bg_close_enabled(target_mode == WindowMode::Overlay);
         self.bg_catcher.set_visible(true);
         self.morph_box.remove_css_class("music-playing");
-        if target_mode == WindowMode::Floating {
+        if room == Room::DropTray {
             self.morph_box.add_css_class("floating-mode");
             self.main_container.add_css_class("floating-mode");
         } else {
@@ -608,7 +608,7 @@ mod tests {
     fn test_room_target_modes() {
         assert_eq!(
             TransitionState::target_mode_for(Room::DropTray),
-            WindowMode::Floating
+            WindowMode::Overlay
         );
         assert_eq!(
             TransitionState::target_mode_for(Room::Music),

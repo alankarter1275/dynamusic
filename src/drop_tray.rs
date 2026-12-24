@@ -275,6 +275,21 @@ pub fn build_uri_list(paths: &[PathBuf]) -> String {
     out
 }
 
+fn set_overlay_pass_through(widget: &impl IsA<gtk4::Widget>, pass_through: bool) {
+    let Some(native) = widget.native() else {
+        return;
+    };
+    let Some(surface) = native.surface() else {
+        return;
+    };
+    if pass_through {
+        let empty = gtk4::cairo::Region::create();
+        surface.set_input_region(Some(&empty));
+    } else {
+        surface.set_input_region(None);
+    }
+}
+
 fn uri_list_provider(paths: &[PathBuf]) -> ContentProvider {
     let payload = build_uri_list(paths);
     let bytes = glib::Bytes::from_owned(payload.into_bytes());
@@ -451,6 +466,11 @@ impl DropTrayPanel {
                 }
             });
 
+            let p_begin = panel.clone();
+            drag_all.connect_drag_begin(move |_, _| {
+                set_overlay_pass_through(&p_begin.container, true);
+            });
+
             let cancel_ev = cancelled.clone();
             drag_all.connect_drag_cancel(move |_, _, _| {
                 cancel_ev.set(true);
@@ -461,6 +481,7 @@ impl DropTrayPanel {
             let cancel_end = cancelled;
             let snap_end = dragged_snapshot;
             drag_all.connect_drag_end(move |_, _, _| {
+                set_overlay_pass_through(&p_end.container, false);
                 let paths = std::mem::take(&mut *snap_end.borrow_mut());
                 if !cancel_end.get() && !paths.is_empty() && p_end.state.borrow().auto_clear() {
                     let removed = p_end.state.borrow_mut().remove_paths(&paths);
@@ -645,6 +666,11 @@ impl DropTrayPanel {
             Some(uri_list_provider(std::slice::from_ref(&path_drag)))
         });
 
+        let p_begin = self.clone();
+        drag.connect_drag_begin(move |_, _| {
+            set_overlay_pass_through(&p_begin.container, true);
+        });
+
         let cancel_ev = cancelled.clone();
         drag.connect_drag_cancel(move |_, _, _| {
             cancel_ev.set(true);
@@ -655,6 +681,7 @@ impl DropTrayPanel {
         let path_end = item.path.clone();
         let cancel_end = cancelled;
         drag.connect_drag_end(move |_, _, _| {
+            set_overlay_pass_through(&p_end.container, false);
             if !cancel_end.get() && p_end.state.borrow().auto_clear() {
                 if p_end.state.borrow_mut().remove_by_path(&path_end) {
                     p_end.rows_dirty.set(true);
