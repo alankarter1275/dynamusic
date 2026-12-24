@@ -26,6 +26,7 @@ pub struct AppWidgets {
     pub room_tabs: Box,
     pub music_tab_btn: Button,
     pub actions_tab_btn: Button,
+    pub clip_tab_btn: Button,
     pub drop_tab_btn: Button,
     pub drop_badge_btn: Button,
     pub rec_pill_box: Box,
@@ -316,6 +317,12 @@ pub fn build(app: &Application) -> AppWidgets {
     actions_tab_btn.set_tooltip_text(Some("Action Center"));
     room_tabs.append(&actions_tab_btn);
 
+    let clip_tab_btn = Button::with_label("Clipboard");
+    clip_tab_btn.add_css_class("room-tab-btn");
+    clip_tab_btn.set_can_focus(false);
+    clip_tab_btn.set_tooltip_text(Some("Clipboard History & Pinned"));
+    room_tabs.append(&clip_tab_btn);
+
     let drop_tab_btn = Button::with_label("Drop Tray");
     drop_tab_btn.add_css_class("room-tab-btn");
     drop_tab_btn.set_can_focus(false);
@@ -582,6 +589,7 @@ pub fn build(app: &Application) -> AppWidgets {
         room_tabs,
         music_tab_btn,
         actions_tab_btn,
+        clip_tab_btn,
         drop_tab_btn,
         drop_badge_btn,
         rec_pill_box,

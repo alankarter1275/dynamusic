@@ -41,8 +41,8 @@ impl Room {
             "music" => Some(Self::Music),
             "drop_tray" => Some(Self::DropTray),
             "action_center" => Some(Self::ActionCenter),
-            "clipboard_text" => Some(Self::ClipboardText),
-            "clipboard_image" => Some(Self::ClipboardImage),
+            "clipboard_text" | "clip-text" => Some(Self::ClipboardText),
+            "clipboard_image" | "clip-image" => Some(Self::ClipboardImage),
             "launcher" => Some(Self::Launcher),
             "notifications" => Some(Self::Notifications),
             "extras" => Some(Self::Extras),
@@ -340,6 +340,13 @@ impl WindowController {
             self.morph_box.remove_css_class("floating-mode");
             self.main_container.remove_css_class("floating-mode");
         }
+        if matches!(room, Room::ClipboardText | Room::ClipboardImage) {
+            self.morph_box.add_css_class("clipboard-mode");
+            self.main_container.add_css_class("clipboard-mode");
+        } else {
+            self.morph_box.remove_css_class("clipboard-mode");
+            self.main_container.remove_css_class("clipboard-mode");
+        }
         self.show_room(room);
         self.hide_mini_views();
 
@@ -475,6 +482,8 @@ impl WindowController {
             apply_anchors(&ctrl_done.window, WindowMode::Collapsed);
             ctrl_done.morph_box.remove_css_class("floating-mode");
             ctrl_done.main_container.remove_css_class("floating-mode");
+            ctrl_done.morph_box.remove_css_class("clipboard-mode");
+            ctrl_done.main_container.remove_css_class("clipboard-mode");
             ctrl_done
                 .window
                 .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
@@ -514,6 +523,8 @@ impl WindowController {
             self.morph_box.remove_css_class("expanded");
             self.morph_box.remove_css_class("floating-mode");
             self.main_container.remove_css_class("floating-mode");
+            self.morph_box.remove_css_class("clipboard-mode");
+            self.main_container.remove_css_class("clipboard-mode");
             self.main_container.add_css_class("ui-hide");
             self.main_container.set_can_target(false);
             if self.state.current_mpd_state.get() != MpdState::Stopped {
@@ -530,7 +541,10 @@ impl WindowController {
     }
 
     fn show_room(&self, room: Room) {
-        let name = room.as_name();
+        let name = match room {
+            Room::ClipboardImage => Room::ClipboardText.as_name(),
+            other => other.as_name(),
+        };
         if self.room_stack.child_by_name(name).is_some() {
             self.room_stack.set_visible_child_name(name);
         }

@@ -2,6 +2,8 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod action_center;
+mod clipboard_backend;
+mod clipboard_view;
 mod config;
 mod drop_tray;
 mod ipc;
@@ -264,6 +266,11 @@ fn sync_room_tabs_and_badge(
         } else {
             btn.remove_css_class("active");
         }
+    }
+    if matches!(active, Room::ClipboardText | Room::ClipboardImage) {
+        widgets.clip_tab_btn.add_css_class("active");
+    } else {
+        widgets.clip_tab_btn.remove_css_class("active");
     }
 
     let expanded = win_ctrl.is_expanded();
@@ -1139,6 +1146,21 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .room_stack
         .add_named(&action_center.container, Some(Room::ActionCenter.as_name()));
 
+    let clipboard_panel = {
+        let toast_ref = widgets.toast.clone();
+        let on_toast: Rc<dyn Fn(&str, bool)> = Rc::new(move |msg, is_err| {
+            toast_ref.show(msg, is_err);
+        });
+        let wc_close = win_ctrl.clone();
+        let on_close: Rc<dyn Fn()> = Rc::new(move || {
+            wc_close.close();
+        });
+        Rc::new(clipboard_view::ClipboardPanel::new(on_toast, on_close))
+    };
+    widgets
+        .room_stack
+        .add_named(&clipboard_panel.container, Some(Room::ClipboardText.as_name()));
+
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone(), bar_targets.clone());
 
     let ctx = RuntimeCtx {
@@ -1235,6 +1257,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let search_gen_win = search_gen.clone();
         let dt_win = drop_tray.clone();
         let ac_win = action_center.clone();
+        let cp_win = clipboard_panel.clone();
         let ra_win = rec_active.clone();
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
@@ -1267,14 +1290,26 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             if expanded {
                 if active_room == Room::DropTray {
                     dt_win.set_open(true);
+                    cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
                 } else if active_room == Room::ActionCenter {
                     dt_win.set_open(false);
+                    cp_win.set_open(false, None);
                     if entered_ac {
                         ac_win.refresh();
                     }
+                } else if matches!(active_room, Room::ClipboardText | Room::ClipboardImage) {
+                    dt_win.set_open(false);
+                    ac_win.reset_power_confirms();
+                    let kind = if active_room == Room::ClipboardImage {
+                        clipboard_backend::ClipKind::Image
+                    } else {
+                        clipboard_backend::ClipKind::Text
+                    };
+                    cp_win.set_open(true, Some(kind));
                 } else {
                     dt_win.set_open(false);
+                    cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
                     if is_unfiltered_queue(&qp) {
                         restore_queue_from_snapshot(&qp, &snap_ref);
@@ -1287,6 +1322,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     qp.clear_search();
                     qp.clear_ephemeral_rows();
                     dt_win.set_open(false);
+                    cp_win.set_open(false, None);
                 }
             }
         });
@@ -1309,6 +1345,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let wc = win_ctrl.clone();
         widgets.actions_tab_btn.connect_clicked(move |_| {
             wc.open_room(Room::ActionCenter);
+        });
+    }
+    {
+        let wc = win_ctrl.clone();
+        widgets.clip_tab_btn.connect_clicked(move |_| {
+            wc.open_room(Room::ClipboardText);
         });
     }
     {
@@ -1442,6 +1484,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let wc = win_ctrl.clone();
         let qp = q_panel.clone();
         let pl = player.clone();
+        let cp_key = clipboard_panel.clone();
         let playing_flag = is_mpd_playing.clone();
         let tx = cmd_tx.clone();
         key_ctrl.connect_key_pressed(move |_, keyval, _, mask| {
@@ -1450,6 +1493,17 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
 
             let entry_focused = is_entry_focused(&w.window);
+            let in_clip = matches!(
+                wc.active_room(),
+                Room::ClipboardText | Room::ClipboardImage
+            );
+
+            if in_clip {
+                if cp_key.handle_key(keyval, mask, entry_focused) {
+                    return Propagation::Stop;
+                }
+                return Propagation::Proceed;
+            }
 
             if matches!(keyval, Key::s | Key::S) && mask.contains(ModifierType::CONTROL_MASK) {
                 if wc.active_room() != Room::Music {
@@ -1475,6 +1529,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
 
             if keyval == Key::slash
+                && wc.active_room() == Room::Music
                 && !entry_focused
                 && !mask.intersects(
                     ModifierType::CONTROL_MASK
@@ -1482,9 +1537,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         | ModifierType::SUPER_MASK,
                 )
             {
-                if wc.active_room() != Room::Music {
-                    wc.open_room(Room::Music);
-                }
                 w.view_stack.set_visible_child_name("queue_page");
                 qp.search_bar.grab_focus();
                 qp.search_bar.set_text("/");
