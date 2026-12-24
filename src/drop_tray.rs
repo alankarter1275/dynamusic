@@ -350,6 +350,8 @@ impl DropTrayPanel {
         // Scrollable staged file list
         let scroll = ScrolledWindow::new();
         scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
+        scroll.set_propagate_natural_height(true);
+        scroll.set_max_content_height(220);
         scroll.set_vexpand(true);
         scroll.set_hexpand(true);
         scroll.add_css_class("drop-scroll");

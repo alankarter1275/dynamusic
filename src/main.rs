@@ -235,12 +235,39 @@ fn sync_shuffle_ui(widgets: &AppWidgets, random: bool) {
     }
 }
 
+fn sync_room_tabs_and_badge(widgets: &AppWidgets, win_ctrl: &WindowController, drop_count: usize) {
+    let active = win_ctrl.active_room();
+    let show_drop_tab = drop_count > 0 || active == Room::DropTray;
+    widgets.drop_tab_btn.set_visible(show_drop_tab);
+    widgets.drop_tab_btn.set_label(&if drop_count > 0 {
+        format!("Drop ({drop_count})")
+    } else {
+        "Drop Tray".to_string()
+    });
+
+    if active == Room::Music {
+        widgets.music_tab_btn.add_css_class("active");
+        widgets.drop_tab_btn.remove_css_class("active");
+    } else if active == Room::DropTray {
+        widgets.drop_tab_btn.add_css_class("active");
+        widgets.music_tab_btn.remove_css_class("active");
+    } else {
+        widgets.music_tab_btn.remove_css_class("active");
+        widgets.drop_tab_btn.remove_css_class("active");
+    }
+
+    let show_badge = drop_count > 0 && !win_ctrl.is_expanded();
+    widgets.drop_badge_btn.set_visible(show_badge);
+    widgets.drop_badge_btn.set_label(&drop_count.to_string());
+}
+
 #[derive(Clone)]
 struct RuntimeCtx {
     widgets: AppWidgets,
     state: Rc<AppState>,
     win_ctrl: Rc<WindowController>,
     q_panel: Rc<QueuePanel>,
+    drop_tray: Rc<drop_tray::DropTrayPanel>,
     player: player_view::PlayerHandles,
     latest_snap: Rc<RefCell<Option<MpdSnapshot>>>,
     cmd_tx: async_channel::Sender<BackendCommand>,
@@ -396,6 +423,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 "duration": duration,
                 "random": random,
                 "repeat_mode": repeat_mode_name(repeat_mode),
+                "drop_count": ctx.drop_tray.count(),
             });
             IpcResponse {
                 ok: true,
@@ -403,11 +431,62 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 data: Some(data),
             }
         }
-        IpcCommand::Drop { .. } | IpcCommand::DropClear => IpcResponse {
-            ok: false,
-            message: Some("drop tray not wired yet".to_string()),
-            data: None,
-        },
+        IpcCommand::Drop { paths } => {
+            let report = ctx.drop_tray.stage_paths(&paths);
+            let total = ctx.drop_tray.count();
+
+            if !report.missing.is_empty() {
+                let msg = if report.missing.len() == 1 {
+                    format!("Missing file skipped: {}", report.missing[0])
+                } else {
+                    format!("Skipped {} missing files", report.missing.len())
+                };
+                ctx.widgets.toast.show(&msg, true);
+            } else if report.added == 0 && report.skipped_duplicates > 0 {
+                ctx.widgets
+                    .toast
+                    .show("Already in Drop Tray", false);
+            }
+
+            if total > 0 {
+                ctx.drop_tray.rebuild_rows();
+                ctx.win_ctrl.open_room(Room::DropTray);
+            }
+            sync_room_tabs_and_badge(&ctx.widgets, &ctx.win_ctrl, total);
+
+            let ok = total > 0 || !paths.is_empty() && report.missing.is_empty();
+            let message = if report.missing.is_empty() {
+                Some(format!(
+                    "staged {} file(s) ({total} total)",
+                    report.added
+                ))
+            } else {
+                Some(format!(
+                    "staged {} file(s), skipped {} missing ({total} total)",
+                    report.added,
+                    report.missing.len()
+                ))
+            };
+            IpcResponse {
+                ok,
+                message,
+                data: Some(serde_json::json!({
+                    "added": report.added,
+                    "skipped_duplicates": report.skipped_duplicates,
+                    "missing": report.missing,
+                    "total": total,
+                })),
+            }
+        }
+        IpcCommand::DropClear => {
+            ctx.drop_tray.clear();
+            sync_room_tabs_and_badge(&ctx.widgets, &ctx.win_ctrl, 0);
+            IpcResponse {
+                ok: true,
+                message: Some("drop tray cleared".to_string()),
+                data: Some(serde_json::json!({ "total": 0 })),
+            }
+        }
     }
 }
 
@@ -644,6 +723,26 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         widgets.room_stack.clone(),
     ));
 
+    let drop_tray = {
+        let w_change = widgets.clone();
+        let wc_change = win_ctrl.clone();
+        let on_change: Rc<dyn Fn(usize)> = Rc::new(move |count| {
+            sync_room_tabs_and_badge(&w_change, &wc_change, count);
+        });
+        let toast_ref = widgets.toast.clone();
+        let on_toast: Rc<dyn Fn(&str, bool)> = Rc::new(move |msg, is_err| {
+            toast_ref.show(msg, is_err);
+        });
+        let wc_close = win_ctrl.clone();
+        let on_close: Rc<dyn Fn()> = Rc::new(move || {
+            wc_close.close();
+        });
+        Rc::new(drop_tray::DropTrayPanel::new(on_change, on_toast, on_close))
+    };
+    widgets
+        .room_stack
+        .add_named(&drop_tray.container, Some(Room::DropTray.as_name()));
+
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone(), bar_targets.clone());
 
     let ctx = RuntimeCtx {
@@ -651,6 +750,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         state: state.clone(),
         win_ctrl: win_ctrl.clone(),
         q_panel: q_panel.clone(),
+        drop_tray: drop_tray.clone(),
         player: player.clone(),
         latest_snap: latest_snap.clone(),
         cmd_tx: cmd_tx.clone(),
@@ -672,6 +772,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let snap_ref = latest_snap.clone();
         let pill_gen = pill_anim_gen.clone();
         let search_gen_win = search_gen.clone();
+        let dt_win = drop_tray.clone();
         let mw = widgets.clone();
         win_ctrl.set_on_change(move || {
             pill_gen.set(pill_gen.get().wrapping_add(1));
@@ -681,20 +782,55 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let visible = wc.is_visible();
             let expanded = wc.is_expanded();
             let animating = st.transition.borrow().is_animating;
+            let active_room = wc.active_room();
             vis_active.store(visible && !expanded, Ordering::Relaxed);
             pl.wake_tick();
 
+            sync_room_tabs_and_badge(&mw, &wc, dt_win.count());
+
             if expanded {
-                if is_unfiltered_queue(&qp) {
-                    restore_queue_from_snapshot(&qp, &snap_ref);
+                if active_room == Room::DropTray {
+                    dt_win.rebuild_rows();
+                } else {
+                    dt_win.release_ephemeral_ui();
+                    if is_unfiltered_queue(&qp) {
+                        restore_queue_from_snapshot(&qp, &snap_ref);
+                    }
                 }
             } else {
                 search_gen_win.fetch_add(1, Ordering::SeqCst);
                 if !animating {
                     qp.clear_search();
                     qp.clear_ephemeral_rows();
+                    dt_win.release_ephemeral_ui();
                 }
             }
+        });
+    }
+
+    // Room tab buttons and collapsed drop badge route through WindowController so
+    // Overlay (Music) <-> Floating (Drop Tray) re-anchors cleanly.
+    {
+        let w = widgets.clone();
+        let st = state.clone();
+        let wc = win_ctrl.clone();
+        let qp = q_panel.clone();
+        let snap_ref = latest_snap.clone();
+        widgets.music_tab_btn.connect_clicked(move |_| {
+            prepare_music_page(&w, &st, &wc, &qp, &snap_ref);
+            wc.open_room(Room::Music);
+        });
+    }
+    {
+        let wc = win_ctrl.clone();
+        widgets.drop_tab_btn.connect_clicked(move |_| {
+            wc.open_room(Room::DropTray);
+        });
+    }
+    {
+        let wc = win_ctrl.clone();
+        widgets.drop_badge_btn.connect_clicked(move |_| {
+            wc.open_room(Room::DropTray);
         });
     }
 
@@ -754,9 +890,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let wc = win_ctrl.clone();
         let qp = q_panel.clone();
         let snap_ref = latest_snap.clone();
-        open_gesture.connect_pressed(move |gesture, _, _, _| {
+        open_gesture.connect_pressed(move |gesture, _, x, y| {
             if wc.is_expanded() {
                 return;
+            }
+            if let Some(widget) = gesture.widget() {
+                if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
+                    if picked == w.drop_badge_btn || picked.is_ancestor(&w.drop_badge_btn) {
+                        return;
+                    }
+                }
             }
             gesture.set_state(gtk4::EventSequenceState::Claimed);
             prepare_music_page(&w, &st, &wc, &qp, &snap_ref);

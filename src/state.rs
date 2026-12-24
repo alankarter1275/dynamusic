@@ -332,6 +332,13 @@ impl WindowController {
         self.set_bg_close_enabled(target_mode == WindowMode::Overlay);
         self.bg_catcher.set_visible(true);
         self.morph_box.remove_css_class("music-playing");
+        if target_mode == WindowMode::Floating {
+            self.morph_box.add_css_class("floating-mode");
+            self.main_container.add_css_class("floating-mode");
+        } else {
+            self.morph_box.remove_css_class("floating-mode");
+            self.main_container.remove_css_class("floating-mode");
+        }
         self.show_room(room);
         self.hide_mini_views();
 
@@ -464,6 +471,8 @@ impl WindowController {
                 return;
             }
             apply_anchors(&ctrl_done.window, WindowMode::Collapsed);
+            ctrl_done.morph_box.remove_css_class("floating-mode");
+            ctrl_done.main_container.remove_css_class("floating-mode");
             ctrl_done
                 .window
                 .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
@@ -501,6 +510,8 @@ impl WindowController {
 
         if !new_visible {
             self.morph_box.remove_css_class("expanded");
+            self.morph_box.remove_css_class("floating-mode");
+            self.main_container.remove_css_class("floating-mode");
             self.main_container.add_css_class("ui-hide");
             if self.state.current_mpd_state.get() != MpdState::Stopped {
                 self.morph_box.add_css_class("music-playing");
