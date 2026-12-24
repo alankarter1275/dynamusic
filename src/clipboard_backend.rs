@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -284,6 +285,43 @@ pub fn copy_bytes_with_mime(bytes: &[u8], mime: &str) -> Result<(), String> {
     }
 }
 
+fn secure_temp_path(prefix: &str, ext: &str) -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    base.join(format!("{prefix}_{}_{nanos}.{ext}", std::process::id()))
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(bytes)?;
+    f.flush()
+}
+
+pub fn detect_image_mime_and_ext(bytes: &[u8]) -> (&'static str, &'static str) {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ("image/png", "png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ("image/jpeg", "jpg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        ("image/webp", "webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        ("image/gif", "gif")
+    } else {
+        ("image/png", "png")
+    }
+}
+
 pub fn copy_items(paths: &ClipPaths, items: &[ClipItem]) -> Result<(), String> {
     let Some(first) = items.first() else {
         return Err("Nothing selected".to_string());
@@ -302,7 +340,8 @@ pub fn copy_items(paths: &ClipPaths, items: &[ClipItem]) -> Result<(), String> {
         }
         ClipKind::Image => {
             let bytes = decode_bytes(paths, first)?;
-            copy_bytes_with_mime(&bytes, "image/png")
+            let (mime, _) = detect_image_mime_and_ext(&bytes);
+            copy_bytes_with_mime(&bytes, mime)
         }
     }
 }
@@ -346,6 +385,7 @@ pub fn pin_items(paths: &ClipPaths, items: &[ClipItem]) -> Result<(usize, usize)
         }
         let dir = paths.pin_dir_for(item.kind);
         fs::create_dir_all(dir).map_err(|e| format!("Failed to create pin dir: {e}"))?;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
         let hash = sha1_12(&bytes)?;
         let fname = match item.kind {
             ClipKind::Text => format!("txt_{hash}.txt"),
@@ -356,8 +396,14 @@ pub fn pin_items(paths: &ClipPaths, items: &[ClipItem]) -> Result<(usize, usize)
             dupes += 1;
         } else {
             let tmp = dir.join(format!(".tmp.{}.{hash}", std::process::id()));
-            fs::write(&tmp, &bytes).map_err(|e| format!("Failed to write pin file: {e}"))?;
-            fs::rename(&tmp, &dest).map_err(|e| format!("Failed to finalize pin file: {e}"))?;
+            if let Err(e) = write_private_file(&tmp, &bytes) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Failed to write pin file: {e}"));
+            }
+            if let Err(e) = fs::rename(&tmp, &dest) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Failed to finalize pin file: {e}"));
+            }
             saved += 1;
         }
     }
@@ -512,9 +558,10 @@ pub fn save_notes(paths: &ClipPaths, items: &[ClipItem], combined: bool) -> Resu
 
 pub fn save_image_to_screenshots(paths: &ClipPaths, item: &ClipItem) -> Result<String, String> {
     let bytes = decode_bytes(paths, item)?;
+    let (_, ext) = detect_image_mime_and_ext(&bytes);
     fs::create_dir_all(&paths.screenshots_dir)
         .map_err(|e| format!("Failed to create Screenshots dir: {e}"))?;
-    let fname = format!("Screenshot_{}.png", timestamp_now());
+    let fname = format!("Screenshot_{}.{ext}", timestamp_now());
     let dest = paths.screenshots_dir.join(&fname);
     fs::write(&dest, &bytes).map_err(|e| format!("Failed to save image: {e}"))?;
     Ok(format!("Saved Screenshots/{fname}"))
@@ -550,12 +597,8 @@ pub fn edit_text_in_l3afpad(paths: &ClipPaths, item: &ClipItem) -> Result<String
         ClipSource::Pinned => (paths.pin_dir_for(ClipKind::Text).join(&item.id), false),
         ClipSource::History => {
             let bytes = decode_bytes(paths, item)?;
-            let tmp = std::env::temp_dir().join(format!(
-                "dynamusic_clip_edit_{}_{}.txt",
-                std::process::id(),
-                item.id
-            ));
-            fs::write(&tmp, &bytes).map_err(|e| format!("Temp write failed: {e}"))?;
+            let tmp = secure_temp_path("dynamusic_clip_edit", "txt");
+            write_private_file(&tmp, &bytes).map_err(|e| format!("Temp write failed: {e}"))?;
             (tmp, true)
         }
     };
@@ -593,11 +636,7 @@ pub fn edit_text_in_l3afpad(paths: &ClipPaths, item: &ClipItem) -> Result<String
 
 pub fn edit_image_in_waytator(paths: &ClipPaths, item: &ClipItem) -> Result<String, String> {
     let bytes = decode_bytes(paths, item)?;
-    let tmp_out = std::env::temp_dir().join(format!(
-        "dynamusic_waytator_out_{}_{}.png",
-        std::process::id(),
-        item.id
-    ));
+    let tmp_out = secure_temp_path("dynamusic_waytator_out", "png");
     let mut child = Command::new("waytator")
         .env("GSK_RENDERER", "cairo")
         .args(["--save-path"])
@@ -616,11 +655,19 @@ pub fn edit_image_in_waytator(paths: &ClipPaths, item: &ClipItem) -> Result<Stri
     if let Ok(edited) = fs::read(&tmp_out) {
         let _ = fs::remove_file(&tmp_out);
         if !edited.is_empty() {
+            let (mime, _) = detect_image_mime_and_ext(&edited);
             if item.source == ClipSource::Pinned {
-                let dest = paths.pin_dir_for(ClipKind::Image).join(&item.id);
-                let _ = fs::write(&dest, &edited);
+                let dir = paths.pin_dir_for(ClipKind::Image);
+                let dest = dir.join(&item.id);
+                let tmp_pin = dir.join(format!(".tmp.edit.{}.png", std::process::id()));
+                write_private_file(&tmp_pin, &edited)
+                    .map_err(|e| format!("Failed to update pinned image: {e}"))?;
+                if let Err(e) = fs::rename(&tmp_pin, &dest) {
+                    let _ = fs::remove_file(&tmp_pin);
+                    return Err(format!("Failed to finalize pinned image: {e}"));
+                }
             }
-            copy_bytes_with_mime(&edited, "image/png")?;
+            copy_bytes_with_mime(&edited, mime)?;
             return Ok(if item.source == ClipSource::Pinned {
                 "Pinned image updated"
             } else {
@@ -638,12 +685,9 @@ pub fn view_image_in_swayimg(paths: &ClipPaths, item: &ClipItem) -> Result<(), S
         ClipSource::Pinned => (paths.pin_dir_for(ClipKind::Image).join(&item.id), false),
         ClipSource::History => {
             let bytes = decode_bytes(paths, item)?;
-            let tmp = std::env::temp_dir().join(format!(
-                "dynamusic_swayimg_{}_{}.png",
-                std::process::id(),
-                item.id
-            ));
-            fs::write(&tmp, &bytes).map_err(|e| format!("Temp write failed: {e}"))?;
+            let (_, ext) = detect_image_mime_and_ext(&bytes);
+            let tmp = secure_temp_path("dynamusic_swayimg", ext);
+            write_private_file(&tmp, &bytes).map_err(|e| format!("Temp write failed: {e}"))?;
             (tmp, true)
         }
     };
@@ -697,5 +741,26 @@ mod tests {
     fn test_format_bytes_short() {
         assert_eq!(format_bytes_short(4096), "4 KiB");
         assert_eq!(format_bytes_short(2 * 1024 * 1024), "2.0 MiB");
+    }
+
+    #[test]
+    fn test_detect_image_mime_and_ext() {
+        assert_eq!(
+            detect_image_mime_and_ext(b"\x89PNG\r\n\x1a\nrest"),
+            ("image/png", "png")
+        );
+        assert_eq!(
+            detect_image_mime_and_ext(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            ("image/jpeg", "jpg")
+        );
+        assert_eq!(
+            detect_image_mime_and_ext(b"RIFF\x00\x00\x00\x00WEBP"),
+            ("image/webp", "webp")
+        );
+        assert_eq!(
+            detect_image_mime_and_ext(b"GIF89arest"),
+            ("image/gif", "gif")
+        );
+        assert_eq!(detect_image_mime_and_ext(b"unknown"), ("image/png", "png"));
     }
 }

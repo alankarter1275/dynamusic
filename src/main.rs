@@ -1502,17 +1502,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 cp_key.toggle_source();
                 return Propagation::Stop;
             }
-            if in_clip && matches!(keyval, Key::Return | Key::KP_Enter) {
-                cp_key.action_copy(true);
-                return Propagation::Stop;
-            }
-
             if matches!(keyval, Key::s | Key::S) && mask.contains(ModifierType::CONTROL_MASK) {
-                if wc.active_room() != Room::Music {
-                    wc.open_room(Room::Music);
+                if in_clip {
+                    cp_key.action_save_current();
+                } else {
+                    if wc.active_room() != Room::Music {
+                        wc.open_room(Room::Music);
+                    }
+                    w.view_stack.set_visible_child_name("queue_page");
+                    qp.show_save_ui();
                 }
-                w.view_stack.set_visible_child_name("queue_page");
-                qp.show_save_ui();
                 return Propagation::Stop;
             }
 
@@ -1531,6 +1530,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
 
             if keyval == Key::slash
+                && wc.active_room() == Room::Music
                 && !entry_focused
                 && !mask.intersects(
                     ModifierType::CONTROL_MASK
@@ -1538,9 +1538,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         | ModifierType::SUPER_MASK,
                 )
             {
-                if wc.active_room() != Room::Music {
-                    wc.open_room(Room::Music);
-                }
                 w.view_stack.set_visible_child_name("queue_page");
                 qp.search_bar.grab_focus();
                 qp.search_bar.set_text("/");

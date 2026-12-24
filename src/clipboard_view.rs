@@ -176,11 +176,14 @@ impl ClipboardPanel {
         text_scroll.set_child(Some(&preview_text));
 
         let pic_box = GtkBox::new(Orientation::Vertical, 0);
-        pic_box.set_valign(Align::Center);
-        pic_box.set_halign(Align::Center);
+        pic_box.set_valign(Align::Fill);
+        pic_box.set_halign(Align::Fill);
+        pic_box.set_hexpand(true);
+        pic_box.set_vexpand(true);
         let preview_pic = gtk4::Picture::new();
         preview_pic.set_content_fit(ContentFit::Contain);
         preview_pic.set_can_shrink(true);
+        preview_pic.set_size_request(0, 0);
         preview_pic.set_hexpand(true);
         preview_pic.set_vexpand(true);
         pic_box.append(&preview_pic);
@@ -351,12 +354,49 @@ impl ClipboardPanel {
             });
         }
 
-        // Search filter
+        // Search filter, Enter copy, Escape close/clear, and Up/Down list nav
         {
             let p = self.clone();
             self.search_entry.connect_search_changed(move |_| {
-                p.apply_filter();
+                if p.is_open.get() {
+                    p.apply_filter();
+                }
             });
+        }
+        {
+            let p = self.clone();
+            self.search_entry.connect_activate(move |_| {
+                p.action_copy(true);
+            });
+        }
+        {
+            let p = self.clone();
+            self.search_entry.connect_stop_search(move |e| {
+                if !e.text().is_empty() {
+                    e.set_text("");
+                } else {
+                    (p.on_close)();
+                }
+            });
+        }
+        {
+            let key = gtk4::EventControllerKey::new();
+            let list = self.list_box.clone();
+            key.connect_key_pressed(move |_, keyval, _, _| {
+                let delta = match keyval {
+                    gtk4::gdk::Key::Down => 1,
+                    gtk4::gdk::Key::Up => -1,
+                    _ => return glib::Propagation::Proceed,
+                };
+                let cur = list.selected_row().map(|r| r.index()).unwrap_or(0);
+                let target = (cur + delta).max(0);
+                if let Some(row) = list.row_at_index(target) {
+                    list.select_row(Some(&row));
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            self.search_entry.add_controller(key);
         }
 
         // Row selection -> preview
@@ -462,12 +502,21 @@ impl ClipboardPanel {
             let changed_kind = self.kind.get() != target_kind;
             let was_open = self.is_open.replace(true);
             self.kind.set(target_kind);
-            self.sync_chrome();
             if !was_open || changed_kind {
+                self.selected_ids.borrow_mut().clear();
+                self.wipe_token.set(0);
+                self.btn_wipe.remove_css_class("armed");
+                self.btn_wipe.set_label("Wipe");
+                self.preview_pic.set_paintable(Option::<&Texture>::None);
+                *self.preview_texture.borrow_mut() = None;
+                self.preview_empty.set_text("Select an item to preview");
+                self.sync_chrome();
                 self.reload();
-            }
-            if target_kind == ClipKind::Text {
-                self.search_entry.grab_focus();
+                if target_kind == ClipKind::Text {
+                    self.search_entry.grab_focus();
+                } else {
+                    self.list_box.grab_focus();
+                }
             }
         } else {
             self.is_open.set(false);
@@ -499,7 +548,11 @@ impl ClipboardPanel {
         self.preview_pic.set_paintable(Option::<&Texture>::None);
         *self.preview_texture.borrow_mut() = None;
         self.preview_text.set_text("");
+        self.preview_empty.set_text("Select an item to preview");
         self.preview_stack.set_visible_child_name("empty");
+        if !self.search_entry.text().is_empty() {
+            self.search_entry.set_text("");
+        }
         self.count_label.set_label("0");
     }
 
@@ -510,6 +563,10 @@ impl ClipboardPanel {
         self.wipe_token.set(0);
         self.btn_wipe.remove_css_class("armed");
         self.btn_wipe.set_label("Wipe");
+        self.preview_pic.set_paintable(Option::<&Texture>::None);
+        *self.preview_texture.borrow_mut() = None;
+        self.preview_empty.set_text("Select an item to preview");
+        self.preview_stack.set_visible_child_name("empty");
         self.sync_chrome();
         self.reload();
     }
@@ -783,7 +840,7 @@ impl ClipboardPanel {
             move |res| match res {
                 Ok(msg) => {
                     p.selected_ids.borrow_mut().clear();
-                    p.sync_chrome();
+                    p.apply_filter();
                     (p.on_toast)(&msg, false);
                 }
                 Err(err) => (p.on_toast)(&err, true),
@@ -817,6 +874,10 @@ impl ClipboardPanel {
                 Err(err) => (p.on_toast)(&err, true),
             },
         );
+    }
+
+    pub fn action_save_current(&self) {
+        self.action_save(false);
     }
 
     fn action_save(&self, combined: bool) {
@@ -893,7 +954,16 @@ impl ClipboardPanel {
 }
 
 fn decode_texture_scaled(bytes: &[u8]) -> Result<Texture, String> {
+    let max_dim = 480_i32;
     let loader = PixbufLoader::new();
+    loader.connect_size_prepared(move |l, w, h| {
+        if w > max_dim || h > max_dim {
+            let scale = (max_dim as f64 / w.max(h) as f64).min(1.0);
+            let nw = (w as f64 * scale).round().max(1.0) as i32;
+            let nh = (h as f64 * scale).round().max(1.0) as i32;
+            l.set_size(nw, nh);
+        }
+    });
     loader
         .write(bytes)
         .map_err(|e| format!("Invalid image data: {e}"))?;
@@ -903,19 +973,7 @@ fn decode_texture_scaled(bytes: &[u8]) -> Result<Texture, String> {
     let pixbuf = loader
         .pixbuf()
         .ok_or_else(|| "Empty image buffer".to_string())?;
-    let max_dim = 560_i32;
-    let (w, h) = (pixbuf.width(), pixbuf.height());
-    let final_pb = if w > max_dim || h > max_dim {
-        let scale = (max_dim as f64 / w.max(h) as f64).min(1.0);
-        let nw = (w as f64 * scale).round().max(1.0) as i32;
-        let nh = (h as f64 * scale).round().max(1.0) as i32;
-        pixbuf
-            .scale_simple(nw, nh, gtk4::gdk_pixbuf::InterpType::Bilinear)
-            .unwrap_or(pixbuf)
-    } else {
-        pixbuf
-    };
-    Ok(Texture::for_pixbuf(&final_pb))
+    Ok(Texture::for_pixbuf(&pixbuf))
 }
 
 fn spawn_bg(

@@ -523,6 +523,8 @@ impl WindowController {
             self.morph_box.remove_css_class("expanded");
             self.morph_box.remove_css_class("floating-mode");
             self.main_container.remove_css_class("floating-mode");
+            self.morph_box.remove_css_class("clipboard-mode");
+            self.main_container.remove_css_class("clipboard-mode");
             self.main_container.add_css_class("ui-hide");
             self.main_container.set_can_target(false);
             if self.state.current_mpd_state.get() != MpdState::Stopped {
