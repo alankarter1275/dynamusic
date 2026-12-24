@@ -638,9 +638,10 @@ impl ActionCenterPanel {
         });
 
         self.highlight_profile(snap.power_profile);
-        self.set_recording_ui(snap.recording, snap.recording_secs);
         if let Some(cb) = self.on_recording_detected.borrow().clone() {
             cb(snap.recording, snap.recording_secs);
+        } else {
+            self.set_recording_ui(snap.recording, snap.recording_secs);
         }
 
         self.suppress_signals.set(false);

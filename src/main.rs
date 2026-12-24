@@ -405,7 +405,16 @@ fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<
     });
     let c = ctx.clone();
     glib::spawn_future_local(async move {
-        if let Ok((active, secs)) = rx.recv().await {
+        if let Ok((active, has_data)) = rx.recv().await {
+            let secs = if !active {
+                0
+            } else if c.rec_active.get() {
+                c.rec_secs.get()
+            } else if has_data > 0 {
+                c.rec_secs.get().max(1)
+            } else {
+                0
+            };
             c.rec_active.set(active);
             c.rec_secs.set(secs);
             c.action_center.set_recording_ui(active, secs);
@@ -689,7 +698,16 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             },
         },
         IpcCommand::RecordStatus => {
-            let (active, secs) = system::check_recording_detail();
+            let (active, has_data) = system::check_recording_detail();
+            let secs = if !active {
+                0
+            } else if ctx.rec_active.get() {
+                ctx.rec_secs.get()
+            } else if has_data > 0 {
+                ctx.rec_secs.get().max(1)
+            } else {
+                0
+            };
             ctx.rec_active.set(active);
             ctx.rec_secs.set(secs);
             ctx.action_center.set_recording_ui(active, secs);
@@ -1117,9 +1135,19 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     }
     {
         let ctx_for_rec = ctx.clone();
-        action_center.set_on_recording_detected(move |active, secs| {
+        action_center.set_on_recording_detected(move |active, has_data| {
+            let secs = if !active {
+                0
+            } else if ctx_for_rec.rec_active.get() {
+                ctx_for_rec.rec_secs.get()
+            } else if has_data > 0 {
+                ctx_for_rec.rec_secs.get().max(1)
+            } else {
+                0
+            };
             ctx_for_rec.rec_active.set(active);
             ctx_for_rec.rec_secs.set(secs);
+            ctx_for_rec.action_center.set_recording_ui(active, secs);
             sync_room_tabs_and_badge(
                 &ctx_for_rec.widgets,
                 &ctx_for_rec.win_ctrl,
