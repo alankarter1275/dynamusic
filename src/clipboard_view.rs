@@ -33,6 +33,7 @@ pub struct ClipboardPanel {
     editing_item: Rc<RefCell<Option<ClipItem>>>,
     preview_gen: Rc<Cell<u64>>,
     list_gen: Rc<Cell<u64>>,
+    scroll_gen: Rc<Cell<u64>>,
     suppress_toggles: Rc<Cell<bool>>,
 
     main_stack: Stack,
@@ -75,6 +76,7 @@ impl ClipboardPanel {
         let editing_item = Rc::new(RefCell::new(None));
         let preview_gen = Rc::new(Cell::new(0_u64));
         let list_gen = Rc::new(Cell::new(0_u64));
+        let scroll_gen = Rc::new(Cell::new(0_u64));
         let suppress_toggles = Rc::new(Cell::new(false));
         let preview_texture = Rc::new(RefCell::new(None));
 
@@ -149,6 +151,7 @@ impl ClipboardPanel {
         list_box.add_css_class("clip-list");
         list_box.set_selection_mode(SelectionMode::Single);
         list_box.set_can_focus(false);
+        list_box.set_valign(Align::Start);
         list_scroll.set_child(Some(&list_box));
 
         let preview_stack = Stack::new();
@@ -296,6 +299,7 @@ impl ClipboardPanel {
             editing_item,
             preview_gen,
             list_gen,
+            scroll_gen,
             suppress_toggles,
             main_stack,
             btn_text,
@@ -439,6 +443,7 @@ impl ClipboardPanel {
                 let idx = row.map(|r| r.index() as usize);
                 let item = idx.and_then(|i| p.visible_items.borrow().get(i).cloned());
                 *p.focused_item.borrow_mut() = item.clone();
+                p.sync_status_bar();
                 p.load_preview(item);
             });
         }
@@ -715,10 +720,18 @@ impl ClipboardPanel {
     fn sync_status_bar(&self) {
         let sel_count = self.selected_ids.borrow().len();
         let total = self.visible_items.borrow().len();
-        if sel_count > 0 {
-            self.count_label.set_label(&format!("{sel_count} sel · {total}"));
+        let pos = self
+            .list_box
+            .selected_row()
+            .map(|r| (r.index() + 1).max(1) as usize)
+            .unwrap_or(0);
+        if total == 0 {
+            self.count_label.set_label("0");
+        } else if sel_count > 0 {
+            self.count_label
+                .set_label(&format!("{pos}/{total} ({sel_count})"));
         } else {
-            self.count_label.set_label(&total.to_string());
+            self.count_label.set_label(&format!("{pos}/{total}"));
         }
 
         let is_img = self.kind.get() == ClipKind::Image;
@@ -902,14 +915,21 @@ impl ClipboardPanel {
         }
         if let Some(row) = self.list_box.row_at_index(next) {
             self.list_box.select_row(Some(&row));
+            self.sync_status_bar();
             self.scroll_to_row(next);
         }
     }
 
     fn scroll_to_row(&self, idx: i32) {
+        let tok = self.scroll_gen.get().wrapping_add(1);
+        self.scroll_gen.set(tok);
+        let gen_ref = self.scroll_gen.clone();
         let list = self.list_box.clone();
         let scroll = self.list_scroll.clone();
         glib::idle_add_local_once(move || {
+            if gen_ref.get() != tok {
+                return;
+            }
             let Some(row) = list.row_at_index(idx) else {
                 return;
             };
