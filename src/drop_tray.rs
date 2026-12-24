@@ -32,6 +32,7 @@ pub struct StageReport {
 
 pub struct DropTrayState {
     items: Vec<DropItem>,
+    item_keys: Vec<PathBuf>,
     seen_keys: HashSet<PathBuf>,
     auto_clear: bool,
 }
@@ -46,6 +47,7 @@ impl DropTrayState {
     pub fn new() -> Self {
         Self {
             items: Vec::new(),
+            item_keys: Vec::new(),
             seen_keys: HashSet::new(),
             auto_clear: true,
         }
@@ -59,6 +61,7 @@ impl DropTrayState {
         self.items.len()
     }
 
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -75,12 +78,11 @@ impl DropTrayState {
         let mut report = StageReport::default();
 
         for raw in raw_paths {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
+            if raw.is_empty() {
                 continue;
             }
 
-            let path = PathBuf::from(trimmed);
+            let path = PathBuf::from(raw);
             let meta = match std::fs::metadata(&path) {
                 Ok(meta) => meta,
                 Err(_) => {
@@ -90,7 +92,7 @@ impl DropTrayState {
             };
 
             let key = dedup_key(&path);
-            if !self.seen_keys.insert(key) {
+            if !self.seen_keys.insert(key.clone()) {
                 report.skipped_duplicates += 1;
                 continue;
             }
@@ -107,6 +109,7 @@ impl DropTrayState {
                 is_dir,
                 is_image,
             });
+            self.item_keys.push(key);
             report.added += 1;
         }
 
@@ -114,22 +117,35 @@ impl DropTrayState {
     }
 
     pub fn remove_by_path(&mut self, path: &Path) -> bool {
+        let normalized = normalize_path(path);
         let target_key = dedup_key(path);
         let Some(pos) = self
             .items
             .iter()
-            .position(|item| dedup_key(&item.path) == target_key || item.path == path)
+            .zip(self.item_keys.iter())
+            .position(|(item, key)| item.path == normalized || item.path == path || key == &target_key)
         else {
             return false;
         };
-        let removed = self.items.remove(pos);
-        self.seen_keys.remove(&dedup_key(&removed.path));
-        self.seen_keys.remove(&target_key);
+        let _removed_item = self.items.remove(pos);
+        let removed_key = self.item_keys.remove(pos);
+        self.seen_keys.remove(&removed_key);
         true
+    }
+
+    pub fn remove_paths(&mut self, paths: &[PathBuf]) -> usize {
+        let mut removed = 0;
+        for path in paths {
+            if self.remove_by_path(path) {
+                removed += 1;
+            }
+        }
+        removed
     }
 
     pub fn clear(&mut self) {
         self.items.clear();
+        self.item_keys.clear();
         self.seen_keys.clear();
     }
 }
@@ -276,12 +292,15 @@ pub struct DropTrayPanel {
     pub container: GtkBox,
     state: Rc<RefCell<DropTrayState>>,
     count_label: Label,
+    scroll: ScrolledWindow,
     list_box: ListBox,
     empty_label: Label,
     drag_all_btn: Button,
     clear_btn: Button,
     auto_clear_btn: ToggleButton,
     textures: Rc<RefCell<Vec<Texture>>>,
+    is_open: Rc<Cell<bool>>,
+    rows_dirty: Rc<Cell<bool>>,
     on_change: Rc<dyn Fn(usize)>,
     on_toast: Rc<dyn Fn(&str, bool)>,
 }
@@ -377,12 +396,15 @@ impl DropTrayPanel {
             container,
             state: state.clone(),
             count_label,
+            scroll,
             list_box,
             empty_label,
             drag_all_btn,
             clear_btn,
             auto_clear_btn,
             textures,
+            is_open: Rc::new(Cell::new(false)),
+            rows_dirty: Rc::new(Cell::new(true)),
             on_change,
             on_toast,
         };
@@ -403,14 +425,16 @@ impl DropTrayPanel {
             });
         }
 
-        // Wire Drag All source
+        // Wire Drag All source (snapshot dragged paths so new drops mid-drag aren't cleared)
         {
             let drag_all = DragSource::new();
             drag_all.set_actions(DragAction::COPY);
             let cancelled = Rc::new(Cell::new(false));
+            let dragged_snapshot: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
 
             let st_prep = state.clone();
             let cancel_prep = cancelled.clone();
+            let snap_prep = dragged_snapshot.clone();
             drag_all.connect_prepare(move |_, _, _| {
                 cancel_prep.set(false);
                 let paths: Vec<PathBuf> = st_prep
@@ -419,6 +443,7 @@ impl DropTrayPanel {
                     .iter()
                     .map(|i| i.path.clone())
                     .collect();
+                *snap_prep.borrow_mut() = paths.clone();
                 if paths.is_empty() {
                     None
                 } else {
@@ -434,10 +459,25 @@ impl DropTrayPanel {
 
             let p_end = panel.clone();
             let cancel_end = cancelled;
+            let snap_end = dragged_snapshot;
             drag_all.connect_drag_end(move |_, _, _| {
-                if !cancel_end.get() && p_end.state.borrow().auto_clear() {
-                    p_end.clear();
-                    (p_end.on_toast)("Cleared dragged files", false);
+                let paths = std::mem::take(&mut *snap_end.borrow_mut());
+                if !cancel_end.get() && !paths.is_empty() && p_end.state.borrow().auto_clear() {
+                    let removed = p_end.state.borrow_mut().remove_paths(&paths);
+                    if removed > 0 {
+                        p_end.rows_dirty.set(true);
+                        p_end.sync_header_and_empty();
+                        (p_end.on_change)(p_end.count());
+                        (p_end.on_toast)("Cleared dragged files", false);
+                        if p_end.is_open.get() {
+                            let p_idle = p_end.clone();
+                            glib::idle_add_local_once(move || {
+                                if p_idle.is_open.get() && p_idle.rows_dirty.get() {
+                                    p_idle.rebuild_rows();
+                                }
+                            });
+                        }
+                    }
                 }
             });
 
@@ -450,13 +490,28 @@ impl DropTrayPanel {
 
     pub fn stage_paths(&self, raw_paths: &[String]) -> StageReport {
         let report = self.state.borrow_mut().stage_paths(raw_paths);
+        if report.added > 0 {
+            self.rows_dirty.set(true);
+        }
         self.sync_header_and_empty();
         (self.on_change)(self.count());
         report
     }
 
+    pub fn set_open(&self, open: bool) {
+        let was_open = self.is_open.replace(open);
+        if open {
+            if !was_open || self.rows_dirty.get() {
+                self.rebuild_rows();
+            }
+        } else if was_open || self.list_box.first_child().is_some() {
+            self.release_ephemeral_ui();
+        }
+    }
+
     pub fn clear(&self) {
         self.state.borrow_mut().clear();
+        self.rows_dirty.set(true);
         self.release_ephemeral_ui();
         self.sync_header_and_empty();
         (self.on_change)(0);
@@ -475,6 +530,7 @@ impl DropTrayPanel {
             let row_widget = self.build_row(&item);
             self.list_box.append(&row_widget);
         }
+        self.rows_dirty.set(false);
     }
 
     pub fn release_ephemeral_ui(&self) {
@@ -482,6 +538,7 @@ impl DropTrayPanel {
             self.list_box.remove(&child);
         }
         self.textures.borrow_mut().clear();
+        self.rows_dirty.set(true);
     }
 
     fn sync_header_and_empty(&self) {
@@ -489,6 +546,7 @@ impl DropTrayPanel {
         self.count_label.set_label(&count.to_string());
         let has_items = count > 0;
         self.empty_label.set_visible(!has_items);
+        self.scroll.set_visible(has_items);
         self.drag_all_btn.set_sensitive(has_items);
         self.clear_btn.set_sensitive(has_items);
         self.drag_all_btn.set_label(&if count == 1 {
@@ -599,8 +657,17 @@ impl DropTrayPanel {
         drag.connect_drag_end(move |_, _, _| {
             if !cancel_end.get() && p_end.state.borrow().auto_clear() {
                 if p_end.state.borrow_mut().remove_by_path(&path_end) {
-                    p_end.rebuild_rows();
+                    p_end.rows_dirty.set(true);
+                    p_end.sync_header_and_empty();
                     (p_end.on_change)(p_end.count());
+                    if p_end.is_open.get() {
+                        let p_idle = p_end.clone();
+                        glib::idle_add_local_once(move || {
+                            if p_idle.is_open.get() && p_idle.rows_dirty.get() {
+                                p_idle.rebuild_rows();
+                            }
+                        });
+                    }
                 }
             }
         });
@@ -685,6 +752,67 @@ mod tests {
         assert_eq!(items[2].name, "report.pdf");
         assert!(!items[2].is_image && !items[2].is_dir);
         assert_eq!(items[2].size_bytes, 6);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_remove_by_path_symlink_target_deleted_clears_seen_key() {
+        let dir = make_temp_dir("symlink");
+        let target = dir.join("real.txt");
+        let link = dir.join("link.txt");
+        std::fs::write(&target, b"data").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let mut state = DropTrayState::new();
+        let report = state.stage_paths(&[link.to_string_lossy().into_owned()]);
+        assert_eq!(report.added, 1);
+
+        // Delete symlink before removing from tray; canonicalize() now fails.
+        std::fs::remove_file(&link).unwrap();
+        assert!(state.remove_by_path(&link));
+        assert!(state.is_empty());
+
+        // Re-staging the original target must NOT be falsely skipped as duplicate.
+        let report2 = state.stage_paths(&[target.to_string_lossy().into_owned()]);
+        assert_eq!(report2.added, 1);
+        assert_eq!(report2.skipped_duplicates, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_stage_paths_preserves_trailing_space_filenames() {
+        let dir = make_temp_dir("spaces");
+        let spaced = dir.join("file ");
+        std::fs::write(&spaced, b"spaced").unwrap();
+
+        let mut state = DropTrayState::new();
+        let report = state.stage_paths(&[spaced.to_string_lossy().into_owned()]);
+        assert_eq!(report.added, 1);
+        assert!(report.missing.is_empty());
+        assert_eq!(state.items()[0].name, "file ");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_remove_paths_subset_only_removes_matching_items() {
+        let dir = make_temp_dir("subset");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+
+        let mut state = DropTrayState::new();
+        state.stage_paths(&[a.to_string_lossy().into_owned()]);
+        // Simulate a new file staged while a drag is in flight.
+        state.stage_paths(&[b.to_string_lossy().into_owned()]);
+
+        let removed = state.remove_paths(&[a.clone()]);
+        assert_eq!(removed, 1);
+        assert_eq!(state.len(), 1);
+        assert_eq!(state.items()[0].name, "b.txt");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

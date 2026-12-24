@@ -530,6 +530,10 @@ entry.save-entry:focus {
 .drop-badge:hover {
     background: mix(@accent, @fg_main, 0.22);
 }
+.drop-badge.drop-warn {
+    background: @danger;
+    color: @bg_base;
+}
 
 .drop-tray-panel {
     padding: 8px 12px 12px 12px;

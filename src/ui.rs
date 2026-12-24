@@ -22,6 +22,7 @@ pub struct AppWidgets {
     pub bg_catcher: Box,
     pub morph_box: Box,
     pub main_container: Box,
+    #[allow(dead_code)]
     pub room_tabs: Box,
     pub music_tab_btn: Button,
     pub drop_tab_btn: Button,

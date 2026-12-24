@@ -434,6 +434,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
         IpcCommand::Drop { paths } => {
             let report = ctx.drop_tray.stage_paths(&paths);
             let total = ctx.drop_tray.count();
+            let has_valid = report.added > 0 || report.skipped_duplicates > 0;
 
             if !report.missing.is_empty() {
                 let msg = if report.missing.len() == 1 {
@@ -443,18 +444,34 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 };
                 ctx.widgets.toast.show(&msg, true);
             } else if report.added == 0 && report.skipped_duplicates > 0 {
-                ctx.widgets
-                    .toast
-                    .show("Already in Drop Tray", false);
+                ctx.widgets.toast.show("Already in Drop Tray", false);
             }
 
-            if total > 0 {
-                ctx.drop_tray.rebuild_rows();
-                ctx.win_ctrl.open_room(Room::DropTray);
+            if has_valid {
+                if ctx.win_ctrl.is_expanded() && ctx.win_ctrl.active_room() == Room::DropTray {
+                    ctx.drop_tray.set_open(true);
+                } else {
+                    ctx.win_ctrl.open_room(Room::DropTray);
+                }
             }
             sync_room_tabs_and_badge(&ctx.widgets, &ctx.win_ctrl, total);
 
-            let ok = total > 0 || !paths.is_empty() && report.missing.is_empty();
+            if !report.missing.is_empty() && !has_valid && !ctx.win_ctrl.is_expanded() {
+                let badge = ctx.widgets.drop_badge_btn.clone();
+                let wc_warn = ctx.win_ctrl.clone();
+                let dt_warn = ctx.drop_tray.clone();
+                badge.add_css_class("drop-warn");
+                badge.set_label("!");
+                badge.set_visible(true);
+                glib::timeout_add_local_once(Duration::from_millis(2500), move || {
+                    badge.remove_css_class("drop-warn");
+                    let count = dt_warn.count();
+                    badge.set_label(&count.to_string());
+                    badge.set_visible(count > 0 && !wc_warn.is_expanded());
+                });
+            }
+
+            let ok = has_valid;
             let message = if report.missing.is_empty() {
                 Some(format!(
                     "staged {} file(s) ({total} total)",
@@ -790,9 +807,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
 
             if expanded {
                 if active_room == Room::DropTray {
-                    dt_win.rebuild_rows();
+                    dt_win.set_open(true);
                 } else {
-                    dt_win.release_ephemeral_ui();
+                    dt_win.set_open(false);
                     if is_unfiltered_queue(&qp) {
                         restore_queue_from_snapshot(&qp, &snap_ref);
                     }
@@ -802,7 +819,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 if !animating {
                     qp.clear_search();
                     qp.clear_ephemeral_rows();
-                    dt_win.release_ephemeral_ui();
+                    dt_win.set_open(false);
                 }
             }
         });
