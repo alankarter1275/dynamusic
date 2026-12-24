@@ -1498,20 +1498,19 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 Room::ClipboardText | Room::ClipboardImage
             );
 
-            if in_clip && keyval == Key::Tab {
-                cp_key.toggle_source();
-                return Propagation::Stop;
-            }
-            if matches!(keyval, Key::s | Key::S) && mask.contains(ModifierType::CONTROL_MASK) {
-                if in_clip {
-                    cp_key.action_save_current();
-                } else {
-                    if wc.active_room() != Room::Music {
-                        wc.open_room(Room::Music);
-                    }
-                    w.view_stack.set_visible_child_name("queue_page");
-                    qp.show_save_ui();
+            if in_clip {
+                if cp_key.handle_key(keyval, mask, entry_focused) {
+                    return Propagation::Stop;
                 }
+                return Propagation::Proceed;
+            }
+
+            if matches!(keyval, Key::s | Key::S) && mask.contains(ModifierType::CONTROL_MASK) {
+                if wc.active_room() != Room::Music {
+                    wc.open_room(Room::Music);
+                }
+                w.view_stack.set_visible_child_name("queue_page");
+                qp.show_save_ui();
                 return Propagation::Stop;
             }
 

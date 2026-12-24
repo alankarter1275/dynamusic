@@ -592,6 +592,36 @@ pub fn run_ocr_tesseract(paths: &ClipPaths, item: &ClipItem) -> Result<String, S
     Ok(format!("OCR copied ({} chars)", text.len()))
 }
 
+pub fn save_edited_text(paths: &ClipPaths, item: &ClipItem, new_text: &str) -> Result<String, String> {
+    let bytes = new_text.as_bytes();
+    if bytes.is_empty() {
+        return Err("Nothing to save (empty text)".to_string());
+    }
+    match item.source {
+        ClipSource::Pinned => {
+            let dir = paths.pin_dir_for(ClipKind::Text);
+            fs::create_dir_all(dir).map_err(|e| format!("Failed to access pin dir: {e}"))?;
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            let dest = dir.join(&item.id);
+            let tmp = dir.join(format!(".tmp.edit.{}.txt", std::process::id()));
+            if let Err(e) = write_private_file(&tmp, bytes) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Failed to save pinned note: {e}"));
+            }
+            if let Err(e) = fs::rename(&tmp, &dest) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("Failed to finalize pinned note: {e}"));
+            }
+            copy_bytes_with_mime(bytes, "text/plain")?;
+            Ok("Pinned note saved & copied".to_string())
+        }
+        ClipSource::History => {
+            copy_bytes_with_mime(bytes, "text/plain")?;
+            Ok("Edited text copied".to_string())
+        }
+    }
+}
+
 pub fn edit_text_in_l3afpad(paths: &ClipPaths, item: &ClipItem) -> Result<String, String> {
     let (target_path, is_temp) = match item.source {
         ClipSource::Pinned => (paths.pin_dir_for(ClipKind::Text).join(&item.id), false),

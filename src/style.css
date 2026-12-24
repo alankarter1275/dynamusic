@@ -1033,6 +1033,85 @@ entry.clip-search {
     padding-top: 2px;
 }
 
+.clip-count-label {
+    color: @fg_dim;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: bold;
+    padding: 0px 4px;
+}
+
+.clip-row.clip-marked {
+    border-left: 3px solid @accent;
+    background: alpha(@accent, 0.14);
+}
+
+.clip-status-bar {
+    color: @fg_dim;
+    font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 11px;
+    padding: 1px 4px 0px 4px;
+}
+
+.clip-editor-header {
+    padding: 4px 8px;
+    border-bottom: 1px solid alpha(@fg_main, 0.06);
+}
+
+.clip-editor-hint {
+    color: @accent;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+.clip-editor-view,
+.clip-editor-view text {
+    background: transparent;
+    color: @fg_main;
+    font-family: 'JetBrainsMono Nerd Font Propo', monospace;
+    font-size: 12px;
+}
+
+.clip-confirm-bar {
+    background: alpha(@danger, 0.14);
+    border: 1px solid alpha(@danger, 0.45);
+    border-radius: 8px;
+    padding: 4px 8px;
+}
+
+.clip-confirm-text {
+    color: @danger;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+button.clip-mini-btn {
+    background: alpha(@fg_main, 0.08);
+    color: @fg_muted;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 2px 8px;
+    min-height: 22px;
+    font-family: 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: bold;
+}
+button.clip-mini-btn:hover {
+    background: alpha(@fg_main, 0.16);
+    color: @fg_main;
+}
+button.clip-mini-btn.accent {
+    background: alpha(@accent, 0.22);
+    color: @accent;
+}
+button.clip-mini-btn.danger {
+    background: alpha(@danger, 0.22);
+    color: @danger;
+}
+
 .drop-chip-btn.armed {
     background: alpha(@danger, 0.28);
     border-color: alpha(@danger, 0.65);
