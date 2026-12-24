@@ -991,15 +991,16 @@ entry.clip-search {
     background: transparent;
 }
 
-.clip-row {
-    border-radius: 8px;
-    margin: 1px 4px 1px 0px;
-    transition: background 100ms ease;
+list.clip-list row.clip-row {
+    border-radius: 6px;
+    border-left: 3px solid transparent;
+    padding: 0px;
+    margin: 0px 4px 0px 0px;
 }
-.clip-row:hover {
+list.clip-list row.clip-row:hover {
     background: alpha(@fg_main, 0.05);
 }
-.clip-row:selected {
+list.clip-list row.clip-row:selected {
     background: alpha(@accent, 0.16);
 }
 
@@ -1069,6 +1070,7 @@ entry.clip-search {
 .clip-editor-view text {
     background: transparent;
     color: @fg_main;
+    caret-color: @accent;
     font-family: 'JetBrainsMono Nerd Font Propo', monospace;
     font-size: 15px;
 }

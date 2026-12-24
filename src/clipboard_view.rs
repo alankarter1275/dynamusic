@@ -139,6 +139,8 @@ impl ClipboardPanel {
 
         let list_scroll = ScrolledWindow::new();
         list_scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
+        list_scroll.set_kinetic_scrolling(false);
+        list_scroll.set_overlay_scrolling(false);
         list_scroll.set_hexpand(true);
         list_scroll.set_vexpand(true);
         list_scroll.set_can_focus(false);
@@ -146,6 +148,7 @@ impl ClipboardPanel {
         let list_box = ListBox::new();
         list_box.add_css_class("clip-list");
         list_box.set_selection_mode(SelectionMode::Single);
+        list_box.set_can_focus(false);
         list_scroll.set_child(Some(&list_box));
 
         let preview_stack = Stack::new();
@@ -856,7 +859,9 @@ impl ClipboardPanel {
     fn build_row(&self, item: &ClipItem) -> ListBoxRow {
         let row = ListBoxRow::new();
         row.add_css_class("clip-row");
-        let fixed_h = if item.meta.is_empty() { 30 } else { 40 };
+        row.set_focusable(false);
+        row.set_can_focus(false);
+        let fixed_h = if item.meta.is_empty() { 30 } else { 42 };
         row.set_size_request(-1, fixed_h);
         if self.selected_ids.borrow().contains(&item.id) {
             row.add_css_class("clip-marked");
@@ -892,7 +897,10 @@ impl ClipboardPanel {
             return;
         }
         let cur = self.list_box.selected_row().map(|r| r.index()).unwrap_or(0);
-        let next = (cur + delta).rem_euclid(count);
+        let next = (cur + delta).clamp(0, count - 1);
+        if next == cur {
+            return;
+        }
         if let Some(row) = self.list_box.row_at_index(next) {
             self.list_box.select_row(Some(&row));
             self.scroll_to_row(next);
@@ -900,28 +908,34 @@ impl ClipboardPanel {
     }
 
     fn scroll_to_row(&self, idx: i32) {
-        let vadj = self.list_scroll.vadjustment();
-        let page = vadj.page_size();
-        if page <= 1.0 {
-            return;
-        }
-        let row_h = if self.kind.get() == ClipKind::Image {
-            42.0
-        } else {
-            32.0
-        };
-        let row_top = (idx.max(0) as f64) * row_h;
-        let row_bot = row_top + row_h;
-        let margin = (row_h * 3.0).min((page - row_h).max(0.0) / 2.0);
-        let view_top = vadj.value();
-        let view_bot = view_top + page;
-        let max_val = (vadj.upper() - page).max(0.0);
+        let list = self.list_box.clone();
+        let scroll = self.list_scroll.clone();
+        glib::idle_add_local_once(move || {
+            let Some(row) = list.row_at_index(idx) else {
+                return;
+            };
+            let vadj = scroll.vadjustment();
+            let page = vadj.page_size();
+            if page <= 1.0 {
+                return;
+            }
+            let Some(bounds) = row.compute_bounds(&list) else {
+                return;
+            };
+            let row_top = bounds.y() as f64;
+            let row_h = (bounds.height() as f64).max(1.0);
+            let row_bot = row_top + row_h;
+            let margin = (row_h * 3.0).min((page - row_h).max(0.0) / 2.0);
+            let view_top = vadj.value();
+            let view_bot = view_top + page;
+            let max_val = (vadj.upper() - page).max(0.0);
 
-        if row_top - margin < view_top {
-            vadj.set_value((row_top - margin).clamp(0.0, max_val).round());
-        } else if row_bot + margin > view_bot {
-            vadj.set_value((row_bot + margin - page).clamp(0.0, max_val).round());
-        }
+            if row_top - margin < view_top {
+                vadj.set_value((row_top - margin).clamp(0.0, max_val).round());
+            } else if row_bot + margin > view_bot {
+                vadj.set_value((row_bot + margin - page).clamp(0.0, max_val).round());
+            }
+        });
     }
 
     fn toggle_current_multi_select(&self) {
@@ -1216,13 +1230,18 @@ impl ClipboardPanel {
                     "Editing Text  ·  Ctrl+S copy  ·  Esc cancel"
                 };
                 p.editor_header_label.set_label(hint);
-                p.editor_view.buffer().set_text(&text);
+                let buf = p.editor_view.buffer();
+                buf.set_text(&text);
+                buf.place_cursor(&buf.start_iter());
                 *p.editing_item.borrow_mut() = Some(item);
                 p.is_editing.set(true);
                 p.main_stack.set_visible_child_name("editor");
                 let ev = p.editor_view.clone();
-                glib::idle_add_local_once(move || {
+                glib::timeout_add_local_once(std::time::Duration::from_millis(30), move || {
+                    ev.set_editable(true);
+                    ev.set_cursor_visible(true);
                     ev.grab_focus();
+                    ev.place_cursor_onscreen();
                 });
             }
         });
