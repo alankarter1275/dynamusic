@@ -1,7 +1,6 @@
 use crate::ipc::RecordMode;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, SystemTime};
 
 const RECORDING_STATE_FILE: &str = "/tmp/recording.status";
 
@@ -269,13 +268,15 @@ pub fn check_recording_detail() -> (bool, u64) {
     if !active {
         return (false, 0);
     }
-    let secs = std::fs::metadata(Path::new(RECORDING_STATE_FILE))
-        .and_then(|m| m.modified())
+    // Report elapsed > 0 only after wl-screenrec has begun writing MP4 bytes,
+    // avoiding counting hardware-encoder startup time on low-end GPUs.
+    let has_data = std::fs::read_to_string(Path::new(RECORDING_STATE_FILE))
         .ok()
-        .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
-        .map(|d: Duration| d.as_secs())
-        .unwrap_or(0);
-    (true, secs)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .and_then(|rec_file| std::fs::metadata(Path::new(&rec_file)).ok())
+        .is_some_and(|m| m.len() > 0);
+    (true, if has_data { 1 } else { 0 })
 }
 
 pub fn probe_snapshot() -> SystemSnapshot {

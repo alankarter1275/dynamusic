@@ -341,17 +341,24 @@ fn ensure_recording_timer(ctx: &RuntimeCtx) {
     ctx.rec_timer_running.set(true);
     let c = ctx.clone();
     glib::timeout_add_local(Duration::from_secs(1), move || {
-        let (active, secs) = system::check_recording_detail();
+        let (active, has_data) = system::check_recording_detail();
+        let next_secs = if !active {
+            0
+        } else if has_data > 0 {
+            c.rec_secs.get().saturating_add(1)
+        } else {
+            0
+        };
         c.rec_active.set(active);
-        c.rec_secs.set(secs);
-        c.action_center.set_recording_ui(active, secs);
+        c.rec_secs.set(next_secs);
+        c.action_center.set_recording_ui(active, next_secs);
         sync_room_tabs_and_badge(
             &c.widgets,
             &c.win_ctrl,
             c.state.current_mpd_state.get(),
             c.drop_tray.count(),
             active,
-            secs,
+            next_secs,
         );
         if active {
             glib::ControlFlow::Continue
