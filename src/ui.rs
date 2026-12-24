@@ -542,16 +542,19 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let rec_timer_label = Label::new(Some("󰑊 00:00"));
     rec_timer_label.add_css_class("rec-timer-label");
+    rec_timer_label.set_valign(Align::Center);
 
     let rec_pill_pause_btn = Button::with_label("󰏤");
     rec_pill_pause_btn.add_css_class("rec-pill-btn");
     rec_pill_pause_btn.set_can_focus(false);
+    rec_pill_pause_btn.set_valign(Align::Center);
     rec_pill_pause_btn.set_tooltip_text(Some("Pause / Resume recording"));
 
     let rec_pill_stop_btn = Button::with_label("󰓛");
     rec_pill_stop_btn.add_css_class("rec-pill-btn");
     rec_pill_stop_btn.add_css_class("stop");
     rec_pill_stop_btn.set_can_focus(false);
+    rec_pill_stop_btn.set_valign(Align::Center);
     rec_pill_stop_btn.set_tooltip_text(Some("Stop recording"));
 
     rec_pill_box.append(&rec_timer_label);
@@ -561,6 +564,7 @@ pub fn build(app: &Application) -> AppWidgets {
     let pill_row = Box::new(Orientation::Horizontal, 4);
     pill_row.set_halign(Align::Center);
     pill_row.set_valign(Align::Center);
+    pill_row.set_size_request(-1, 25);
     pill_row.append(&content_stack);
     pill_row.append(&rec_pill_box);
     pill_row.append(&drop_badge_btn);

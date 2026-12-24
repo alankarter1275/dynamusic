@@ -524,26 +524,25 @@ entry.save-entry:focus {
 /* --- DROP TRAY (M1) --- */
 
 button.drop-badge {
-    background: alpha(@accent, 0.18);
+    background: alpha(@accent, 0.16);
     color: @accent;
-    border: 1px solid alpha(@accent, 0.35);
+    border: none;
     box-shadow: none;
     border-radius: 999px;
     min-width: 0px;
     min-height: 0px;
     padding: 0px 6px;
-    margin: 0px 0px 0px 2px;
+    margin: 0px;
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 11px;
     font-weight: bold;
 }
 button.drop-badge:hover {
-    background: alpha(@accent, 0.3);
+    background: alpha(@accent, 0.28);
     color: @fg_main;
 }
 button.drop-badge.drop-warn {
-    background: alpha(@danger, 0.25);
-    border-color: alpha(@danger, 0.6);
+    background: alpha(@danger, 0.24);
     color: @danger;
 }
 
@@ -692,7 +691,8 @@ button.drop-badge.drop-warn {
 /* --- ACTION CENTER & RECORDING INDICATOR (M2) --- */
 
 .rec-pill {
-    padding: 0px 2px;
+    padding: 0px;
+    margin: 0px;
 }
 
 .rec-timer-label {
@@ -700,7 +700,8 @@ button.drop-badge.drop-warn {
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 11px;
     font-weight: bold;
-    padding: 0px 4px 0px 2px;
+    padding: 0px 3px 0px 0px;
+    margin: 0px;
 }
 .rec-timer-label.paused {
     color: @accent;
@@ -712,12 +713,12 @@ button.rec-pill-btn {
     border: none;
     box-shadow: none;
     border-radius: 999px;
-    min-width: 18px;
-    min-height: 18px;
-    padding: 0px 4px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px 5px;
     margin: 0px;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
-    font-size: 11px;
+    font-size: 10px;
 }
 button.rec-pill-btn:hover {
     background: alpha(@accent, 0.25);
