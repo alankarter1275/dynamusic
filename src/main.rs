@@ -319,6 +319,9 @@ struct RuntimeCtx {
     drop_tray: Rc<drop_tray::DropTrayPanel>,
     action_center: Rc<action_center::ActionCenterPanel>,
     coffee: Rc<RefCell<system::CoffeeInhibitor>>,
+    coffee_duration_preset: Rc<Cell<Option<u64>>>,
+    coffee_remaining_secs: Rc<Cell<Option<u64>>>,
+    coffee_timer_gen: Rc<Cell<u64>>,
     dnd_enabled: Rc<Cell<bool>>,
     rec_active: Rc<Cell<bool>>,
     rec_secs: Rc<Cell<u64>>,
@@ -369,31 +372,81 @@ fn ensure_recording_timer(ctx: &RuntimeCtx) {
     });
 }
 
-fn set_coffee_state(ctx: &RuntimeCtx, enable: bool) -> Result<bool, String> {
+fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Result<bool, String> {
     let active = ctx.coffee.borrow_mut().set_enabled(enable)?;
-    ctx.action_center.set_coffee_ui(active);
-    ctx.widgets.toast.show(
-        if active {
-            "Coffee mode enabled"
-        } else {
-            "Coffee mode disabled"
-        },
-        false,
-    );
+    let tok = ctx.coffee_timer_gen.get().wrapping_add(1);
+    ctx.coffee_timer_gen.set(tok);
+
+    if active {
+        ctx.coffee_duration_preset.set(duration);
+        ctx.coffee_remaining_secs.set(duration);
+        ctx.action_center.set_coffee_ui(true, duration, duration);
+        if let Some(secs) = duration {
+            let c = ctx.clone();
+            glib::timeout_add_local(Duration::from_secs(1), move || {
+                if c.coffee_timer_gen.get() != tok {
+                    return glib::ControlFlow::Break;
+                }
+                let next = c
+                    .coffee_remaining_secs
+                    .get()
+                    .unwrap_or(0)
+                    .saturating_sub(1);
+                if next == 0 {
+                    c.coffee_timer_gen.set(c.coffee_timer_gen.get().wrapping_add(1));
+                    let _ = c.coffee.borrow_mut().set_enabled(false);
+                    c.coffee_remaining_secs.set(None);
+                    c.action_center.set_coffee_ui(false, None, None);
+                    c.widgets.toast.show("Coffee mode ended", false);
+                    return glib::ControlFlow::Break;
+                }
+                c.coffee_remaining_secs.set(Some(next));
+                c.action_center
+                    .set_coffee_ui(true, Some(next), c.coffee_duration_preset.get());
+                glib::ControlFlow::Continue
+            });
+        }
+        ctx.widgets.toast.show(
+            &match duration {
+                Some(s) => format!("Coffee mode on ({}m)", s / 60),
+                None => "Coffee mode enabled".to_string(),
+            },
+            false,
+        );
+    } else {
+        ctx.coffee_remaining_secs.set(None);
+        ctx.action_center.set_coffee_ui(false, None, None);
+        ctx.widgets.toast.show("Coffee mode disabled", false);
+    }
     Ok(active)
 }
 
 fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
     ctx.dnd_enabled.set(enable);
     ctx.action_center.set_dnd_ui(enable);
-    ctx.widgets.toast.show(
-        if enable {
-            "Do Not Disturb enabled"
+    let toast = ctx.widgets.toast.clone();
+    let ac = ctx.action_center.clone();
+    let dnd_ref = ctx.dnd_enabled.clone();
+    let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(system::set_dunst_paused(enable));
+    });
+    glib::spawn_future_local(async move {
+        if let Ok(Err(err)) = rx.recv().await {
+            dnd_ref.set(!enable);
+            ac.set_dnd_ui(!enable);
+            toast.show(&err, true);
         } else {
-            "Do Not Disturb disabled"
-        },
-        false,
-    );
+            toast.show(
+                if enable {
+                    "Do Not Disturb enabled"
+                } else {
+                    "Do Not Disturb disabled"
+                },
+                false,
+            );
+        }
+    });
 }
 
 fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<(), String> {
@@ -744,7 +797,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
         IpcCommand::Coffee { action } => {
             let curr = ctx.coffee.borrow_mut().is_enabled();
             let target = apply_toggle_action(curr, action);
-            match set_coffee_state(ctx, target) {
+            match set_coffee_state(ctx, target, None) {
                 Ok(active) => IpcResponse {
                     ok: true,
                     message: Some(if active { "coffee on" } else { "coffee off" }.to_string()),
@@ -994,6 +1047,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     ));
 
     let coffee = Rc::new(RefCell::new(system::CoffeeInhibitor::new()));
+    let coffee_duration_preset: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
+    let coffee_remaining_secs: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
+    let coffee_timer_gen = Rc::new(Cell::new(0_u64));
     let dnd_enabled = Rc::new(Cell::new(false));
     let rec_active = Rc::new(Cell::new(false));
     let rec_secs = Rc::new(Cell::new(0_u64));
@@ -1032,6 +1088,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     let coffee_for_shutdown = coffee.clone();
     let rec_trigger_slot: Rc<RefCell<Option<Rc<dyn Fn(RecordMode, bool)>>>> =
         Rc::new(RefCell::new(None));
+    let coffee_state_slot: Rc<RefCell<Option<Rc<dyn Fn(bool, Option<u64>)>>>> =
+        Rc::new(RefCell::new(None));
+    let dnd_state_slot: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>> = Rc::new(RefCell::new(None));
 
     let action_center = {
         let toast_ref = widgets.toast.clone();
@@ -1042,41 +1101,23 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let on_close: Rc<dyn Fn()> = Rc::new(move || {
             wc_close.close();
         });
-        let coffee_ref = coffee.clone();
-        let toast_coffee = widgets.toast.clone();
-        let ac_coffee_slot: Rc<RefCell<Option<action_center::ActionCenterPanel>>> =
-            Rc::new(RefCell::new(None));
-        let ac_coffee_cb = ac_coffee_slot.clone();
+        let slot_coffee = coffee_state_slot.clone();
         let on_toggle_coffee: Rc<dyn Fn(bool)> = Rc::new(move |enable| {
-            match coffee_ref.borrow_mut().set_enabled(enable) {
-                Ok(active) => toast_coffee.show(
-                    if active {
-                        "Coffee mode enabled"
-                    } else {
-                        "Coffee mode disabled"
-                    },
-                    false,
-                ),
-                Err(err) => {
-                    if let Some(ac) = ac_coffee_cb.borrow().as_ref() {
-                        ac.set_coffee_ui(false);
-                    }
-                    toast_coffee.show(&err, true);
-                }
+            if let Some(cb) = slot_coffee.borrow().as_ref() {
+                cb(enable, None);
             }
         });
-        let dnd_ref = dnd_enabled.clone();
-        let toast_dnd = widgets.toast.clone();
+        let slot_dur = coffee_state_slot.clone();
+        let on_coffee_duration: Rc<dyn Fn(Option<u64>)> = Rc::new(move |dur| {
+            if let Some(cb) = slot_dur.borrow().as_ref() {
+                cb(true, dur);
+            }
+        });
+        let slot_dnd = dnd_state_slot.clone();
         let on_toggle_dnd: Rc<dyn Fn(bool)> = Rc::new(move |enable| {
-            dnd_ref.set(enable);
-            toast_dnd.show(
-                if enable {
-                    "Do Not Disturb enabled"
-                } else {
-                    "Do Not Disturb disabled"
-                },
-                false,
-            );
+            if let Some(cb) = slot_dnd.borrow().as_ref() {
+                cb(enable);
+            }
         });
         let slot_rec = rec_trigger_slot.clone();
         let on_record: Rc<dyn Fn(RecordMode, bool)> = Rc::new(move |mode, audio| {
@@ -1084,16 +1125,15 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 cb(mode, audio);
             }
         });
-        let panel = action_center::ActionCenterPanel::new(
+        Rc::new(action_center::ActionCenterPanel::new(
             cfg.commands.clone(),
             on_toast,
             on_close,
             on_toggle_coffee,
+            on_coffee_duration,
             on_toggle_dnd,
             on_record,
-        );
-        *ac_coffee_slot.borrow_mut() = Some(panel.clone());
-        Rc::new(panel)
+        ))
     };
     widgets
         .room_stack
@@ -1109,6 +1149,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         drop_tray: drop_tray.clone(),
         action_center: action_center.clone(),
         coffee: coffee.clone(),
+        coffee_duration_preset: coffee_duration_preset.clone(),
+        coffee_remaining_secs: coffee_remaining_secs.clone(),
+        coffee_timer_gen: coffee_timer_gen.clone(),
         dnd_enabled: dnd_enabled.clone(),
         rec_active: rec_active.clone(),
         rec_secs: rec_secs.clone(),
@@ -1124,7 +1167,22 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         event_tx: event_tx.clone(),
     };
 
-    // Bind Action Center recording callback and shutdown cleanup.
+    // Bind Action Center recording, coffee, and DND callbacks + shutdown cleanup.
+    {
+        let ctx_coffee = ctx.clone();
+        *coffee_state_slot.borrow_mut() = Some(Rc::new(move |enable, dur| {
+            if let Err(err) = set_coffee_state(&ctx_coffee, enable, dur) {
+                ctx_coffee.action_center.set_coffee_ui(false, None, None);
+                ctx_coffee.widgets.toast.show(&err, true);
+            }
+        }));
+    }
+    {
+        let ctx_dnd = ctx.clone();
+        *dnd_state_slot.borrow_mut() = Some(Rc::new(move |enable| {
+            set_dnd_state(&ctx_dnd, enable);
+        }));
+    }
     {
         let ctx_rec = ctx.clone();
         *rec_trigger_slot.borrow_mut() = Some(Rc::new(move |mode, audio| {

@@ -27,6 +27,8 @@ pub struct ActionCenterPanel {
     wifi_btn: ToggleButton,
     bt_btn: ToggleButton,
     coffee_btn: ToggleButton,
+    coffee_timer_row: GtkBox,
+    coffee_dur_btns: Vec<(Option<u64>, Button)>,
     dnd_btn: ToggleButton,
     btn_perf: Button,
     btn_bal: Button,
@@ -47,6 +49,7 @@ impl ActionCenterPanel {
         on_toast: Rc<dyn Fn(&str, bool)>,
         on_close: Rc<dyn Fn()>,
         on_toggle_coffee: Rc<dyn Fn(bool)>,
+        on_coffee_duration: Rc<dyn Fn(Option<u64>)>,
         on_toggle_dnd: Rc<dyn Fn(bool)>,
         on_record: Rc<dyn Fn(RecordMode, bool)>,
     ) -> Self {
@@ -173,6 +176,40 @@ impl ActionCenterPanel {
         toggles_grid.attach(&dnd_btn, 1, 1, 1, 1);
         container.append(&toggles_grid);
 
+        // --- COFFEE TIMER PRESETS (shown while Coffee Mode is active) ---
+        let coffee_timer_row = GtkBox::new(Orientation::Horizontal, 6);
+        coffee_timer_row.add_css_class("ac-card");
+        coffee_timer_row.set_visible(false);
+
+        let coffee_timer_label = Label::new(Some("Timer"));
+        coffee_timer_label.add_css_class("ac-section-label");
+        coffee_timer_label.set_margin_end(4);
+        coffee_timer_row.append(&coffee_timer_label);
+
+        let mut coffee_dur_btns = Vec::new();
+        for (label, secs) in [
+            ("5m", Some(5 * 60_u64)),
+            ("15m", Some(15 * 60)),
+            ("30m", Some(30 * 60)),
+            ("1h", Some(60 * 60)),
+            ("∞", None),
+        ] {
+            let btn = Button::with_label(label);
+            btn.add_css_class("ac-seg-btn");
+            btn.set_hexpand(true);
+            btn.set_can_focus(false);
+            if secs.is_none() {
+                btn.add_css_class("active");
+            }
+            let on_dur = on_coffee_duration.clone();
+            btn.connect_clicked(move |_| {
+                on_dur(secs);
+            });
+            coffee_timer_row.append(&btn);
+            coffee_dur_btns.push((secs, btn));
+        }
+        container.append(&coffee_timer_row);
+
         // --- POWER PROFILE (TLP 1.11) ---
         let profile_row = GtkBox::new(Orientation::Horizontal, 6);
         profile_row.add_css_class("ac-card");
@@ -296,6 +333,8 @@ impl ActionCenterPanel {
             wifi_btn,
             bt_btn,
             coffee_btn,
+            coffee_timer_row,
+            coffee_dur_btns,
             dnd_btn,
             btn_perf,
             btn_bal,
@@ -637,6 +676,10 @@ impl ActionCenterPanel {
             "󰂲  Bluetooth Off"
         });
 
+        if let Some(paused) = snap.dnd_paused {
+            self.dnd_btn.set_active(paused);
+        }
+
         self.highlight_profile(snap.power_profile);
         if let Some(cb) = self.on_recording_detected.borrow().clone() {
             cb(snap.recording, snap.recording_secs);
@@ -647,9 +690,28 @@ impl ActionCenterPanel {
         self.suppress_signals.set(false);
     }
 
-    pub fn set_coffee_ui(&self, enabled: bool) {
+    pub fn set_coffee_ui(&self, enabled: bool, remaining_secs: Option<u64>, selected: Option<u64>) {
         self.suppress_signals.set(true);
         self.coffee_btn.set_active(enabled);
+        self.coffee_timer_row.set_visible(enabled);
+        if enabled {
+            match remaining_secs {
+                Some(secs) => self.coffee_btn.set_label(&format!(
+                    "󰅶  Coffee · {}",
+                    system::format_elapsed_mm_ss(secs)
+                )),
+                None => self.coffee_btn.set_label("󰅶  Coffee · ∞"),
+            }
+            for (preset, btn) in &self.coffee_dur_btns {
+                if *preset == selected {
+                    btn.add_css_class("active");
+                } else {
+                    btn.remove_css_class("active");
+                }
+            }
+        } else {
+            self.coffee_btn.set_label("󰅶  Coffee Mode");
+        }
         self.suppress_signals.set(false);
     }
 

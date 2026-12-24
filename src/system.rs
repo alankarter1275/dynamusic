@@ -53,6 +53,7 @@ pub struct SystemSnapshot {
     pub power_profile: PowerProfile,
     pub wifi: RadioState,
     pub bt: RadioState,
+    pub dnd_paused: Option<bool>,
     pub recording: bool,
     pub recording_secs: u64,
 }
@@ -309,6 +310,11 @@ pub fn probe_snapshot() -> SystemSnapshot {
         .as_deref()
         .map(parse_bluetoothctl)
         .unwrap_or_default();
+    let dnd_paused = run_capture("dunstctl", &["is-paused"]).and_then(|out| match out.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    });
     let (recording, recording_secs) = check_recording_detail();
 
     SystemSnapshot {
@@ -318,6 +324,7 @@ pub fn probe_snapshot() -> SystemSnapshot {
         power_profile,
         wifi,
         bt,
+        dnd_paused,
         recording,
         recording_secs,
     }
@@ -454,6 +461,22 @@ pub fn set_power_profile(profile: PowerProfile) -> Result<PowerProfile, String> 
         .status();
 
     Ok(profile)
+}
+
+pub fn set_dunst_paused(paused: bool) -> Result<(), String> {
+    let val = if paused { "true" } else { "false" };
+    let status = Command::new("dunstctl")
+        .args(["set-paused", val])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("dunstctl failed: {err}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Failed to update Do Not Disturb".to_string())
+    }
 }
 
 pub fn run_recording_script(mode: RecordMode, audio: bool) -> Result<Child, String> {
