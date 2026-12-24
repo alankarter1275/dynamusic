@@ -920,6 +920,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let wc = win_ctrl.clone();
         let qp = q_panel.clone();
         let snap_ref = latest_snap.clone();
+        let dt_open = drop_tray.clone();
         open_gesture.connect_pressed(move |gesture, _, x, y| {
             if wc.is_expanded() {
                 return;
@@ -932,8 +933,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 }
             }
             gesture.set_state(gtk4::EventSequenceState::Claimed);
-            prepare_music_page(&w, &st, &wc, &qp, &snap_ref);
-            wc.open_room(Room::Music);
+            if dt_open.count() > 0 {
+                wc.open_room(Room::DropTray);
+            } else {
+                prepare_music_page(&w, &st, &wc, &qp, &snap_ref);
+                wc.open_room(Room::Music);
+            }
         });
         widgets.morph_box.add_controller(open_gesture);
     }

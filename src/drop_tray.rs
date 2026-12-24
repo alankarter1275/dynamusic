@@ -388,10 +388,12 @@ impl DropTrayPanel {
         scroll.set_max_content_height(220);
         scroll.set_vexpand(true);
         scroll.set_hexpand(true);
+        scroll.set_can_focus(false);
         scroll.add_css_class("drop-scroll");
 
         let list_box = ListBox::new();
         list_box.set_selection_mode(SelectionMode::None);
+        list_box.set_can_focus(false);
         list_box.add_css_class("drop-list");
         scroll.set_child(Some(&list_box));
 
@@ -583,6 +585,7 @@ impl DropTrayPanel {
         let row = ListBoxRow::new();
         row.add_css_class("drop-row");
         row.set_activatable(false);
+        row.set_focusable(false);
 
         let hbox = GtkBox::new(Orientation::Horizontal, 10);
         hbox.set_margin_start(8);
