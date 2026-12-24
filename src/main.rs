@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod config;
+mod drop_tray;
 mod ipc;
 mod mpd_client;
 mod player_view;
