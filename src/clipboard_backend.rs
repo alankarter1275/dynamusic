@@ -210,16 +210,30 @@ pub fn list_items(paths: &ClipPaths, kind: ClipKind, source: ClipSource) -> Vec<
                 .collect();
             entries.sort_by(|a, b| b.0.cmp(&a.0));
 
+            let times: Vec<SystemTime> = entries.iter().map(|(t, _, _)| *t).collect();
+            let formatted_times = if kind == ClipKind::Image {
+                format_timestamps_batch(&times)
+            } else {
+                Vec::new()
+            };
+
             entries
                 .into_iter()
-                .filter_map(|(_, path, size)| {
+                .enumerate()
+                .filter_map(|(idx, (_, path, size))| {
                     let fname = path.file_name()?.to_str()?.to_string();
                     let (title, meta) = match kind {
-                        ClipKind::Text => {
-                            let content = fs::read_to_string(&path).unwrap_or_default();
-                            (first_non_empty_line(&content), format_bytes_short(size))
+                        ClipKind::Text => (first_non_empty_line(&fs::read_to_string(&path).unwrap_or_default()), String::new()),
+                        ClipKind::Image => {
+                            let sz = format_bytes_short(size);
+                            let ts = formatted_times.get(idx).map(|s| s.as_str()).unwrap_or("");
+                            let meta = if ts.is_empty() {
+                                sz
+                            } else {
+                                format!("{sz}  ·  {ts}")
+                            };
+                            ("PNG".to_string(), meta)
                         }
-                        ClipKind::Image => ("PNG".to_string(), format_bytes_short(size)),
                     };
                     Some(ClipItem {
                         id: fname,
@@ -480,6 +494,41 @@ pub fn wipe_history(paths: &ClipPaths, kind: ClipKind) -> Result<(), String> {
     } else {
         Err("Failed to wipe history".to_string())
     }
+}
+
+fn format_timestamps_batch(times: &[SystemTime]) -> Vec<String> {
+    if times.is_empty() {
+        return Vec::new();
+    }
+    let mut input = String::new();
+    for t in times {
+        let secs = t
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        input.push('@');
+        input.push_str(&secs.to_string());
+        input.push('\n');
+    }
+    let Ok(mut child) = Command::new("date")
+        .args(["-f", "-", "+%d %b %H:%M"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return vec![String::new(); times.len()];
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let Ok(out) = child.wait_with_output() else {
+        return vec![String::new(); times.len()];
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
+    lines.resize(times.len(), String::new());
+    lines
 }
 
 fn timestamp_now() -> String {

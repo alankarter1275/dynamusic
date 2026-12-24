@@ -35,6 +35,7 @@ pub struct ClipboardPanel {
     list_gen: Rc<Cell<u64>>,
     suppress_toggles: Rc<Cell<bool>>,
 
+    main_stack: Stack,
     btn_text: ToggleButton,
     btn_image: ToggleButton,
     btn_history: ToggleButton,
@@ -81,6 +82,10 @@ impl ClipboardPanel {
         container.add_css_class("clipboard-panel");
         container.set_hexpand(true);
         container.set_vexpand(true);
+
+        let browse_box = GtkBox::new(Orientation::Vertical, 6);
+        browse_box.set_hexpand(true);
+        browse_box.set_vexpand(true);
 
         // Minimal 1-line header
         let header = GtkBox::new(Orientation::Horizontal, 6);
@@ -221,7 +226,6 @@ impl ClipboardPanel {
 
         preview_stack.add_named(&preview_empty, Some("empty"));
         preview_stack.add_named(&text_scroll, Some("text"));
-        preview_stack.add_named(&editor_box, Some("edit"));
         preview_stack.add_named(&pic_box, Some("image"));
         preview_stack.set_visible_child_name("empty");
 
@@ -247,17 +251,28 @@ impl ClipboardPanel {
         confirm_bar.append(&btn_confirm_no);
         confirm_bar.append(&btn_confirm_yes);
 
-        // Ultra-quiet 1-line shortcut footer (toggle full hints with `?`)
-        let status_bar = Label::new(Some("↵ copy  ·  Tab pinned  ·  Alt+E edit  ·  ? shortcuts"));
+        // Hidden by default — only appears when `?` is pressed.
+        let status_bar = Label::new(Some(""));
         status_bar.add_css_class("clip-status-bar");
         status_bar.set_halign(Align::Start);
         status_bar.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        status_bar.set_visible(false);
 
-        container.append(&header);
-        container.append(&search_entry);
-        container.append(&paned);
-        container.append(&confirm_bar);
-        container.append(&status_bar);
+        browse_box.append(&header);
+        browse_box.append(&search_entry);
+        browse_box.append(&paned);
+        browse_box.append(&confirm_bar);
+        browse_box.append(&status_bar);
+
+        // Top-level stack flips straight to full-focus editor (hides header, search, and list)
+        let main_stack = Stack::new();
+        main_stack.set_hexpand(true);
+        main_stack.set_vexpand(true);
+        main_stack.add_named(&browse_box, Some("browse"));
+        main_stack.add_named(&editor_box, Some("editor"));
+        main_stack.set_visible_child_name("browse");
+
+        container.append(&main_stack);
 
         let panel = Self {
             container,
@@ -276,6 +291,7 @@ impl ClipboardPanel {
             preview_gen,
             list_gen,
             suppress_toggles,
+            main_stack,
             btn_text,
             btn_image,
             btn_history,
@@ -474,14 +490,6 @@ impl ClipboardPanel {
             self.toggle_source();
             return true;
         }
-        if keyval == Key::Down {
-            self.move_selection(1);
-            return true;
-        }
-        if keyval == Key::Up {
-            self.move_selection(-1);
-            return true;
-        }
         if alt && keyval == Key::Down {
             self.toggle_current_multi_select();
             self.move_selection(1);
@@ -489,6 +497,14 @@ impl ClipboardPanel {
         }
         if alt && keyval == Key::Up {
             self.toggle_current_multi_select();
+            self.move_selection(-1);
+            return true;
+        }
+        if keyval == Key::Down {
+            self.move_selection(1);
+            return true;
+        }
+        if keyval == Key::Up {
             self.move_selection(-1);
             return true;
         }
@@ -649,6 +665,7 @@ impl ClipboardPanel {
         self.editor_view.buffer().set_text("");
         self.preview_empty.set_text("Select an item");
         self.preview_stack.set_visible_child_name("empty");
+        self.main_stack.set_visible_child_name("browse");
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
         }
@@ -718,6 +735,7 @@ impl ClipboardPanel {
         } else {
             "↵ copy  ·  Tab pinned  ·  Alt+E edit  ·  Alt+P pin  ·  Alt+D del  ·  ? keys"
         };
+        self.status_bar.set_visible(self.help_visible.get());
         self.status_bar.set_label(text);
     }
 
@@ -881,15 +899,25 @@ impl ClipboardPanel {
             return;
         };
         let vadj = self.list_scroll.vadjustment();
-        let alloc = row.allocation();
-        let row_top = alloc.y() as f64;
-        let row_bot = row_top + alloc.height() as f64;
+        let page = vadj.page_size();
+        if page <= 1.0 {
+            return;
+        }
+        let Some(bounds) = row.compute_bounds(&self.list_box) else {
+            return;
+        };
+        let row_top = bounds.y() as f64;
+        let row_h = (bounds.height() as f64).max(24.0);
+        let row_bot = row_top + row_h;
+        let margin = (row_h * 3.0).min((page - row_h).max(0.0) / 2.0);
         let view_top = vadj.value();
-        let view_bot = view_top + vadj.page_size();
-        if row_top < view_top {
-            vadj.set_value(row_top);
-        } else if row_bot > view_bot {
-            vadj.set_value((row_bot - vadj.page_size()).max(0.0));
+        let view_bot = view_top + page;
+        let max_val = (vadj.upper() - page).max(0.0);
+
+        if row_top - margin < view_top {
+            vadj.set_value((row_top - margin).clamp(0.0, max_val));
+        } else if row_bot + margin > view_bot {
+            vadj.set_value((row_bot + margin - page).clamp(0.0, max_val));
         }
     }
 
@@ -1188,7 +1216,7 @@ impl ClipboardPanel {
                 p.editor_view.buffer().set_text(&text);
                 *p.editing_item.borrow_mut() = Some(item);
                 p.is_editing.set(true);
-                p.preview_stack.set_visible_child_name("edit");
+                p.main_stack.set_visible_child_name("editor");
                 p.editor_view.grab_focus();
             }
         });
@@ -1198,7 +1226,7 @@ impl ClipboardPanel {
         self.is_editing.set(false);
         *self.editing_item.borrow_mut() = None;
         self.editor_view.buffer().set_text("");
-        self.preview_stack.set_visible_child_name("text");
+        self.main_stack.set_visible_child_name("browse");
         if self.kind.get() == ClipKind::Text {
             self.search_entry.grab_focus();
         } else {
@@ -1221,6 +1249,7 @@ impl ClipboardPanel {
                 Ok(msg) => {
                     p.is_editing.set(false);
                     p.editor_view.buffer().set_text("");
+                    p.main_stack.set_visible_child_name("browse");
                     (p.on_toast)(&msg, false);
                     p.reload();
                     p.search_entry.grab_focus();
