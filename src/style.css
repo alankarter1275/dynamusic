@@ -8,14 +8,33 @@ window.background {
     background-color: transparent;
 }
 
-@define-color bg_base #282c34;
-@define-color bg_surface #21252b;
-@define-color accent #61afef;
-@define-color ok #98c379;
-@define-color danger #e06c75;
-@define-color fg_main #ffffff;
-@define-color fg_muted #abb2bf;
-@define-color fg_dim #5c6370;
+/* Exact colour tokens from design/DESIGN.md (default teal / Ariadne theme) */
+@define-color island #0B100E;
+@define-color surface #1A211E;
+@define-color surface_high #252B29;
+@define-color control #303634;
+@define-color accent #5EDBB8;
+@define-color on_accent #00382B;
+@define-color accent_text #A0F2DA;
+@define-color selected #1F3A33;
+@define-color text #DDE4E0;
+@define-color text_dim #BEC9C4;
+@define-color text_faint #6F7975;
+@define-color warm #F2B8A0;
+@define-color pin #FFD59A;
+@define-color danger #FFB4AB;
+@define-color danger_bg #93000A;
+@define-color danger_fg #FFDAD6;
+
+/* Legacy aliases while remaining rooms migrate in Stages 3-5 */
+@define-color bg_base @island;
+@define-color bg_surface @surface;
+@define-color bg_elevated @surface_high;
+@define-color border_color @control;
+@define-color ok @accent;
+@define-color fg_main @text;
+@define-color fg_muted @text_dim;
+@define-color fg_dim @text_faint;
 
 /* Keep mouse clicks ring-free while preserving visible keyboard focus cues */
 *:focus {
@@ -29,12 +48,14 @@ entry:focus-visible {
 }
 
 #morph_box {
-    background-color: @bg_base;
-    border: 1px solid @bg_surface;
-    border-radius: 50px;
+    background-color: @island;
+    border: none;
+    border-radius: 22px;
     padding: 0px;
     margin-top: 8px;
-    min-width: 42px;
+    min-width: 44px;
+    min-height: 44px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 
     transition: min-width 260ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
                 min-height 260ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
@@ -44,16 +65,12 @@ entry:focus-visible {
 }
 
 #morph_box.music-playing {
-    min-width: 180px;
-    padding-top: 0px;
-    padding-bottom: 0px;
-    padding-left: 12px;
-    padding-right: 12px;
+    min-width: 44px;
+    padding: 0px;
 }
 
 #morph_box.has-drop {
-    padding-left: 10px;
-    padding-right: 4px;
+    padding: 0px;
 }
 
 #morph_box.expanded.has-drop {
@@ -63,18 +80,171 @@ entry:focus-visible {
 #morph_box.expanded {
     min-width: 530px;
     min-height: 430px;
-    border-radius: 15px;
+    border-radius: 36px;
     padding: 0px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
 }
 
 #morph_box.expanded.floating-mode {
-    min-width: 380px;
+    min-width: 430px;
     min-height: 260px;
+    border-radius: 36px;
 }
 
 #morph_box.expanded.clipboard-mode {
     min-width: 720px;
     min-height: 440px;
+    border-radius: 36px;
+}
+
+/* --- ISLAND V2 SINGLE 44PX PILL --- */
+
+.island-pill-stack {
+    background: transparent;
+    padding: 0px;
+}
+
+.island-pill-row {
+    padding: 0px 18px;
+    min-height: 44px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 14px;
+    color: @text;
+}
+
+.island-ws-box {
+    padding: 0px;
+}
+
+button.island-ws-dot {
+    background-color: @text_faint;
+    border: none;
+    box-shadow: none;
+    border-radius: 4px;
+    min-width: 8px;
+    min-height: 8px;
+    padding: 0px;
+    margin: 0px;
+    transition: min-width 180ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
+                background-color 180ms ease;
+}
+button.island-ws-dot:hover {
+    background-color: @text_dim;
+}
+button.island-ws-dot.focused {
+    background-color: @accent;
+    min-width: 18px;
+    min-height: 8px;
+}
+button.island-ws-dot.urgent {
+    background-color: @danger;
+}
+
+.island-clock {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    padding: 0px;
+}
+
+.island-music-chip {
+    background-color: @surface;
+    border-radius: 18px;
+    padding: 0px 12px 0px 3px;
+    min-height: 36px;
+}
+
+.island-music-art {
+    background-color: @warm;
+    border-radius: 15px;
+    min-width: 30px;
+    min-height: 30px;
+}
+
+.island-music-title {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.island-wifi-icon {
+    color: @text;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 15px;
+}
+
+.island-battery-pct {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.island-rec-dot {
+    background-color: @danger;
+    border-radius: 5px;
+    min-width: 10px;
+    min-height: 10px;
+}
+
+.island-rec-word {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.island-rec-time {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.island-timer-word {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.island-timer-time {
+    color: @accent;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.island-osd-icon {
+    color: @text;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 17px;
+}
+
+.island-osd-pct {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    min-width: 32px;
+}
+
+button.island-drop-badge {
+    background-color: alpha(@accent, 0.18);
+    color: @accent_text;
+    border: none;
+    box-shadow: none;
+    border-radius: 12px;
+    padding: 2px 8px;
+    min-height: 22px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+}
+button.island-drop-badge:hover {
+    background-color: alpha(@accent, 0.3);
 }
 
 /* --- THE MINI-PILL ANIMATIONS --- */

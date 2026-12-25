@@ -9,19 +9,18 @@ mod config;
 mod controls;
 mod drop_tray;
 mod ipc;
+mod island_pill;
 #[allow(dead_code)]
 mod launcher_backend;
 mod mpd_client;
 #[allow(dead_code)]
 mod notifications;
-#[allow(dead_code)]
 mod pill_data;
 mod player_view;
 mod queue;
 mod search;
 mod state;
 mod system;
-#[allow(dead_code)]
 mod theme;
 mod toast;
 mod ui;
@@ -287,30 +286,21 @@ fn sync_room_tabs_and_badge(
     let show_rec = recording && !expanded;
     let show_drop = drop_count > 0 && !expanded;
 
-    // Collapsed pill priority: Recording > Drop (when idle) > Music > Arch logo.
-    let hide_content_stack = !expanded && (show_rec || (show_drop && mpd_state == MpdState::Stopped));
-    widgets.content_stack.set_visible(!hide_content_stack);
-
-    if show_rec {
-        widgets.rec_timer_label.set_label(&format!(
-            "󰑊 {}",
-            system::format_elapsed_mm_ss(recording_secs)
-        ));
-    }
-    widgets.rec_pill_box.set_visible(show_rec);
-
-    if show_drop {
-        widgets.drop_badge_btn.set_label(&if mpd_state == MpdState::Stopped && !show_rec {
-            if drop_count == 1 {
-                "󰆏 1 file".to_string()
-            } else {
-                format!("󰆏 {drop_count} files")
-            }
-        } else {
-            format!("󰆏 {drop_count}")
-        });
-    }
-    widgets.drop_badge_btn.set_visible(show_drop);
+    // Island v2 single 44px pill replaces the legacy Arch / rec / drop widgets.
+    widgets.content_stack.set_visible(false);
+    widgets.rec_pill_box.set_visible(false);
+    widgets.drop_badge_btn.set_visible(false);
+    widgets.island_pill.stack.set_visible(!expanded);
+    widgets
+        .island_pill
+        .set_music(mpd_state == MpdState::Playing, &widgets.mini_title.text());
+    widgets.island_pill.set_drop_count(drop_count);
+    widgets.island_pill.sync_mode(
+        recording,
+        &system::format_elapsed_mm_ss(recording_secs),
+        false,
+        "00:00",
+    );
 
     if show_rec || show_drop {
         widgets.morph_box.add_css_class("has-drop");
@@ -1376,6 +1366,17 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
     }
     {
+        let wc = win_ctrl.clone();
+        widgets.island_pill.on_drop_click.connect_clicked(move |_| {
+            wc.open_room(Room::DropTray);
+        });
+    }
+    widgets.island_pill.set_on_switch_workspace(|name| {
+        std::thread::spawn(move || {
+            let _ = pill_data::switch_workspace(&name);
+        });
+    });
+    {
         let ctx_stop = ctx.clone();
         widgets.rec_pill_stop_btn.connect_clicked(move |_| {
             let _ = trigger_recording(&ctx_stop, RecordMode::Full, false);
@@ -1457,7 +1458,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let qp = q_panel.clone();
         let snap_ref = latest_snap.clone();
         let dt_open = drop_tray.clone();
-        let ra_open = rec_active.clone();
+        let ctx_pill_rec = ctx.clone();
         open_gesture.connect_pressed(move |gesture, _, x, y| {
             if wc.is_expanded() {
                 return;
@@ -1468,14 +1469,17 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         || picked.is_ancestor(&w.drop_badge_btn)
                         || picked == w.rec_pill_stop_btn
                         || picked.is_ancestor(&w.rec_pill_stop_btn)
+                        || picked == w.island_pill.on_drop_click
+                        || picked.is_ancestor(&w.island_pill.on_drop_click)
+                        || picked.has_css_class("island-ws-dot")
                     {
                         return;
                     }
                 }
             }
             gesture.set_state(gtk4::EventSequenceState::Claimed);
-            if ra_open.get() {
-                wc.open_room(Room::ActionCenter);
+            if ctx_pill_rec.rec_active.get() {
+                let _ = trigger_recording(&ctx_pill_rec, RecordMode::Full, false);
             } else if dt_open.count() > 0 {
                 wc.open_room(Room::DropTray);
             } else {
@@ -1577,6 +1581,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     {
         let toast = widgets.toast.clone();
         let pl = player.clone();
+        let pill_art = widgets.island_pill.clone();
         let gen_ref = track_generation.clone();
         glib::spawn_future_local(async move {
             while let Ok(ev) = event_rx.recv().await {
@@ -1590,11 +1595,112 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     } => {
                         if generation == gen_ref.load(Ordering::SeqCst) {
                             pl.set_album_art(texture.as_ref());
+                            let paintable = texture
+                                .as_ref()
+                                .map(|t| t.upcast_ref::<gtk4::gdk::Paintable>());
+                            pill_art.set_music_art(paintable);
                         }
                     }
                 }
             }
         });
+    }
+    // Live Island v2 clock (zero subprocesses, updates every 15s).
+    {
+        let pill_clk = widgets.island_pill.clone();
+        let update_clk = move || {
+            if let Ok(now) = glib::DateTime::now_local() {
+                if let Ok(s) = now.format("%H:%M") {
+                    pill_clk.set_clock(&s);
+                }
+            }
+            glib::ControlFlow::Continue
+        };
+        let _ = update_clk();
+        glib::timeout_add_seconds_local(15, update_clk);
+    }
+    // Live Island v2 Sway workspaces (event-driven — wakes only on switch).
+    {
+        let (ws_tx, ws_rx) = async_channel::bounded::<Vec<pill_data::WorkspaceInfo>>(8);
+        let pill_ws = widgets.island_pill.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(list) = ws_rx.recv().await {
+                pill_ws.set_workspaces(&list);
+            }
+        });
+        let _ = std::thread::Builder::new()
+            .name("dynamusic-sway-ws".to_string())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                use std::io::{BufRead, BufReader};
+                if let Ok(initial) = pill_data::list_workspaces() {
+                    let _ = ws_tx.send_blocking(initial);
+                }
+                loop {
+                    let Ok(mut child) = std::process::Command::new("swaymsg")
+                        .args(["-r", "-t", "subscribe", "-m", "[\"workspace\"]"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                    else {
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                        continue;
+                    };
+                    if let Some(stdout) = child.stdout.take() {
+                        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                            if !line.is_empty() {
+                                if let Ok(list) = pill_data::list_workspaces() {
+                                    if ws_tx.send_blocking(list).is_err() {
+                                        let _ = child.kill();
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let _ = child.wait();
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            });
+    }
+    // Gentle Island v2 battery + Wi-Fi connected status (every 30s).
+    {
+        let (stat_tx, stat_rx) =
+            async_channel::bounded::<(Option<pill_data::BatteryInfo>, bool)>(4);
+        let pill_stat = widgets.island_pill.clone();
+        glib::spawn_future_local(async move {
+            while let Ok((bat, wifi_on)) = stat_rx.recv().await {
+                pill_stat.set_battery(bat);
+                pill_stat.set_wifi_connected(wifi_on);
+            }
+        });
+        let _ = std::thread::Builder::new()
+            .name("dynamusic-pill-status".to_string())
+            .stack_size(256 * 1024)
+            .spawn(move || loop {
+                let bat = pill_data::read_battery();
+                let wifi_connected = std::process::Command::new("iwctl")
+                    .args(["station", "wlan0", "show"])
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| String::from_utf8(o.stdout).ok())
+                    .is_some_and(|out| {
+                        out.lines().any(|l| {
+                            let clean = system::strip_ansi(l);
+                            let low = clean.to_ascii_lowercase();
+                            low.contains("state") && low.contains("connected")
+                                && !low.contains("disconnected")
+                        })
+                    });
+                if stat_tx.send_blocking((bat, wifi_connected)).is_err() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            });
     }
     {
         let qp = q_panel.clone();

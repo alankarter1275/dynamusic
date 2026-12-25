@@ -430,6 +430,7 @@ pub fn attach(
     let time_elapsed = widgets.time_elapsed.clone();
     let playing_vis_area = widgets.playing_vis_area.clone();
     let paused_vis_area = widgets.paused_vis_area.clone();
+    let island_pill_eq = widgets.island_pill.clone();
     let volume_ring_area = widgets.volume_ring_area.clone();
     let last_sec = Rc::new(Cell::new(-1_i64));
     let targets_scratch = Rc::new(std::cell::RefCell::new(vec![RESTING_DOT_PX; num_bars]));
@@ -510,6 +511,13 @@ pub fn attach(
 
         if mpd_state == MpdState::Playing {
             playing_vis_area.queue_draw();
+            let norm: Vec<f64> = s_clock
+                .visualizer_current
+                .borrow()
+                .iter()
+                .map(|&v| ((v - RESTING_DOT_PX) / 16.0).clamp(0.2, 1.0))
+                .collect();
+            island_pill_eq.set_eq_bars(&norm);
         } else if mpd_state == MpdState::Paused && bars_changed {
             paused_vis_area.queue_draw();
         }

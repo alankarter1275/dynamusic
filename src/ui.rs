@@ -1,4 +1,5 @@
 use crate::config;
+use crate::island_pill::IslandPill;
 use crate::state::Room;
 use crate::toast::ToastBanner;
 use gtk4::gio;
@@ -32,6 +33,7 @@ pub struct AppWidgets {
     pub rec_pill_box: Box,
     pub rec_timer_label: Label,
     pub rec_pill_stop_btn: Button,
+    pub island_pill: IslandPill,
     pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
@@ -209,7 +211,7 @@ pub fn build(app: &Application) -> AppWidgets {
     morph_box.set_halign(Align::Center);
     morph_box.set_valign(Align::Start);
     morph_box.set_overflow(gtk4::Overflow::Hidden);
-    morph_box.set_size_request(-1, 25);
+    morph_box.set_size_request(-1, 44);
 
     let content_stack = Stack::new();
     content_stack.set_transition_type(StackTransitionType::None);
@@ -563,10 +565,16 @@ pub fn build(app: &Application) -> AppWidgets {
     rec_pill_box.append(&rec_timer_label);
     rec_pill_box.append(&rec_pill_stop_btn);
 
-    let pill_row = Box::new(Orientation::Horizontal, 4);
+    let island_pill = IslandPill::new();
+    content_stack.set_visible(false);
+    rec_pill_box.set_visible(false);
+    drop_badge_btn.set_visible(false);
+
+    let pill_row = Box::new(Orientation::Horizontal, 0);
     pill_row.set_halign(Align::Center);
     pill_row.set_valign(Align::Center);
-    pill_row.set_size_request(-1, 25);
+    pill_row.set_size_request(-1, 44);
+    pill_row.append(&island_pill.stack);
     pill_row.append(&content_stack);
     pill_row.append(&rec_pill_box);
     pill_row.append(&drop_badge_btn);
@@ -595,6 +603,7 @@ pub fn build(app: &Application) -> AppWidgets {
         rec_pill_box,
         rec_timer_label,
         rec_pill_stop_btn,
+        island_pill,
         room_stack,
         content_stack,
         view_stack,

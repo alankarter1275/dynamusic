@@ -377,7 +377,8 @@ impl WindowController {
                 ctrl.window.queue_allocate();
                 ctrl.window.set_visible(true);
                 ctrl.window.present();
-                if ctrl.state.transition.borrow_mut().finish_anim(token) {
+                let finished = ctrl.state.transition.borrow_mut().finish_anim(token);
+                if finished {
                     ctrl.notify_change();
                 }
             });
@@ -417,7 +418,8 @@ impl WindowController {
 
                 let ctrl_done = ctrl_idle.clone();
                 gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
-                    if ctrl_done.state.transition.borrow_mut().finish_anim(token) {
+                    let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
+                    if finished {
                         ctrl_done.notify_change();
                     }
                 });
@@ -431,7 +433,8 @@ impl WindowController {
             .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
         self.set_bg_close_enabled(false);
 
-        let token = match self.state.transition.borrow_mut().begin_close() {
+        let maybe_token = self.state.transition.borrow_mut().begin_close();
+        let token = match maybe_token {
             Some(token) => token,
             None => {
                 let (visible, is_animating) = {
