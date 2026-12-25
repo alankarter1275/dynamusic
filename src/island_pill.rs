@@ -39,18 +39,24 @@ pub struct IslandPill {
     battery_box: GtkBox,
     battery_bar: DrawingArea,
     battery_pct: Label,
+    battery_bolt: Label,
     drop_dot_btn: Button,
 
     rec_time_label: Label,
     timer_time_label: Label,
+    pub timer_dismiss_btn: Button,
 
     osd_icon: Label,
     osd_bar: DrawingArea,
     osd_pct_label: Label,
+    toast_icon: Label,
+    toast_text: Label,
+    toast_extra: Label,
 
     battery_state: Rc<Cell<u8>>,
     battery_charging: Rc<Cell<bool>>,
     osd_pct: Rc<Cell<u8>>,
+    osd_muted: Rc<Cell<bool>>,
     osd_gen: Rc<Cell<u64>>,
     eq_levels: Rc<RefCell<[f64; 3]>>,
 
@@ -183,8 +189,14 @@ impl IslandPill {
         battery_pct.add_css_class("island-battery-pct");
         battery_pct.set_valign(Align::Center);
 
+        let battery_bolt = Label::new(Some(""));
+        battery_bolt.add_css_class("island-battery-bolt");
+        battery_bolt.set_valign(Align::Center);
+        battery_bolt.set_visible(false);
+
         battery_box.append(&battery_bar);
         battery_box.append(&battery_pct);
+        battery_box.append(&battery_bolt);
 
         let drop_dot_btn = Button::with_label("󰆏 0");
         drop_dot_btn.add_css_class("island-drop-badge");
@@ -260,12 +272,14 @@ impl IslandPill {
         osd_icon.set_valign(Align::Center);
 
         let osd_pct = Rc::new(Cell::new(0_u8));
+        let osd_muted = Rc::new(Cell::new(false));
         let osd_bar = DrawingArea::new();
         osd_bar.set_content_width(150);
         osd_bar.set_content_height(8);
         osd_bar.set_valign(Align::Center);
         {
             let pct_r = osd_pct.clone();
+            let muted_r = osd_muted.clone();
             osd_bar.set_draw_func(move |_area, cr, w, h| {
                 let wf = w as f64;
                 let hf = h as f64;
@@ -273,12 +287,14 @@ impl IslandPill {
                 cr.set_source_rgb(0.188, 0.212, 0.204);
                 draw_round_rect(cr, 0.0, 0.0, wf, hf, 4.0);
                 let _ = cr.fill();
-                // Fill (#5EDBB8)
-                let fill_w = wf * (pct_r.get().min(100) as f64 / 100.0);
-                if fill_w > 0.0 {
-                    cr.set_source_rgb(0.369, 0.859, 0.722);
-                    draw_round_rect(cr, 0.0, 0.0, fill_w.max(8.0).min(wf), hf, 4.0);
-                    let _ = cr.fill();
+                // Fill (#5EDBB8) unless muted
+                if !muted_r.get() {
+                    let fill_w = wf * (pct_r.get().min(100) as f64 / 100.0);
+                    if fill_w > 0.0 {
+                        cr.set_source_rgb(0.369, 0.859, 0.722);
+                        draw_round_rect(cr, 0.0, 0.0, fill_w.max(8.0).min(wf), hf, 4.0);
+                        let _ = cr.fill();
+                    }
                 }
             });
         }
@@ -291,10 +307,59 @@ impl IslandPill {
         osd_row.append(&osd_bar);
         osd_row.append(&osd_pct_label);
 
+        // ------------------------------------------------------------------
+        // Page 5: TRANSIENT PILL TOAST (Mic muted, Copied, BT connected)
+        // ------------------------------------------------------------------
+        let toast_row = GtkBox::new(Orientation::Horizontal, 10);
+        toast_row.add_css_class("island-pill-row");
+        toast_row.set_halign(Align::Center);
+        toast_row.set_valign(Align::Center);
+        toast_row.set_size_request(-1, 44);
+
+        let toast_icon = Label::new(Some("󰄬"));
+        toast_icon.add_css_class("island-toast-icon");
+        toast_icon.set_valign(Align::Center);
+
+        let toast_text = Label::new(Some(""));
+        toast_text.add_css_class("island-toast-text");
+        toast_text.set_valign(Align::Center);
+
+        let toast_extra = Label::new(Some(""));
+        toast_extra.add_css_class("island-toast-extra");
+        toast_extra.set_valign(Align::Center);
+        toast_extra.set_visible(false);
+
+        toast_row.append(&toast_icon);
+        toast_row.append(&toast_text);
+        toast_row.append(&toast_extra);
+
+        // ------------------------------------------------------------------
+        // Page 6: TIMER FINISHED ("Time is up" + Dismiss)
+        // ------------------------------------------------------------------
+        let done_row = GtkBox::new(Orientation::Horizontal, 12);
+        done_row.add_css_class("island-pill-row");
+        done_row.set_halign(Align::Center);
+        done_row.set_valign(Align::Center);
+        done_row.set_size_request(-1, 44);
+
+        let done_lbl = Label::new(Some("Time is up"));
+        done_lbl.add_css_class("island-timer-time");
+        done_lbl.set_valign(Align::Center);
+
+        let timer_dismiss_btn = Button::with_label("Dismiss");
+        timer_dismiss_btn.add_css_class("iv2-pill-dismiss");
+        timer_dismiss_btn.set_can_focus(false);
+        timer_dismiss_btn.set_valign(Align::Center);
+
+        done_row.append(&done_lbl);
+        done_row.append(&timer_dismiss_btn);
+
         stack.add_named(&idle_row, Some("idle"));
         stack.add_named(&rec_row, Some("recording"));
         stack.add_named(&timer_row, Some("timer"));
         stack.add_named(&osd_row, Some("osd"));
+        stack.add_named(&toast_row, Some("toast"));
+        stack.add_named(&done_row, Some("timer_done"));
         stack.set_visible_child_name("idle");
 
         Self {
@@ -310,15 +375,21 @@ impl IslandPill {
             battery_box,
             battery_bar,
             battery_pct,
+            battery_bolt,
             drop_dot_btn: drop_dot_btn.clone(),
             rec_time_label,
             timer_time_label,
+            timer_dismiss_btn,
             osd_icon,
             osd_bar,
             osd_pct_label,
+            toast_icon,
+            toast_text,
+            toast_extra,
             battery_state,
             battery_charging,
             osd_pct,
+            osd_muted,
             osd_gen: Rc::new(Cell::new(0)),
             eq_levels,
             on_switch_ws: Rc::new(RefCell::new(None)),
@@ -341,9 +412,22 @@ impl IslandPill {
     pub fn set_battery(&self, info: Option<BatteryInfo>) {
         match info {
             Some(bat) => {
+                let plugged = bat.is_plugged_in();
+                let low = bat.capacity <= 15 && !plugged;
                 self.battery_state.set(bat.capacity);
-                self.battery_charging.set(bat.is_plugged_in());
+                self.battery_charging.set(plugged);
                 self.battery_pct.set_label(&format!("{}", bat.capacity));
+                self.battery_bolt.set_visible(plugged);
+                if low {
+                    self.battery_pct.add_css_class("low");
+                } else {
+                    self.battery_pct.remove_css_class("low");
+                }
+                if plugged {
+                    self.battery_pct.add_css_class("charging");
+                } else {
+                    self.battery_pct.remove_css_class("charging");
+                }
                 self.battery_bar.queue_draw();
                 self.battery_box.set_visible(true);
             }
@@ -423,7 +507,8 @@ impl IslandPill {
     }
 
     pub fn sync_mode(&self, recording: bool, rec_mm_ss: &str, timer_active: bool, timer_mm_ss: &str) {
-        if self.stack.visible_child_name().as_deref() == Some("osd") {
+        let cur = self.stack.visible_child_name();
+        if matches!(cur.as_deref(), Some("osd" | "toast" | "timer_done")) {
             return;
         }
         if recording {
@@ -437,11 +522,11 @@ impl IslandPill {
         }
     }
 
-    pub fn show_osd(&self, kind: OsdKind, pct: u8, restore: impl Fn(&IslandPill) + 'static) {
+    pub fn show_osd(&self, kind: OsdKind, pct: u8, muted: bool, restore: impl Fn(&IslandPill) + 'static) {
         let clamped = pct.min(100);
         let glyph = match kind {
             OsdKind::Volume => {
-                if clamped == 0 {
+                if muted || clamped == 0 {
                     "󰝟"
                 } else {
                     "󰕾"
@@ -451,14 +536,54 @@ impl IslandPill {
         };
         self.osd_icon.set_label(glyph);
         self.osd_pct.set(clamped);
-        self.osd_pct_label.set_label(&format!("{clamped}%"));
+        self.osd_muted.set(muted);
+        self.osd_pct_label.set_label(&if muted {
+            "Muted".to_string()
+        } else {
+            format!("{clamped}%")
+        });
         self.osd_bar.queue_draw();
         self.stack.set_visible_child_name("osd");
+        self.schedule_restore(1600, restore);
+    }
 
+    pub fn show_pill_toast(
+        &self,
+        icon: &str,
+        text: &str,
+        extra: Option<&str>,
+        is_danger: bool,
+        restore: impl Fn(&IslandPill) + 'static,
+    ) {
+        self.toast_icon.set_label(icon);
+        if is_danger {
+            self.toast_icon.add_css_class("danger");
+            self.toast_icon.remove_css_class("accent");
+        } else {
+            self.toast_icon.add_css_class("accent");
+            self.toast_icon.remove_css_class("danger");
+        }
+        self.toast_text.set_label(text);
+        if let Some(ex) = extra.filter(|s| !s.is_empty()) {
+            self.toast_extra.set_label(ex);
+            self.toast_extra.set_visible(true);
+        } else {
+            self.toast_extra.set_visible(false);
+        }
+        self.stack.set_visible_child_name("toast");
+        self.schedule_restore(1800, restore);
+    }
+
+    pub fn show_timer_finished(&self) {
+        self.osd_gen.set(self.osd_gen.get().wrapping_add(1));
+        self.stack.set_visible_child_name("timer_done");
+    }
+
+    fn schedule_restore(&self, ms: u64, restore: impl Fn(&IslandPill) + 'static) {
         let token = self.osd_gen.get().wrapping_add(1);
         self.osd_gen.set(token);
         let this = self.clone();
-        glib::timeout_add_local_once(Duration::from_millis(1600), move || {
+        glib::timeout_add_local_once(Duration::from_millis(ms), move || {
             if this.osd_gen.get() != token {
                 return;
             }

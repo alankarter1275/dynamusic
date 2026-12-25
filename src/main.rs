@@ -11,6 +11,8 @@ mod drop_tray;
 mod ipc;
 mod island_pill;
 #[allow(dead_code)]
+mod island_widgets;
+#[allow(dead_code)]
 mod launcher_backend;
 mod mpd_client;
 #[allow(dead_code)]
