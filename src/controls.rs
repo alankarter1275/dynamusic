@@ -631,7 +631,7 @@ pub fn parse_sway_outputs(json: &str) -> Result<Vec<DisplayOutput>, String> {
 }
 
 pub fn display_list_outputs() -> Result<Vec<DisplayOutput>, String> {
-    let json = run_capture("swaymsg", &["-t", "get_outputs"])?;
+    let json = run_capture("swaymsg", &["-r", "-t", "get_outputs"])?;
     parse_sway_outputs(&json)
 }
 

@@ -12,11 +12,15 @@ mod ipc;
 #[allow(dead_code)]
 mod launcher_backend;
 mod mpd_client;
+#[allow(dead_code)]
+mod pill_data;
 mod player_view;
 mod queue;
 mod search;
 mod state;
 mod system;
+#[allow(dead_code)]
+mod theme;
 mod toast;
 mod ui;
 mod visualizer;
