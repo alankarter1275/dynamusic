@@ -506,7 +506,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     // Exact DESIGN.md horizontal Media card (02-media.png):
     // 136px cover left + info/queue-btn/wavy-progress/controls right
-    let queue_btn = Button::with_label("≡");
+    let queue_btn = Button::with_label("\u{f03a}");
     queue_btn.set_css_classes(&["queue-circle-btn"]);
     queue_btn.set_can_focus(false);
     queue_btn.set_valign(Align::Start);

@@ -121,6 +121,42 @@ entry:focus-visible {
     border-radius: 36px;
 }
 
+#morph_box.expanded.calc-card-mode {
+    min-width: 430px;
+    min-height: 210px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.power-card-mode {
+    min-width: 460px;
+    min-height: 128px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.power-confirm-mode {
+    min-width: 430px;
+    min-height: 156px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.battery-card-mode {
+    min-width: 430px;
+    min-height: 188px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.timer-card-mode {
+    min-width: 430px;
+    min-height: 256px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.weather-card-mode {
+    min-width: 430px;
+    min-height: 230px;
+    border-radius: 36px;
+}
+
 #morph_box.expanded.music-card-mode {
     min-width: 460px;
     min-height: 184px;
@@ -799,6 +835,12 @@ button.island-drop-badge:hover {
 #main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
+#main_container.calc-card-mode { min-width: 430px; min-height: 210px; }
+#main_container.power-card-mode { min-width: 460px; min-height: 128px; }
+#main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
+#main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
+#main_container.timer-card-mode { min-width: 430px; min-height: 256px; }
+#main_container.weather-card-mode { min-width: 430px; min-height: 230px; }
 #main_container.music-card-mode { min-width: 460px; min-height: 184px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 420px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
@@ -1178,6 +1220,7 @@ scrollbar, scrollbar contents, scrollbar slider {
     min-height: 40px;
     padding: 0px;
     margin: 0px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 15px;
     box-shadow: none;
 }
@@ -1220,6 +1263,15 @@ button.iv2-list-row.selected {
     font-weight: 700;
 }
 
+.iv2-app-icon-frame {
+    background: transparent;
+    border-radius: 10px;
+}
+
+.iv2-power-panel {
+    padding: 16px 18px;
+}
+
 button.iv2-mode-btn {
     min-height: 48px;
     border-radius: 14px;
@@ -1232,13 +1284,20 @@ button.iv2-power-tile {
     background-color: @surface;
     border: none;
     box-shadow: none;
-    border-radius: 24px;
-    min-height: 92px;
+    border-radius: 22px;
+    min-height: 96px;
     padding: 8px 4px;
     transition: background-color 140ms ease, border-radius 120ms ease;
 }
 button.iv2-power-tile:hover {
     background-color: #3B4441;
+}
+button.iv2-power-tile.selected {
+    background-color: @accent;
+}
+button.iv2-power-tile.selected .iv2-power-icon,
+button.iv2-power-tile.selected .iv2-sub {
+    color: @on_accent;
 }
 button.iv2-power-tile:active {
     background-color: #454F4B;

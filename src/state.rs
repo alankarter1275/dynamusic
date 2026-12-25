@@ -360,8 +360,10 @@ impl WindowController {
             self.morph_box.add_css_class("launcher-card-mode");
             self.main_container.add_css_class("launcher-card-mode");
         } else {
-            self.morph_box.remove_css_class("launcher-card-mode");
-            self.main_container.remove_css_class("launcher-card-mode");
+            for cls in crate::launcher_view::LAUNCHER_MODE_CLASSES {
+                self.morph_box.remove_css_class(cls);
+                self.main_container.remove_css_class(cls);
+            }
         }
         if room == Room::Extras {
             self.morph_box.add_css_class("peek-card-mode");
@@ -525,8 +527,10 @@ impl WindowController {
             ctrl_done.main_container.remove_css_class("peek-card-mode");
             ctrl_done.morph_box.remove_css_class("calendar-card-mode");
             ctrl_done.main_container.remove_css_class("calendar-card-mode");
-            ctrl_done.morph_box.remove_css_class("launcher-card-mode");
-            ctrl_done.main_container.remove_css_class("launcher-card-mode");
+            for cls in crate::launcher_view::LAUNCHER_MODE_CLASSES {
+                ctrl_done.morph_box.remove_css_class(cls);
+                ctrl_done.main_container.remove_css_class(cls);
+            }
             ctrl_done.morph_box.remove_css_class("music-card-mode");
             ctrl_done.main_container.remove_css_class("music-card-mode");
             ctrl_done

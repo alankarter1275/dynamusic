@@ -12,24 +12,40 @@ use crate::system::{self, PowerProfile};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, Grid, Label, Orientation, ScrolledWindow, Stack,
+    Align, Box as GtkBox, Button, Entry, Grid, Image, Label, Orientation, ScrolledWindow, Stack,
     StackTransitionType,
 };
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
+
+pub const LAUNCHER_MODE_CLASSES: &[&str] = &[
+    "launcher-card-mode",
+    "power-card-mode",
+    "power-confirm-mode",
+    "battery-card-mode",
+    "timer-card-mode",
+    "weather-card-mode",
+    "calc-card-mode",
+];
 
 #[derive(Clone)]
 pub struct LauncherPanel {
     pub container: GtkBox,
     stack: Stack,
     entry: Entry,
+    scroll: ScrolledWindow,
     results_box: GtkBox,
+    calc_card: GtkBox,
     calc_expr_lbl: Label,
     calc_val_lbl: Label,
+    conv_card: GtkBox,
     conv_expr_lbl: Label,
     conv_val_lbl: Label,
     bat_pct_lbl: Label,
     bat_btns: Vec<(PowerProfile, Button)>,
+    power_buttons: Vec<Button>,
+    power_selected: Rc<Cell<usize>>,
     confirm_title: Label,
     confirm_go_btn: Button,
     pending_power: Rc<RefCell<Option<String>>>,
@@ -46,6 +62,7 @@ pub struct LauncherPanel {
     row_widgets: Rc<RefCell<Vec<Button>>>,
     terminal_cmd: String,
 
+    on_subpage_change: Rc<RefCell<Option<Rc<dyn Fn(&'static str)>>>>,
     on_close: Rc<dyn Fn()>,
     on_toast: Rc<dyn Fn(&str, bool)>,
     on_open_room: Rc<dyn Fn(&'static str)>,
@@ -77,7 +94,7 @@ impl LauncherPanel {
         let stack = Stack::new();
         stack.set_transition_type(StackTransitionType::Crossfade);
         stack.set_transition_duration(140);
-        stack.set_hhomogeneous(true);
+        stack.set_hhomogeneous(false);
         stack.set_vhomogeneous(false);
         container.append(&stack);
 
@@ -95,7 +112,7 @@ impl LauncherPanel {
         let results_box = GtkBox::new(Orientation::Vertical, 4);
         let scroll = ScrolledWindow::new();
         scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        scroll.set_max_content_height(300);
+        scroll.set_max_content_height(312);
         scroll.set_propagate_natural_height(true);
         scroll.set_child(Some(&results_box));
 
@@ -183,8 +200,8 @@ impl LauncherPanel {
         // ====================================================================
         // Page 3: Power Menu (07-power-menu.png)
         // ====================================================================
-        let power_page = GtkBox::new(Orientation::Vertical, 12);
-        power_page.add_css_class("iv2-panel");
+        let power_page = GtkBox::new(Orientation::Vertical, 0);
+        power_page.add_css_class("iv2-power-panel");
         let power_grid = Grid::new();
         power_grid.set_column_homogeneous(true);
         power_grid.set_column_spacing(8);
@@ -195,6 +212,7 @@ impl LauncherPanel {
         confirm_title.set_halign(Align::Start);
         let confirm_go_btn = action_btn("Power off", ActionStyle::Danger);
 
+        let mut power_buttons = Vec::new();
         let power_items = [
             ("󰌾", "Lock", "lock", false),
             ("󰤄", "Suspend", "suspend", false),
@@ -205,6 +223,9 @@ impl LauncherPanel {
         for (i, (ico, label, act, needs_confirm)) in power_items.iter().enumerate() {
             let b = Button::new();
             b.add_css_class("iv2-power-tile");
+            if i == 0 {
+                b.add_css_class("selected");
+            }
             b.set_can_focus(false);
             let col = GtkBox::new(Orientation::Vertical, 8);
             col.set_halign(Align::Center);
@@ -244,6 +265,7 @@ impl LauncherPanel {
                 }
             });
             power_grid.attach(&b, i as i32, 0, 1, 1);
+            power_buttons.push(b);
         }
         power_page.append(&power_grid);
         stack.add_named(&power_page, Some("power"));
@@ -325,13 +347,18 @@ impl LauncherPanel {
             container,
             stack,
             entry,
+            scroll,
             results_box,
+            calc_card,
             calc_expr_lbl,
             calc_val_lbl,
+            conv_card,
             conv_expr_lbl,
             conv_val_lbl,
             bat_pct_lbl,
             bat_btns,
+            power_buttons,
+            power_selected: Rc::new(Cell::new(0)),
             confirm_title,
             confirm_go_btn,
             pending_power,
@@ -346,6 +373,7 @@ impl LauncherPanel {
             selected_idx: Rc::new(Cell::new(0)),
             row_widgets: Rc::new(RefCell::new(Vec::new())),
             terminal_cmd: commands.terminal,
+            on_subpage_change: Rc::new(RefCell::new(None)),
             on_close,
             on_toast,
             on_open_room,
@@ -355,6 +383,14 @@ impl LauncherPanel {
             on_record,
             on_copied,
         };
+
+        // Update outer card size whenever the active launcher subpage changes.
+        {
+            let p = panel.clone();
+            panel.stack.connect_visible_child_name_notify(move |_| {
+                p.emit_subpage_mode();
+            });
+        }
 
         // Wire Power confirm execute
         {
@@ -413,31 +449,34 @@ impl LauncherPanel {
             });
         }
 
-        // Wire search entry typing + Enter + arrows
+        // Wire search entry typing + Enter
         {
             let p = panel.clone();
-            let cc = calc_card;
-            let cv = conv_card;
             panel.entry.connect_changed(move |ent| {
                 let q = ent.text().to_string();
                 let trimmed = q.trim();
                 // Support both "> 24*7" and plain "24*7"
                 let expr_q = trimmed.strip_prefix('>').map(str::trim).unwrap_or(trimmed);
-                if let Some(conv) = eval_conversion(expr_q) {
+                let show_big = if let Some(conv) = eval_conversion(expr_q) {
                     p.conv_expr_lbl.set_label(expr_q);
                     p.conv_val_lbl.set_label(&conv.display);
-                    cv.set_visible(true);
-                    cc.set_visible(false);
+                    p.conv_card.set_visible(true);
+                    p.calc_card.set_visible(false);
+                    true
                 } else if let Some(calc) = eval_calculator(expr_q) {
                     p.calc_expr_lbl.set_label(&calc.expression);
                     p.calc_val_lbl.set_label(&calc.display);
-                    cc.set_visible(true);
-                    cv.set_visible(false);
+                    p.calc_card.set_visible(true);
+                    p.conv_card.set_visible(false);
+                    true
                 } else {
-                    cc.set_visible(false);
-                    cv.set_visible(false);
-                }
+                    p.calc_card.set_visible(false);
+                    p.conv_card.set_visible(false);
+                    false
+                };
+                p.scroll.set_visible(!show_big);
                 p.update_results(&q);
+                p.emit_subpage_mode();
             });
         }
         {
@@ -448,10 +487,41 @@ impl LauncherPanel {
         panel
     }
 
+    pub fn set_on_subpage_change<F: Fn(&'static str) + 'static>(&self, cb: F) {
+        *self.on_subpage_change.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    pub fn active_subpage(&self) -> Option<String> {
+        self.stack.visible_child_name().map(|s| s.to_string())
+    }
+
+    fn current_mode_class(&self) -> &'static str {
+        let sub = self.stack.visible_child_name();
+        match sub.as_deref() {
+            Some("power") => "power-card-mode",
+            Some("power_confirm") => "power-confirm-mode",
+            Some("battery") => "battery-card-mode",
+            Some("timer") => "timer-card-mode",
+            Some("weather") => "weather-card-mode",
+            _ if self.calc_card.is_visible() || self.conv_card.is_visible() => "calc-card-mode",
+            _ => "launcher-card-mode",
+        }
+    }
+
+    fn emit_subpage_mode(&self) {
+        let cls = self.current_mode_class();
+        if let Some(cb) = self.on_subpage_change.borrow().as_ref() {
+            cb(cls);
+        }
+    }
+
     pub fn open_mode(&self, mode: &str) {
         self.ensure_apps_loaded();
         match mode {
-            "power" => self.stack.set_visible_child_name("power"),
+            "power" => {
+                self.set_power_selected(0);
+                self.stack.set_visible_child_name("power");
+            }
             "timer" => self.stack.set_visible_child_name("timer"),
             "battery" => {
                 self.refresh_battery();
@@ -464,6 +534,9 @@ impl LauncherPanel {
                 }
             }
             _ => {
+                self.calc_card.set_visible(false);
+                self.conv_card.set_visible(false);
+                self.scroll.set_visible(true);
                 self.stack.set_visible_child_name("search");
                 self.entry.set_text("");
                 self.update_results("");
@@ -473,25 +546,97 @@ impl LauncherPanel {
                 });
             }
         }
+        self.emit_subpage_mode();
+    }
+
+    /// Drop list row widgets and loaded app icon textures while collapsed so
+    /// resting RAM stays tight.
+    pub fn clear_rows(&self) {
+        while let Some(c) = self.results_box.first_child() {
+            self.results_box.remove(&c);
+        }
+        self.row_widgets.borrow_mut().clear();
+        self.current_results.borrow_mut().clear();
     }
 
     pub fn move_selection(&self, delta: isize) {
         if self.stack.visible_child_name().as_deref() != Some("search") {
             return;
         }
-        let rows = self.row_widgets.borrow();
-        if rows.is_empty() {
+        let next_widget = {
+            let rows = self.row_widgets.borrow();
+            if rows.is_empty() {
+                return;
+            }
+            let cur = self.selected_idx.get() as isize;
+            let next = (cur + delta).clamp(0, rows.len() as isize - 1) as usize;
+            if let Some(old) = rows.get(cur as usize) {
+                old.remove_css_class("selected");
+            }
+            let Some(new_w) = rows.get(next) else {
+                return;
+            };
+            new_w.add_css_class("selected");
+            self.selected_idx.set(next);
+            new_w.clone()
+        };
+
+        let scroll = self.scroll.clone();
+        let results_box = self.results_box.clone();
+        let next_idx = self.selected_idx.get();
+        let ensure_visible = move || {
+            let adj = scroll.vadjustment();
+            let page = adj.page_size();
+            if page <= 0.0 {
+                return;
+            }
+            if next_idx == 0 {
+                adj.set_value(0.0);
+                return;
+            }
+            let Some(bounds) = next_widget.compute_bounds(&results_box) else {
+                return;
+            };
+            let top = bounds.y() as f64;
+            let bottom = top + bounds.height() as f64;
+            let view_top = adj.value();
+            let margin = 8.0;
+            if top - margin < view_top {
+                adj.set_value((top - margin).max(0.0));
+            } else if bottom + margin > view_top + page {
+                let max_val = (adj.upper() - page).max(0.0);
+                adj.set_value((bottom + margin - page).clamp(0.0, max_val));
+            }
+        };
+        glib::idle_add_local_once(ensure_visible);
+    }
+
+    pub fn move_power_selection(&self, delta: isize) {
+        if self.power_buttons.is_empty() {
             return;
         }
-        let cur = self.selected_idx.get() as isize;
-        let next = (cur + delta).clamp(0, rows.len() as isize - 1) as usize;
-        if let Some(old) = rows.get(cur as usize) {
-            old.remove_css_class("selected");
+        let len = self.power_buttons.len() as isize;
+        let cur = self.power_selected.get() as isize;
+        let next = (cur + delta).rem_euclid(len) as usize;
+        self.set_power_selected(next);
+    }
+
+    pub fn activate_power_selected(&self) {
+        if let Some(btn) = self.power_buttons.get(self.power_selected.get()) {
+            btn.emit_clicked();
         }
-        if let Some(new_w) = rows.get(next) {
-            new_w.add_css_class("selected");
+    }
+
+    fn set_power_selected(&self, idx: usize) {
+        let clamped = idx.min(self.power_buttons.len().saturating_sub(1));
+        for (i, b) in self.power_buttons.iter().enumerate() {
+            if i == clamped {
+                b.add_css_class("selected");
+            } else {
+                b.remove_css_class("selected");
+            }
         }
-        self.selected_idx.set(next);
+        self.power_selected.set(clamped);
     }
 
     fn ensure_apps_loaded(&self) {
@@ -515,6 +660,48 @@ impl LauncherPanel {
         });
     }
 
+    fn build_app_icon(icon_theme: Option<&gtk4::IconTheme>, app: &DesktopApp) -> gtk4::Widget {
+        if let Some(icon_name) = app.icon.as_deref() {
+            if icon_name.starts_with('/') && Path::new(icon_name).exists() {
+                let frame = GtkBox::new(Orientation::Vertical, 0);
+                frame.add_css_class("iv2-app-icon-frame");
+                frame.set_size_request(36, 36);
+                frame.set_valign(Align::Center);
+                let img = Image::from_file(icon_name);
+                img.set_pixel_size(28);
+                img.set_halign(Align::Center);
+                img.set_valign(Align::Center);
+                img.set_vexpand(true);
+                frame.append(&img);
+                return frame.upcast();
+            }
+            if icon_theme.is_some_and(|t| t.has_icon(icon_name)) {
+                let frame = GtkBox::new(Orientation::Vertical, 0);
+                frame.add_css_class("iv2-app-icon-frame");
+                frame.set_size_request(36, 36);
+                frame.set_valign(Align::Center);
+                let img = Image::from_icon_name(icon_name);
+                img.set_pixel_size(28);
+                img.set_halign(Align::Center);
+                img.set_valign(Align::Center);
+                img.set_vexpand(true);
+                frame.append(&img);
+                return frame.upcast();
+            }
+        }
+        let ch = app
+            .name
+            .chars()
+            .next()
+            .unwrap_or('A')
+            .to_uppercase()
+            .to_string();
+        let ico = Label::new(Some(&ch));
+        ico.add_css_class("iv2-list-badge");
+        ico.set_size_request(36, 36);
+        ico.upcast()
+    }
+
     fn update_results(&self, query: &str) {
         while let Some(c) = self.results_box.first_child() {
             self.results_box.remove(&c);
@@ -522,12 +709,12 @@ impl LauncherPanel {
         self.row_widgets.borrow_mut().clear();
 
         let apps = self.apps.borrow();
-        let results = launcher_backend::search_launcher(query, &apps);
+        let visible = launcher_backend::search_launcher(query, &apps);
         drop(apps);
 
-        let visible: Vec<LauncherResult> = results.into_iter().take(12).collect();
         *self.current_results.borrow_mut() = visible.clone();
         self.selected_idx.set(0);
+        self.scroll.vadjustment().set_value(0.0);
 
         if visible.is_empty() {
             self.results_box.append(&empty_state(
@@ -538,15 +725,45 @@ impl LauncherPanel {
             return;
         }
 
+        let icon_theme = gtk4::gdk::Display::default()
+            .map(|d| gtk4::IconTheme::for_display(&d));
+
         for (i, item) in visible.iter().enumerate() {
-            let (badge, title, sub) = match item {
-                LauncherResult::Command(c) => (c.icon.to_string(), c.title.to_string(), c.subtitle.to_string()),
-                LauncherResult::Calc(c) => ("=".to_string(), c.display.clone(), format!("{} · Enter to copy", c.expression)),
-                LauncherResult::Conversion(c) => ("⇄".to_string(), c.display.clone(), "Conversion · Enter to copy".to_string()),
-                LauncherResult::App(a) => {
-                    let ch = a.name.chars().next().unwrap_or('A').to_uppercase().to_string();
-                    (ch, a.name.clone(), a.generic_name.clone().or_else(|| a.comment.clone()).unwrap_or_default())
+            let (icon_widget, title, sub): (gtk4::Widget, String, String) = match item {
+                LauncherResult::Command(c) => {
+                    let ico = Label::new(Some(c.icon));
+                    ico.add_css_class("iv2-list-badge");
+                    ico.set_size_request(36, 36);
+                    (ico.upcast(), c.title.to_string(), c.subtitle.to_string())
                 }
+                LauncherResult::Calc(c) => {
+                    let ico = Label::new(Some("="));
+                    ico.add_css_class("iv2-list-badge");
+                    ico.set_size_request(36, 36);
+                    (
+                        ico.upcast(),
+                        c.display.clone(),
+                        format!("{} · Enter to copy", c.expression),
+                    )
+                }
+                LauncherResult::Conversion(c) => {
+                    let ico = Label::new(Some("⇄"));
+                    ico.add_css_class("iv2-list-badge");
+                    ico.set_size_request(36, 36);
+                    (
+                        ico.upcast(),
+                        c.display.clone(),
+                        "Conversion · Enter to copy".to_string(),
+                    )
+                }
+                LauncherResult::App(a) => (
+                    Self::build_app_icon(icon_theme.as_ref(), a),
+                    a.name.clone(),
+                    a.generic_name
+                        .clone()
+                        .or_else(|| a.comment.clone())
+                        .unwrap_or_default(),
+                ),
             };
 
             let row_btn = Button::new();
@@ -556,11 +773,9 @@ impl LauncherPanel {
             }
             row_btn.set_can_focus(false);
             let h = GtkBox::new(Orientation::Horizontal, 12);
-            let ico = Label::new(Some(&badge));
-            ico.add_css_class("iv2-list-badge");
-            ico.set_size_request(36, 36);
             let col = GtkBox::new(Orientation::Vertical, 1);
             col.set_hexpand(true);
+            col.set_valign(Align::Center);
             let t = Label::new(Some(&title));
             t.add_css_class("iv2-tile-title");
             t.set_halign(Align::Start);
@@ -573,7 +788,7 @@ impl LauncherPanel {
                 s.set_ellipsize(gtk4::pango::EllipsizeMode::End);
                 col.append(&s);
             }
-            h.append(&ico);
+            h.append(&icon_widget);
             h.append(&col);
             row_btn.set_child(Some(&h));
 
@@ -587,7 +802,7 @@ impl LauncherPanel {
         }
     }
 
-    fn activate_selected(&self) {
+    pub fn activate_selected(&self) {
         let q = self.entry.text().to_string();
         let trimmed = q.trim();
         let expr_q = trimmed.strip_prefix('>').map(str::trim).unwrap_or(trimmed);
@@ -631,8 +846,17 @@ impl LauncherPanel {
                 (self.on_copied)();
             }
             LauncherResult::Command(cmd) => match cmd.action {
-                CommandAction::PowerMenu => self.stack.set_visible_child_name("power"),
+                CommandAction::PowerMenu => {
+                    self.set_power_selected(0);
+                    self.stack.set_visible_child_name("power");
+                }
                 CommandAction::Timer => self.stack.set_visible_child_name("timer"),
+                CommandAction::Weather => {
+                    self.stack.set_visible_child_name("weather");
+                    if !self.weather_loaded.get() {
+                        self.fetch_weather();
+                    }
+                }
                 CommandAction::Calculator => self.entry.set_text("> "),
                 CommandAction::Convert => self.entry.set_text("> "),
                 CommandAction::Lock => {
@@ -658,9 +882,11 @@ impl LauncherPanel {
                 CommandAction::ClipboardText => (self.on_open_room)("clipboard_text"),
                 CommandAction::ClipboardImage => (self.on_open_room)("clipboard_image"),
                 CommandAction::DropTray => (self.on_open_room)("drop_tray"),
-                CommandAction::Wifi | CommandAction::Bluetooth | CommandAction::Sound | CommandAction::Display | CommandAction::NightLightToggle => {
-                    (self.on_open_room)("action_center")
-                }
+                CommandAction::Wifi
+                | CommandAction::Bluetooth
+                | CommandAction::Sound
+                | CommandAction::Display
+                | CommandAction::NightLightToggle => (self.on_open_room)("action_center"),
                 CommandAction::Calendar => (self.on_open_room)("calendar"),
                 CommandAction::ThemePicker => {
                     (self.on_toast)("Theme picker lands in Stage 5!", false);
@@ -671,7 +897,8 @@ impl LauncherPanel {
 
     fn refresh_battery(&self) {
         if let Some(bat) = pill_data::read_battery() {
-            self.bat_pct_lbl.set_label(&format!("Battery {}%", bat.capacity));
+            self.bat_pct_lbl
+                .set_label(&format!("Battery {}%", bat.capacity));
         }
         let p = self.clone();
         let (tx, rx) = async_channel::bounded::<PowerProfile>(1);
@@ -700,12 +927,22 @@ impl LauncherPanel {
         while let Some(c) = self.weather_content.first_child() {
             self.weather_content.remove(&c);
         }
-        self.weather_content.append(&empty_state("󰖐", "Loading weather…", "Fetching current conditions"));
+        self.weather_content.append(&empty_state(
+            "󰖐",
+            "Loading weather…",
+            "Fetching current conditions",
+        ));
 
-        let (tx, rx) = async_channel::bounded::<Result<(String, String, String, String), String>>(1);
+        let (tx, rx) =
+            async_channel::bounded::<Result<(String, String, String, String), String>>(1);
         std::thread::spawn(move || {
             let out = std::process::Command::new("curl")
-                .args(["-s", "--max-time", "6", "https://wttr.in/?format=%t|%C|%h|%w"])
+                .args([
+                    "-s",
+                    "--max-time",
+                    "6",
+                    "https://wttr.in/?format=%t|%C|%h|%w",
+                ])
                 .output()
                 .map_err(|e| format!("curl failed: {e}"));
             let res = out.and_then(|o| {
@@ -754,7 +991,8 @@ impl LauncherPanel {
                     p.weather_content.append(&meta);
                 }
                 Err(err) => {
-                    p.weather_content.append(&empty_state("󰖪", "Weather unavailable", &err));
+                    p.weather_content
+                        .append(&empty_state("󰖪", "Weather unavailable", &err));
                 }
             }
         });

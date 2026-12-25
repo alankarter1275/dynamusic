@@ -1321,6 +1321,21 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             on_copied,
         )
     };
+    launcher_panel.set_on_subpage_change({
+        let mb = widgets.morph_box.clone();
+        let mc = widgets.main_container.clone();
+        move |mode_cls| {
+            for cls in launcher_view::LAUNCHER_MODE_CLASSES {
+                if *cls == mode_cls {
+                    mb.add_css_class(cls);
+                    mc.add_css_class(cls);
+                } else {
+                    mb.remove_css_class(cls);
+                    mc.remove_css_class(cls);
+                }
+            }
+        }
+    });
     widgets
         .room_stack
         .add_named(&launcher_panel.container, Some(Room::Launcher.as_name()));
@@ -1427,6 +1442,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let ra_win = rec_active.clone();
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
+        let lp_was_open = Cell::new(false);
         let mw = widgets.clone();
         win_ctrl.set_on_change(move || {
             pill_gen.set(pill_gen.get().wrapping_add(1));
@@ -1452,6 +1468,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let ac_is_open = expanded && active_room == Room::ActionCenter;
             let entered_ac = ac_is_open && !ac_was_open.get();
             ac_was_open.set(ac_is_open);
+
+            let lp_is_open = expanded && active_room == Room::Launcher;
+            let entered_lp = lp_is_open && !lp_was_open.get();
+            lp_was_open.set(lp_is_open);
 
             if expanded {
                 if active_room == Room::DropTray {
@@ -1482,7 +1502,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
-                    lp_win.open_mode("search");
+                    if entered_lp {
+                        lp_win.open_mode("search");
+                    }
                 } else {
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
@@ -1499,6 +1521,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     qp.clear_ephemeral_rows();
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
+                    lp_win.clear_rows();
                 }
             }
         });
@@ -1718,16 +1741,38 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 return Propagation::Proceed;
             }
             if wc.active_room() == Room::Launcher {
-                match keyval {
-                    Key::Down => {
-                        lp_key.move_selection(1);
-                        return Propagation::Stop;
+                if lp_key.active_subpage().as_deref() == Some("power") {
+                    match keyval {
+                        Key::Left => {
+                            lp_key.move_power_selection(-1);
+                            return Propagation::Stop;
+                        }
+                        Key::Right => {
+                            lp_key.move_power_selection(1);
+                            return Propagation::Stop;
+                        }
+                        Key::Return | Key::KP_Enter => {
+                            lp_key.activate_power_selected();
+                            return Propagation::Stop;
+                        }
+                        _ => {}
                     }
-                    Key::Up => {
-                        lp_key.move_selection(-1);
-                        return Propagation::Stop;
+                } else {
+                    match keyval {
+                        Key::Down => {
+                            lp_key.move_selection(1);
+                            return Propagation::Stop;
+                        }
+                        Key::Up => {
+                            lp_key.move_selection(-1);
+                            return Propagation::Stop;
+                        }
+                        Key::Return | Key::KP_Enter if !entry_focused => {
+                            lp_key.activate_selected();
+                            return Propagation::Stop;
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
 

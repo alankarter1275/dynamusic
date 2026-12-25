@@ -257,6 +257,7 @@ pub enum CommandAction {
     RecordRegion,
     Calendar,
     Timer,
+    Weather,
     PowerMenu,
     Lock,
     Calculator,
@@ -393,6 +394,14 @@ pub const COMMANDS: &[CommandEntry] = &[
         subtitle: "Start a countdown timer",
         icon: "󰔟",
         keywords: &["countdown", "alarm", "pomodoro", "clock"],
+    },
+    CommandEntry {
+        action: CommandAction::Weather,
+        slug: "weather",
+        title: "Weather",
+        subtitle: "View current conditions",
+        icon: "󰖐",
+        keywords: &["forecast", "temp", "rain", "sun", "climate"],
     },
     CommandEntry {
         action: CommandAction::PowerMenu,
