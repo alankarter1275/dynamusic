@@ -73,6 +73,23 @@ Card widths in the mockup: about 430 for most cards, 460 for the music queue car
 
 **Other states:** see the PNG with the matching name.
 
+## States (don't skip these)
+Each has a PNG in `screens/`; the pill ones are in `00-pill-states-more.png`.
+
+- **Pill:** charging (bolt), battery low (danger colour), volume muted, mic muted, recording with Stop on hover, timer finished, device connected, copy confirmation.
+- **Notifications:** with actions, critical (danger border), several (count chip).
+- **Prompts:** Wi-Fi password, Bluetooth pairing code, polkit wrong password, power-off confirm, timer setup.
+- **Off, empty and error:** Wi-Fi off, no notifications, empty queue, no search results, empty clipboard, weather unavailable. Never show a blank card.
+- **Media:** paused.
+
+## Interaction states (every button, chip, row and tile)
+| State | Look |
+|---|---|
+| Hover | background one step lighter (control #303634 to #3B4441) |
+| Pressed | #454F4B, radius tightens to 10 |
+| Keyboard focus | 2px accent outline, offset 2 |
+| Disabled | 38% opacity |
+
 ## GTK4 notes
 - Layout: `gtk::Box` (spacing), `gtk::Grid`, `gtk::Stack` for switching states.
 - CSS handles colours, radius, padding, gradients and shadows.
