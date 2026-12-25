@@ -5,6 +5,8 @@ mod action_center;
 mod clipboard_backend;
 mod clipboard_view;
 mod config;
+#[allow(dead_code)]
+mod controls;
 mod drop_tray;
 mod ipc;
 mod mpd_client;
