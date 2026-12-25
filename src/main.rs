@@ -9,6 +9,8 @@ mod config;
 mod controls;
 mod drop_tray;
 mod ipc;
+#[allow(dead_code)]
+mod launcher_backend;
 mod mpd_client;
 mod player_view;
 mod queue;
