@@ -1473,7 +1473,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         || picked.is_ancestor(&w.rec_pill_stop_btn)
                         || picked == w.island_pill.on_drop_click
                         || picked.is_ancestor(&w.island_pill.on_drop_click)
-                        || picked.has_css_class("island-ws-dot")
+                        || picked == w.island_pill.ws_area
+                        || picked.is_ancestor(&w.island_pill.ws_area)
                     {
                         return;
                     }

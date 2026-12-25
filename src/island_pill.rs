@@ -12,12 +12,35 @@ use gtk4::cairo;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, DrawingArea, Label, Orientation, Picture, Stack,
-    StackTransitionType,
+    Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerMotion, GestureClick,
+    Label, Orientation, Picture, Stack, StackTransitionType,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const WS_ANIM_MS: f64 = 200.0;
+const WS_DOT_SMALL: f64 = 8.0;
+const WS_DOT_ACTIVE: f64 = 18.0;
+const WS_DOT_GAP: f64 = 6.0;
+const WS_DOT_H: f64 = 8.0;
+const WS_DOT_EXTRA: f64 = WS_DOT_ACTIVE - WS_DOT_SMALL; // 10.0
+
+// Exact DESIGN.md colours for Cairo workspace dots.
+const WS_ACCENT_RGB: (f64, f64, f64) = (94.0 / 255.0, 219.0 / 255.0, 184.0 / 255.0); // #5EDBB8
+const WS_FAINT_RGB: (f64, f64, f64) = (111.0 / 255.0, 121.0 / 255.0, 117.0 / 255.0); // #6F7975
+const WS_DIM_RGB: (f64, f64, f64) = (190.0 / 255.0, 201.0 / 255.0, 196.0 / 255.0); // #BEC9C4
+const WS_URGENT_RGB: (f64, f64, f64) = (255.0 / 255.0, 180.0 / 255.0, 171.0 / 255.0); // #FFB4AB
+
+#[derive(Clone)]
+struct WsDotState {
+    name: String,
+    focused: bool,
+    urgent: bool,
+    start_w: f64,
+    cur_w: f64,
+    target_w: f64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OsdKind {
@@ -28,7 +51,11 @@ pub enum OsdKind {
 #[derive(Clone)]
 pub struct IslandPill {
     pub stack: Stack,
-    ws_box: GtkBox,
+    pub ws_area: DrawingArea,
+    ws_dots: Rc<RefCell<Vec<WsDotState>>>,
+    ws_anim_start: Rc<Cell<Option<Instant>>>,
+    ws_anim_gen: Rc<Cell<u64>>,
+    ws_hover_idx: Rc<Cell<Option<usize>>>,
     clock_label: Label,
     music_chip: GtkBox,
     music_art_pic: Picture,
@@ -61,7 +88,6 @@ pub struct IslandPill {
     eq_levels: Rc<RefCell<[f64; 3]>>,
 
     on_switch_ws: Rc<RefCell<Option<Rc<dyn Fn(String)>>>>,
-    ws_buttons: Rc<RefCell<Vec<(String, Button)>>>,
     pub on_drop_click: Button,
 }
 
@@ -86,9 +112,136 @@ impl IslandPill {
         idle_row.set_valign(Align::Center);
         idle_row.set_size_request(-1, 44);
 
-        let ws_box = GtkBox::new(Orientation::Horizontal, 6);
-        ws_box.add_css_class("island-ws-box");
-        ws_box.set_valign(Align::Center);
+        let ws_dots: Rc<RefCell<Vec<WsDotState>>> = Rc::new(RefCell::new(Vec::new()));
+        let ws_anim_start: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let ws_anim_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let ws_hover_idx: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+        let on_switch_ws: Rc<RefCell<Option<Rc<dyn Fn(String)>>>> = Rc::new(RefCell::new(None));
+
+        let ws_area = DrawingArea::new();
+        ws_area.add_css_class("island-ws-area");
+        ws_area.set_content_height(24);
+        ws_area.set_content_width(0);
+        ws_area.set_valign(Align::Center);
+        {
+            let dots_r = ws_dots.clone();
+            let hover_r = ws_hover_idx.clone();
+            ws_area.set_draw_func(move |_area, cr, _w, h| {
+                let dots = dots_r.borrow();
+                if dots.is_empty() {
+                    return;
+                }
+                let cy = (h as f64 - WS_DOT_H) / 2.0;
+                // Normalize animated weights so total strip width is 100% constant
+                // on every single frame — zero pill shaking!
+                let weight_sum: f64 = dots.iter().map(|d| d.cur_w.max(0.0)).sum();
+                let hovered = hover_r.get();
+                let mut x = 0.0_f64;
+                for (i, d) in dots.iter().enumerate() {
+                    let frac = if weight_sum > 1e-6 {
+                        (d.cur_w.max(0.0) / weight_sum).clamp(0.0, 1.0)
+                    } else if d.focused {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let dot_w = WS_DOT_SMALL + WS_DOT_EXTRA * frac;
+                    let base_rgb = if d.urgent {
+                        WS_URGENT_RGB
+                    } else if hovered == Some(i) {
+                        WS_DIM_RGB
+                    } else {
+                        WS_FAINT_RGB
+                    };
+                    let r = lerp(base_rgb.0, WS_ACCENT_RGB.0, frac);
+                    let g = lerp(base_rgb.1, WS_ACCENT_RGB.1, frac);
+                    let b = lerp(base_rgb.2, WS_ACCENT_RGB.2, frac);
+                    cr.set_source_rgb(r, g, b);
+                    draw_round_rect(cr, x, cy, dot_w, WS_DOT_H, 4.0);
+                    let _ = cr.fill();
+                    x += dot_w + WS_DOT_GAP;
+                }
+            });
+        }
+        // Click any dot slot to switch workspace.
+        {
+            let click = GestureClick::new();
+            click.set_button(1);
+            let dots_r = ws_dots.clone();
+            let cb_r = on_switch_ws.clone();
+            click.connect_pressed(move |_, _, px, _| {
+                let dots = dots_r.borrow();
+                if dots.is_empty() {
+                    return;
+                }
+                let weight_sum: f64 = dots.iter().map(|d| d.cur_w.max(0.0)).sum();
+                let mut x = 0.0_f64;
+                let mut target: Option<String> = None;
+                for d in dots.iter() {
+                    let frac = if weight_sum > 1e-6 {
+                        (d.cur_w.max(0.0) / weight_sum).clamp(0.0, 1.0)
+                    } else if d.focused {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let dot_w = WS_DOT_SMALL + WS_DOT_EXTRA * frac;
+                    if px >= x - WS_DOT_GAP * 0.5 && px <= x + dot_w + WS_DOT_GAP * 0.5 {
+                        target = Some(d.name.clone());
+                        break;
+                    }
+                    x += dot_w + WS_DOT_GAP;
+                }
+                drop(dots);
+                if let Some(name) = target {
+                    if let Some(cb) = cb_r.borrow().as_ref() {
+                        cb(name);
+                    }
+                }
+            });
+            ws_area.add_controller(click);
+        }
+        // Subtle hover highlight on dots (no layout shift).
+        {
+            let motion = EventControllerMotion::new();
+            let dots_r = ws_dots.clone();
+            let hover_r = ws_hover_idx.clone();
+            let area_r = ws_area.clone();
+            motion.connect_motion(move |_, px, _| {
+                let dots = dots_r.borrow();
+                let weight_sum: f64 = dots.iter().map(|d| d.cur_w.max(0.0)).sum();
+                let mut x = 0.0_f64;
+                let mut found = None;
+                for (i, d) in dots.iter().enumerate() {
+                    let frac = if weight_sum > 1e-6 {
+                        (d.cur_w.max(0.0) / weight_sum).clamp(0.0, 1.0)
+                    } else if d.focused {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let dot_w = WS_DOT_SMALL + WS_DOT_EXTRA * frac;
+                    if px >= x - WS_DOT_GAP * 0.5 && px <= x + dot_w + WS_DOT_GAP * 0.5 {
+                        found = Some(i);
+                        break;
+                    }
+                    x += dot_w + WS_DOT_GAP;
+                }
+                if hover_r.get() != found {
+                    hover_r.set(found);
+                    area_r.queue_draw();
+                }
+            });
+            let hover_leave = ws_hover_idx.clone();
+            let area_leave = ws_area.clone();
+            motion.connect_leave(move |_| {
+                if hover_leave.get().is_some() {
+                    hover_leave.set(None);
+                    area_leave.queue_draw();
+                }
+            });
+            ws_area.add_controller(motion);
+        }
 
         let clock_label = Label::new(Some("00:00"));
         clock_label.add_css_class("island-clock");
@@ -206,7 +359,7 @@ impl IslandPill {
         drop_dot_btn.set_visible(false);
         drop_dot_btn.set_tooltip_text(Some("Open Drop Tray"));
 
-        idle_row.append(&ws_box);
+        idle_row.append(&ws_area);
         idle_row.append(&clock_label);
         idle_row.append(&music_chip);
         idle_row.append(&wifi_icon);
@@ -365,7 +518,11 @@ impl IslandPill {
 
         Self {
             stack,
-            ws_box,
+            ws_area,
+            ws_dots,
+            ws_anim_start,
+            ws_anim_gen,
+            ws_hover_idx,
             clock_label,
             music_chip,
             music_art_pic,
@@ -393,8 +550,7 @@ impl IslandPill {
             osd_muted,
             osd_gen: Rc::new(Cell::new(0)),
             eq_levels,
-            on_switch_ws: Rc::new(RefCell::new(None)),
-            ws_buttons: Rc::new(RefCell::new(Vec::new())),
+            on_switch_ws,
             on_drop_click: drop_dot_btn,
         }
     }
@@ -440,51 +596,102 @@ impl IslandPill {
     }
 
     pub fn set_workspaces(&self, workspaces: &[WorkspaceInfo]) {
-        // Reuse existing buttons whenever the list of workspace names matches
-        // so GTK4 CSS transitions play smoothly (matching Waybar's 300ms fade/morph)
-        // instead of snapping by destroying and recreating widgets.
-        let mut cache = self.ws_buttons.borrow_mut();
-        let same_names = cache.len() == workspaces.len()
-            && cache
+        let mut dots = self.ws_dots.borrow_mut();
+        let same_names = dots.len() == workspaces.len()
+            && dots
                 .iter()
                 .zip(workspaces.iter())
-                .all(|((cached_name, _), ws)| cached_name == &ws.name);
+                .all(|(d, ws)| d.name == ws.name);
 
         if !same_names {
-            while let Some(child) = self.ws_box.first_child() {
-                self.ws_box.remove(&child);
-            }
-            cache.clear();
+            dots.clear();
             for ws in workspaces {
-                let btn = Button::new();
-                btn.add_css_class("island-ws-dot");
-                btn.set_can_focus(false);
-                btn.set_valign(Align::Center);
-                btn.set_tooltip_text(Some(&format!("Workspace {}", ws.name)));
-                let target = ws.name.clone();
-                let cb_ref = self.on_switch_ws.clone();
-                btn.connect_clicked(move |_| {
-                    if let Some(cb) = cb_ref.borrow().as_ref() {
-                        cb(target.clone());
-                    }
+                let w = if ws.focused { 1.0 } else { 0.0 };
+                dots.push(WsDotState {
+                    name: ws.name.clone(),
+                    focused: ws.focused,
+                    urgent: ws.urgent,
+                    start_w: w,
+                    cur_w: w,
+                    target_w: w,
                 });
-                self.ws_box.append(&btn);
-                cache.push((ws.name.clone(), btn));
             }
+            let n = dots.len();
+            let fixed_w = if n == 0 {
+                0
+            } else {
+                ((n as f64) * WS_DOT_SMALL + ((n - 1) as f64) * WS_DOT_GAP + WS_DOT_EXTRA).round()
+                    as i32
+            };
+            self.ws_area.set_content_width(fixed_w);
+            drop(dots);
+            self.ws_area.queue_draw();
+            return;
         }
 
-        for ((_, btn), ws) in cache.iter().zip(workspaces.iter()) {
-            if ws.focused {
-                btn.add_css_class("focused");
-            } else {
-                btn.remove_css_class("focused");
+        let mut needs_anim = false;
+        for (d, ws) in dots.iter_mut().zip(workspaces.iter()) {
+            let next_target = if ws.focused { 1.0 } else { 0.0 };
+            if (d.target_w - next_target).abs() > 1e-4 {
+                d.start_w = d.cur_w;
+                d.target_w = next_target;
+                needs_anim = true;
             }
-            if ws.urgent {
-                btn.add_css_class("urgent");
-            } else {
-                btn.remove_css_class("urgent");
-            }
+            d.focused = ws.focused;
+            d.urgent = ws.urgent;
         }
+        drop(dots);
+
+        if !needs_anim {
+            self.ws_area.queue_draw();
+            return;
+        }
+
+        // Smooth 200ms ease-in-out morph on a mathematically constant width.
+        let token = self.ws_anim_gen.get().wrapping_add(1);
+        self.ws_anim_gen.set(token);
+        self.ws_anim_start.set(Some(Instant::now()));
+
+        let gen_r = self.ws_anim_gen.clone();
+        let start_r = self.ws_anim_start.clone();
+        let dots_r = self.ws_dots.clone();
+        let area_r = self.ws_area.clone();
+
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            if gen_r.get() != token {
+                return glib::ControlFlow::Break;
+            }
+            let elapsed_ms = start_r
+                .get()
+                .map(|t| t.elapsed().as_secs_f64() * 1000.0)
+                .unwrap_or(WS_ANIM_MS);
+            let raw_t = (elapsed_ms / WS_ANIM_MS).clamp(0.0, 1.0);
+            // Smooth ease-in-out (cubic)
+            let eased = if raw_t < 0.5 {
+                4.0 * raw_t * raw_t * raw_t
+            } else {
+                1.0 - (-2.0 * raw_t + 2.0).powi(3) / 2.0
+            };
+
+            let mut dots = dots_r.borrow_mut();
+            for d in dots.iter_mut() {
+                d.cur_w = lerp(d.start_w, d.target_w, eased);
+            }
+            let done = raw_t >= 1.0;
+            if done {
+                for d in dots.iter_mut() {
+                    d.cur_w = d.target_w;
+                    d.start_w = d.target_w;
+                }
+            }
+            drop(dots);
+            area_r.queue_draw();
+            if done {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
     }
 
     pub fn set_music(&self, playing: bool, title: &str) {
@@ -615,6 +822,10 @@ impl IslandPill {
             restore(&this);
         });
     }
+}
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
 }
 
 fn draw_round_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
