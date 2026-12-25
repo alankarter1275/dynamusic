@@ -352,13 +352,13 @@ pub fn build(app: &Application) -> AppWidgets {
     view_stack.set_vexpand(true);
 
     let player_box = Box::new(Orientation::Vertical, 0);
-    player_box.set_size_request(530, -1);
-    player_box.set_valign(Align::Start);
+    player_box.set_size_request(-1, -1);
+    player_box.set_valign(Align::Center);
     player_box.set_halign(Align::Fill);
 
     let art_volume_overlay = Overlay::new();
-    art_volume_overlay.set_margin_top(8);
-    art_volume_overlay.set_margin_bottom(8);
+    art_volume_overlay.set_margin_top(0);
+    art_volume_overlay.set_margin_bottom(0);
     art_volume_overlay.set_halign(Align::Center);
     art_volume_overlay.set_valign(Align::Center);
 
@@ -402,13 +402,13 @@ pub fn build(app: &Application) -> AppWidgets {
     title_label.add_css_class("song-title");
     title_label.set_halign(Align::Start);
     title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    title_label.set_max_width_chars(22);
+    title_label.set_max_width_chars(18);
 
     let artist_label = Label::new(Some("Artist Name"));
     artist_label.add_css_class("song-artist");
     artist_label.set_halign(Align::Start);
     artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    artist_label.set_max_width_chars(26);
+    artist_label.set_max_width_chars(22);
 
     let text_box = Box::new(Orientation::Vertical, 2);
     text_box.set_halign(Align::Start);
@@ -445,7 +445,7 @@ pub fn build(app: &Application) -> AppWidgets {
     progress_box.append(&progress_area);
     progress_box.append(&times_row);
 
-    let controls_box = Box::new(Orientation::Horizontal, 8);
+    let controls_box = Box::new(Orientation::Horizontal, 4);
     controls_box.set_halign(Align::Center);
     controls_box.set_margin_top(4);
 
