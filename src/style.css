@@ -125,11 +125,13 @@ button.island-ws-dot {
     min-height: 8px;
     padding: 0px;
     margin: 0px;
-    transition: min-width 180ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
-                background-color 180ms ease;
+    transition: min-width 300ms ease-in-out,
+                background-color 300ms ease-in-out,
+                opacity 300ms ease-in-out;
 }
 button.island-ws-dot:hover {
     background-color: @text_dim;
+    min-width: 14px;
 }
 button.island-ws-dot.focused {
     background-color: @accent;
@@ -138,6 +140,7 @@ button.island-ws-dot.focused {
 }
 button.island-ws-dot.urgent {
     background-color: @danger;
+    min-width: 14px;
 }
 
 .island-clock {

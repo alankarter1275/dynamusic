@@ -61,6 +61,7 @@ pub struct IslandPill {
     eq_levels: Rc<RefCell<[f64; 3]>>,
 
     on_switch_ws: Rc<RefCell<Option<Rc<dyn Fn(String)>>>>,
+    ws_buttons: Rc<RefCell<Vec<(String, Button)>>>,
     pub on_drop_click: Button,
 }
 
@@ -393,6 +394,7 @@ impl IslandPill {
             osd_gen: Rc::new(Cell::new(0)),
             eq_levels,
             on_switch_ws: Rc::new(RefCell::new(None)),
+            ws_buttons: Rc::new(RefCell::new(Vec::new())),
             on_drop_click: drop_dot_btn,
         }
     }
@@ -438,28 +440,50 @@ impl IslandPill {
     }
 
     pub fn set_workspaces(&self, workspaces: &[WorkspaceInfo]) {
-        while let Some(child) = self.ws_box.first_child() {
-            self.ws_box.remove(&child);
+        // Reuse existing buttons whenever the list of workspace names matches
+        // so GTK4 CSS transitions play smoothly (matching Waybar's 300ms fade/morph)
+        // instead of snapping by destroying and recreating widgets.
+        let mut cache = self.ws_buttons.borrow_mut();
+        let same_names = cache.len() == workspaces.len()
+            && cache
+                .iter()
+                .zip(workspaces.iter())
+                .all(|((cached_name, _), ws)| cached_name == &ws.name);
+
+        if !same_names {
+            while let Some(child) = self.ws_box.first_child() {
+                self.ws_box.remove(&child);
+            }
+            cache.clear();
+            for ws in workspaces {
+                let btn = Button::new();
+                btn.add_css_class("island-ws-dot");
+                btn.set_can_focus(false);
+                btn.set_valign(Align::Center);
+                btn.set_tooltip_text(Some(&format!("Workspace {}", ws.name)));
+                let target = ws.name.clone();
+                let cb_ref = self.on_switch_ws.clone();
+                btn.connect_clicked(move |_| {
+                    if let Some(cb) = cb_ref.borrow().as_ref() {
+                        cb(target.clone());
+                    }
+                });
+                self.ws_box.append(&btn);
+                cache.push((ws.name.clone(), btn));
+            }
         }
-        for ws in workspaces {
-            let btn = Button::new();
-            btn.add_css_class("island-ws-dot");
+
+        for ((_, btn), ws) in cache.iter().zip(workspaces.iter()) {
             if ws.focused {
                 btn.add_css_class("focused");
-            } else if ws.urgent {
-                btn.add_css_class("urgent");
+            } else {
+                btn.remove_css_class("focused");
             }
-            btn.set_can_focus(false);
-            btn.set_valign(Align::Center);
-            btn.set_tooltip_text(Some(&format!("Workspace {}", ws.name)));
-            let target = ws.name.clone();
-            let cb_ref = self.on_switch_ws.clone();
-            btn.connect_clicked(move |_| {
-                if let Some(cb) = cb_ref.borrow().as_ref() {
-                    cb(target.clone());
-                }
-            });
-            self.ws_box.append(&btn);
+            if ws.urgent {
+                btn.add_css_class("urgent");
+            } else {
+                btn.remove_css_class("urgent");
+            }
         }
     }
 
