@@ -97,6 +97,202 @@ entry:focus-visible {
     border-radius: 36px;
 }
 
+#morph_box.expanded.compact-card-mode {
+    min-width: 430px;
+    min-height: 180px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.music-card-mode {
+    min-width: 460px;
+    min-height: 196px;
+    border-radius: 36px;
+}
+
+/* --- STAGE 3: CONTROL CENTRE, CALENDAR, HOVER PEEK, MEDIA CARD --- */
+
+.iv2-panel-root {
+    padding: 0px;
+}
+
+.iv2-panel {
+    padding: 18px;
+}
+
+.iv2-tile {
+    background-color: @surface;
+    border-radius: 30px;
+    padding: 8px;
+}
+
+button.iv2-tile-icon {
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 20px;
+}
+
+button.iv2-tile-text {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0px 4px 0px 0px;
+}
+button.iv2-tile-text:hover {
+    background: transparent;
+}
+
+.iv2-tile-title {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.iv2-accent-text {
+    color: @accent;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.iv2-peek-clock {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 26px;
+    font-weight: 700;
+}
+
+.iv2-peek-today {
+    color: @accent;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.iv2-peek-today-num {
+    color: @accent;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+.iv2-peek-sun {
+    color: @danger;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.iv2-peek-faint {
+    color: @text_faint;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.iv2-peek-dim-num {
+    color: @text_dim;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.iv2-cal-title {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.iv2-cal-day {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+    border-radius: 17px;
+}
+.iv2-cal-day.out {
+    color: @text_faint;
+}
+.iv2-cal-day.today {
+    background-color: @accent;
+    color: @on_accent;
+    font-weight: 700;
+}
+
+.iv2-med-wrap {
+    padding: 10px;
+}
+
+.iv2-med-card {
+    background: linear-gradient(120deg, #33231F, #14201C 70%);
+    border-radius: 28px;
+    padding: 14px;
+}
+
+.iv2-med-card .album-art-frame,
+.iv2-med-card .album-art-bg {
+    border-radius: 18px;
+    background: linear-gradient(160deg, @warm, #8C4A3C);
+}
+
+.iv2-med-card .song-title {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 19px;
+    font-weight: 700;
+}
+
+.iv2-med-card .song-artist {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+}
+
+.iv2-med-card .time-label {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+}
+
+.iv2-med-card button.queue-circle-btn {
+    background-color: @control;
+    color: @text;
+    border: none;
+    border-radius: 20px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0px;
+    box-shadow: none;
+}
+.iv2-med-card button.queue-circle-btn:hover {
+    background-color: #3B4441;
+}
+
+.iv2-med-card button.btn-play {
+    background-color: @accent;
+    color: @on_accent;
+    border: none;
+    border-radius: 16px;
+    min-width: 56px;
+    min-height: 40px;
+    padding: 0px;
+    box-shadow: none;
+}
+.iv2-med-card button.btn-play:hover {
+    background-color: @accent_text;
+}
+
+.iv2-med-card button.btn-skip,
+.iv2-med-card button.btn-toggle {
+    background: transparent;
+    color: @text;
+    border: none;
+    border-radius: 20px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0px;
+    box-shadow: none;
+}
+.iv2-med-card button.btn-skip:hover,
+.iv2-med-card button.btn-toggle:hover {
+    background-color: alpha(@control, 0.7);
+}
+
 /* --- ISLAND V2 SINGLE 44PX PILL --- */
 
 .island-pill-stack {

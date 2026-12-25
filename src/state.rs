@@ -45,7 +45,7 @@ impl Room {
             "clipboard_image" | "clip-image" => Some(Self::ClipboardImage),
             "launcher" => Some(Self::Launcher),
             "notifications" => Some(Self::Notifications),
-            "extras" => Some(Self::Extras),
+            "extras" | "calendar" => Some(Self::Extras),
             _ => None,
         }
     }
@@ -347,6 +347,20 @@ impl WindowController {
             self.morph_box.remove_css_class("clipboard-mode");
             self.main_container.remove_css_class("clipboard-mode");
         }
+        if matches!(room, Room::ActionCenter | Room::Extras) {
+            self.morph_box.add_css_class("compact-card-mode");
+            self.main_container.add_css_class("compact-card-mode");
+        } else {
+            self.morph_box.remove_css_class("compact-card-mode");
+            self.main_container.remove_css_class("compact-card-mode");
+        }
+        if room == Room::Music {
+            self.morph_box.add_css_class("music-card-mode");
+            self.main_container.add_css_class("music-card-mode");
+        } else {
+            self.morph_box.remove_css_class("music-card-mode");
+            self.main_container.remove_css_class("music-card-mode");
+        }
         self.show_room(room);
         self.hide_mini_views();
 
@@ -487,6 +501,10 @@ impl WindowController {
             ctrl_done.main_container.remove_css_class("floating-mode");
             ctrl_done.morph_box.remove_css_class("clipboard-mode");
             ctrl_done.main_container.remove_css_class("clipboard-mode");
+            ctrl_done.morph_box.remove_css_class("compact-card-mode");
+            ctrl_done.main_container.remove_css_class("compact-card-mode");
+            ctrl_done.morph_box.remove_css_class("music-card-mode");
+            ctrl_done.main_container.remove_css_class("music-card-mode");
             ctrl_done
                 .window
                 .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));

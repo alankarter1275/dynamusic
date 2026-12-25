@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod action_center;
+mod calendar_view;
 mod clipboard_backend;
 mod clipboard_view;
 mod config;
@@ -1163,6 +1164,11 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .room_stack
         .add_named(&clipboard_panel.container, Some(Room::ClipboardText.as_name()));
 
+    let calendar_panel = calendar_view::CalendarPanel::new();
+    widgets
+        .room_stack
+        .add_named(&calendar_panel.container, Some(Room::Extras.as_name()));
+
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone(), bar_targets.clone());
 
     let ctx = RuntimeCtx {
@@ -1260,6 +1266,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let dt_win = drop_tray.clone();
         let ac_win = action_center.clone();
         let cp_win = clipboard_panel.clone();
+        let cal_win = calendar_panel.clone();
         let ra_win = rec_active.clone();
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
@@ -1309,6 +1316,11 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         clipboard_backend::ClipKind::Text
                     };
                     cp_win.set_open(true, Some(kind));
+                } else if active_room == Room::Extras {
+                    dt_win.set_open(false);
+                    cp_win.set_open(false, None);
+                    ac_win.reset_power_confirms();
+                    cal_win.refresh();
                 } else {
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
@@ -1486,8 +1498,29 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             } else if dt_open.count() > 0 {
                 wc.open_room(Room::DropTray);
             } else {
-                prepare_music_page(&w, &st, &wc, &qp, &snap_ref);
-                wc.open_room(Room::Music);
+                // Zone routing inside the single unified pill:
+                // clock -> Calendar, music chip -> Music, Wi-Fi/battery -> Control centre
+                let target = gesture
+                    .widget()
+                    .and_then(|wid| wid.pick(x, y, gtk4::PickFlags::DEFAULT))
+                    .map(|picked| {
+                        if picked == w.island_pill.clock_label
+                            || picked.is_ancestor(&w.island_pill.clock_label)
+                        {
+                            Room::Extras
+                        } else if picked == w.island_pill.music_chip
+                            || picked.is_ancestor(&w.island_pill.music_chip)
+                        {
+                            Room::Music
+                        } else {
+                            Room::ActionCenter
+                        }
+                    })
+                    .unwrap_or(Room::ActionCenter);
+                if target == Room::Music {
+                    prepare_music_page(&w, &st, &wc, &qp, &snap_ref);
+                }
+                wc.open_room(target);
             }
         });
         widgets.morph_box.add_controller(open_gesture);

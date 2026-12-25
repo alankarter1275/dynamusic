@@ -143,15 +143,13 @@ pub fn load_css_with_watch(style_path: &Path) -> (CssProvider, Option<gio::FileM
 fn build_art_picture_slot() -> (Box, Picture) {
     let frame = Box::new(Orientation::Vertical, 0);
     frame.add_css_class("album-art-frame");
-    frame.set_size_request(180, 180);
+    frame.set_size_request(136, 136);
     frame.set_halign(Align::Center);
     frame.set_valign(Align::Center);
     frame.set_overflow(gtk4::Overflow::Hidden);
 
-    // Fix both minimum and natural size at 180x180 so Picture's intrinsic image
-    // dimensions cannot expand the circular frame or misalign the volume ring.
     let spacer = Box::new(Orientation::Vertical, 0);
-    spacer.set_size_request(180, 180);
+    spacer.set_size_request(136, 136);
 
     let pic = Picture::new();
     pic.set_content_fit(ContentFit::Cover);
@@ -358,7 +356,7 @@ pub fn build(app: &Application) -> AppWidgets {
     art_bg_large.add_css_class("album-art-bg");
     art_bg_large.set_halign(Align::Center);
     art_bg_large.set_valign(Align::Center);
-    art_bg_large.set_size_request(180, 180);
+    art_bg_large.set_size_request(136, 136);
 
     let art_icon_large = Label::new(Some("󰽰"));
     art_icon_large.add_css_class("album-art-icon");
@@ -379,58 +377,62 @@ pub fn build(app: &Application) -> AppWidgets {
     art_volume_overlay.set_child(Some(&large_art_stack));
 
     let volume_ring_area = DrawingArea::new();
-    volume_ring_area.set_size_request(200, 200);
+    volume_ring_area.set_size_request(136, 136);
     volume_ring_area.set_halign(Align::Center);
     volume_ring_area.set_valign(Align::Center);
+    volume_ring_area.set_visible(false);
     art_volume_overlay.add_overlay(&volume_ring_area);
 
     let title_label = Label::new(Some("Song Title"));
     title_label.add_css_class("song-title");
-    title_label.set_halign(Align::Center);
+    title_label.set_halign(Align::Start);
     title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    title_label.set_max_width_chars(30);
+    title_label.set_max_width_chars(22);
 
     let artist_label = Label::new(Some("Artist Name"));
     artist_label.add_css_class("song-artist");
-    artist_label.set_halign(Align::Center);
+    artist_label.set_halign(Align::Start);
     artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    artist_label.set_max_width_chars(30);
+    artist_label.set_max_width_chars(26);
 
     let text_box = Box::new(Orientation::Vertical, 2);
-    text_box.set_halign(Align::Center);
-    text_box.set_margin_bottom(10);
+    text_box.set_halign(Align::Start);
+    text_box.set_hexpand(true);
     text_box.append(&title_label);
     text_box.append(&artist_label);
 
     let time_elapsed = Label::new(Some("0:00"));
     time_elapsed.add_css_class("time-label");
     time_elapsed.set_valign(Align::Center);
-    time_elapsed.set_size_request(40, -1);
-    time_elapsed.set_xalign(0.5);
+    time_elapsed.set_halign(Align::Start);
 
     let time_total = Label::new(Some("0:00"));
     time_total.add_css_class("time-label");
     time_total.set_valign(Align::Center);
-    time_total.set_size_request(40, -1);
-    time_total.set_xalign(0.5);
+    time_total.set_halign(Align::End);
 
     let progress_area = DrawingArea::new();
-    progress_area.set_size_request(-1, 24);
+    progress_area.set_size_request(-1, 20);
     progress_area.set_hexpand(true);
     progress_area.set_valign(Align::Center);
     progress_area.set_tooltip_text(Some("Click to seek • Double-click indicator to restart"));
 
-    let progress_box = Box::new(Orientation::Horizontal, 8);
-    progress_box.set_halign(Align::Fill);
-    progress_box.set_margin_start(35);
-    progress_box.set_margin_end(35);
-    progress_box.set_margin_bottom(8);
-    progress_box.append(&time_elapsed);
-    progress_box.append(&progress_area);
-    progress_box.append(&time_total);
+    let times_row = Box::new(Orientation::Horizontal, 8);
+    let times_spacer = Box::new(Orientation::Horizontal, 0);
+    times_spacer.set_hexpand(true);
+    times_row.append(&time_elapsed);
+    times_row.append(&times_spacer);
+    times_row.append(&time_total);
 
-    let controls_box = Box::new(Orientation::Horizontal, 20);
+    let progress_box = Box::new(Orientation::Vertical, 2);
+    progress_box.set_halign(Align::Fill);
+    progress_box.set_margin_top(6);
+    progress_box.append(&progress_area);
+    progress_box.append(&times_row);
+
+    let controls_box = Box::new(Orientation::Horizontal, 8);
     controls_box.set_halign(Align::Center);
+    controls_box.set_margin_top(4);
 
     let btn_shuffle = Button::new();
     btn_shuffle.add_css_class("btn-toggle");
@@ -484,28 +486,39 @@ pub fn build(app: &Application) -> AppWidgets {
     controls_box.append(&btn_play);
     controls_box.append(&btn_next);
     controls_box.append(&btn_repeat);
-    controls_box.set_margin_bottom(14);
 
-    player_box.append(&art_volume_overlay);
-    player_box.append(&text_box);
-    player_box.append(&progress_box);
-    player_box.append(&controls_box);
+    // Exact DESIGN.md horizontal Media card (02-media.png):
+    // 136px cover left + info/queue-btn/wavy-progress/controls right
+    let queue_btn = Button::with_label("󰒒");
+    queue_btn.set_css_classes(&["queue-circle-btn"]);
+    queue_btn.set_can_focus(false);
+    queue_btn.set_valign(Align::Start);
+    queue_btn.set_size_request(40, 40);
+    queue_btn.set_tooltip_text(Some("Open Queue & Search"));
+
+    let top_meta_row = Box::new(Orientation::Horizontal, 8);
+    top_meta_row.append(&text_box);
+    top_meta_row.append(&queue_btn);
+
+    let right_col = Box::new(Orientation::Vertical, 4);
+    right_col.set_hexpand(true);
+    right_col.set_valign(Align::Center);
+    right_col.append(&top_meta_row);
+    right_col.append(&progress_box);
+    right_col.append(&controls_box);
+
+    let med_card = Box::new(Orientation::Horizontal, 16);
+    med_card.add_css_class("iv2-med-card");
+    med_card.set_hexpand(true);
+    med_card.set_valign(Align::Center);
+    med_card.append(&art_volume_overlay);
+    med_card.append(&right_col);
+
+    player_box.add_css_class("iv2-med-wrap");
+    player_box.append(&med_card);
 
     let player_overlay = Overlay::new();
     player_overlay.set_child(Some(&player_box));
-
-    let queue_btn_container = Box::new(Orientation::Horizontal, 0);
-    queue_btn_container.set_halign(Align::End);
-    queue_btn_container.set_valign(Align::Start);
-    queue_btn_container.set_margin_top(8);
-    queue_btn_container.set_margin_end(12);
-
-    let queue_btn = Button::with_label("");
-    queue_btn.set_css_classes(&["queue-circle-btn"]);
-    queue_btn.set_can_focus(false);
-    queue_btn.set_tooltip_text(Some("Open Queue & Search"));
-    queue_btn_container.append(&queue_btn);
-    player_overlay.add_overlay(&queue_btn_container);
 
     view_stack.add_named(&player_overlay, Some("player_page"));
 
@@ -523,6 +536,7 @@ pub fn build(app: &Application) -> AppWidgets {
     let main_content = Box::new(Orientation::Vertical, 0);
     main_content.set_hexpand(true);
     main_content.set_vexpand(true);
+    room_tabs.set_visible(false);
     main_content.append(&room_tabs);
     main_content.append(&room_stack);
 
