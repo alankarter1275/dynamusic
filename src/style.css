@@ -99,13 +99,13 @@ entry:focus-visible {
 
 #morph_box.expanded.compact-card-mode {
     min-width: 430px;
-    min-height: 180px;
+    min-height: 528px;
     border-radius: 36px;
 }
 
 #morph_box.expanded.music-card-mode {
     min-width: 460px;
-    min-height: 196px;
+    min-height: 360px;
     border-radius: 36px;
 }
 
@@ -758,8 +758,10 @@ button.island-drop-badge:hover {
 /* ------------------------------------ */
 
 #main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 220ms cubic-bezier(0.16, 1.0, 0.3, 1.0); padding: 0px; margin: 0px; }
-#main_container.floating-mode { min-width: 380px; min-height: 260px; }
+#main_container.floating-mode { min-width: 430px; min-height: 260px; }
 #main_container.clipboard-mode { min-width: 720px; min-height: 440px; }
+#main_container.compact-card-mode { min-width: 430px; min-height: 528px; }
+#main_container.music-card-mode { min-width: 460px; min-height: 360px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
 
 /* --- ROOM TABS --- */
