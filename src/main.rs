@@ -13,6 +13,8 @@ mod ipc;
 mod launcher_backend;
 mod mpd_client;
 #[allow(dead_code)]
+mod notifications;
+#[allow(dead_code)]
 mod pill_data;
 mod player_view;
 mod queue;
