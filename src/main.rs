@@ -11,10 +11,9 @@ mod controls;
 mod drop_tray;
 mod ipc;
 mod island_pill;
-#[allow(dead_code)]
 mod island_widgets;
-#[allow(dead_code)]
 mod launcher_backend;
+mod launcher_view;
 mod mpd_client;
 #[allow(dead_code)]
 mod notifications;
@@ -1186,6 +1185,146 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .room_stack
         .add_named(&calendar_panel.container, Some(Room::Extras.as_name()));
 
+    let countdown = Rc::new(RefCell::new(pill_data::CountdownTimer::new()));
+    let timer_tick_running = Rc::new(Cell::new(false));
+    let start_timer_cb: Rc<dyn Fn(u64)> = {
+        let cd = countdown.clone();
+        let running = timer_tick_running.clone();
+        let w_t = widgets.clone();
+        let ra_t = rec_active.clone();
+        let rs_t = rec_secs.clone();
+        Rc::new(move |secs| {
+            let now = std::time::Instant::now();
+            cd.borrow_mut().start(secs, "Timer", now);
+            let txt = pill_data::format_timer(secs);
+            w_t.island_pill
+                .sync_mode(ra_t.get(), &system::format_elapsed_mm_ss(rs_t.get()), true, &txt);
+            if running.replace(true) {
+                return;
+            }
+            let cd_r = cd.clone();
+            let run_r = running.clone();
+            let w_r = w_t.clone();
+            let ra_r = ra_t.clone();
+            let rs_r = rs_t.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+                let now = std::time::Instant::now();
+                let ev = cd_r.borrow_mut().tick(now);
+                match ev {
+                    pill_data::TimerEvent::Finished => {
+                        run_r.set(false);
+                        w_r.island_pill.show_timer_finished();
+                        glib::ControlFlow::Break
+                    }
+                    pill_data::TimerEvent::Tick => {
+                        let rem = cd_r.borrow().remaining_secs(now);
+                        w_r.island_pill.sync_mode(
+                            ra_r.get(),
+                            &system::format_elapsed_mm_ss(rs_r.get()),
+                            true,
+                            &pill_data::format_timer(rem),
+                        );
+                        glib::ControlFlow::Continue
+                    }
+                    pill_data::TimerEvent::None => {
+                        if !cd_r.borrow().is_running() {
+                            run_r.set(false);
+                            glib::ControlFlow::Break
+                        } else {
+                            glib::ControlFlow::Continue
+                        }
+                    }
+                }
+            });
+        })
+    };
+    {
+        let cd = countdown.clone();
+        let w_d = widgets.clone();
+        let ra_d = rec_active.clone();
+        let rs_d = rec_secs.clone();
+        widgets.island_pill.timer_dismiss_btn.connect_clicked(move |_| {
+            cd.borrow_mut().reset();
+            w_d.island_pill.stack.set_visible_child_name("idle");
+            w_d.island_pill.sync_mode(
+                ra_d.get(),
+                &system::format_elapsed_mm_ss(rs_d.get()),
+                false,
+                "00:00",
+            );
+        });
+    }
+
+    let launcher_panel = {
+        let wc_c = win_ctrl.clone();
+        let on_close: Rc<dyn Fn()> = Rc::new(move || wc_c.close());
+        let toast_l = widgets.toast.clone();
+        let on_toast: Rc<dyn Fn(&str, bool)> = Rc::new(move |msg, err| toast_l.show(msg, err));
+        let wc_open = win_ctrl.clone();
+        let on_open_room: Rc<dyn Fn(&'static str)> = Rc::new(move |name| {
+            if let Some(r) = Room::from_name(name) {
+                wc_open.open_room(r);
+            }
+        });
+        let cf_slot = coffee_state_slot.clone();
+        let on_coffee: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(cb) = cf_slot.borrow().as_ref() {
+                cb(true, None);
+            }
+        });
+        let dnd_slot = dnd_state_slot.clone();
+        let dnd_flag = dnd_enabled.clone();
+        let on_dnd: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(cb) = dnd_slot.borrow().as_ref() {
+                cb(!dnd_flag.get());
+            }
+        });
+        let on_rec: Rc<dyn Fn(bool)> = Rc::new(move |region| {
+            let _ = system::run_recording_script(
+                if region {
+                    RecordMode::Region
+                } else {
+                    RecordMode::Full
+                },
+                false,
+            );
+        });
+        let w_cp = widgets.clone();
+        let ra_cp = rec_active.clone();
+        let rs_cp = rec_secs.clone();
+        let cd_cp = countdown.clone();
+        let on_copied: Rc<dyn Fn()> = Rc::new(move || {
+            let ra = ra_cp.clone();
+            let rs = rs_cp.clone();
+            let cd = cd_cp.clone();
+            w_cp.island_pill
+                .show_pill_toast("󰄬", "Copied", None, false, move |pill| {
+                    let active = cd.borrow().is_active();
+                    let rem = cd.borrow().remaining_secs(std::time::Instant::now());
+                    pill.sync_mode(
+                        ra.get(),
+                        &system::format_elapsed_mm_ss(rs.get()),
+                        active,
+                        &pill_data::format_timer(rem),
+                    );
+                });
+        });
+        launcher_view::LauncherPanel::new(
+            cfg.commands.clone(),
+            on_close,
+            on_toast,
+            on_open_room,
+            start_timer_cb,
+            on_coffee,
+            on_dnd,
+            on_rec,
+            on_copied,
+        )
+    };
+    widgets
+        .room_stack
+        .add_named(&launcher_panel.container, Some(Room::Launcher.as_name()));
+
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone(), bar_targets.clone());
 
     let ctx = RuntimeCtx {
@@ -1284,6 +1423,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let ac_win = action_center.clone();
         let cp_win = clipboard_panel.clone();
         let cal_win = calendar_panel.clone();
+        let lp_win = launcher_panel.clone();
         let ra_win = rec_active.clone();
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
@@ -1338,6 +1478,11 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
                     cal_win.show_peek();
+                } else if active_room == Room::Launcher {
+                    dt_win.set_open(false);
+                    cp_win.set_open(false, None);
+                    ac_win.reset_power_confirms();
+                    lp_win.open_mode("search");
                 } else {
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
@@ -1552,6 +1697,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let qp = q_panel.clone();
         let pl = player.clone();
         let cp_key = clipboard_panel.clone();
+        let lp_key = launcher_panel.clone();
         let playing_flag = is_mpd_playing.clone();
         let tx = cmd_tx.clone();
         key_ctrl.connect_key_pressed(move |_, keyval, _, mask| {
@@ -1570,6 +1716,19 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     return Propagation::Stop;
                 }
                 return Propagation::Proceed;
+            }
+            if wc.active_room() == Room::Launcher {
+                match keyval {
+                    Key::Down => {
+                        lp_key.move_selection(1);
+                        return Propagation::Stop;
+                    }
+                    Key::Up => {
+                        lp_key.move_selection(-1);
+                        return Propagation::Stop;
+                    }
+                    _ => {}
+                }
             }
 
             if matches!(keyval, Key::s | Key::S) && mask.contains(ModifierType::CONTROL_MASK) {

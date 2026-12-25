@@ -43,7 +43,9 @@ impl Room {
             "action_center" => Some(Self::ActionCenter),
             "clipboard_text" | "clip-text" => Some(Self::ClipboardText),
             "clipboard_image" | "clip-image" => Some(Self::ClipboardImage),
-            "launcher" => Some(Self::Launcher),
+            "launcher" | "command" | "power" | "timer" | "weather" | "battery" => {
+                Some(Self::Launcher)
+            }
             "notifications" => Some(Self::Notifications),
             "extras" | "calendar" => Some(Self::Extras),
             _ => None,
@@ -354,6 +356,13 @@ impl WindowController {
             self.morph_box.remove_css_class("compact-card-mode");
             self.main_container.remove_css_class("compact-card-mode");
         }
+        if room == Room::Launcher {
+            self.morph_box.add_css_class("launcher-card-mode");
+            self.main_container.add_css_class("launcher-card-mode");
+        } else {
+            self.morph_box.remove_css_class("launcher-card-mode");
+            self.main_container.remove_css_class("launcher-card-mode");
+        }
         if room == Room::Extras {
             self.morph_box.add_css_class("peek-card-mode");
             self.main_container.add_css_class("peek-card-mode");
@@ -516,6 +525,8 @@ impl WindowController {
             ctrl_done.main_container.remove_css_class("peek-card-mode");
             ctrl_done.morph_box.remove_css_class("calendar-card-mode");
             ctrl_done.main_container.remove_css_class("calendar-card-mode");
+            ctrl_done.morph_box.remove_css_class("launcher-card-mode");
+            ctrl_done.main_container.remove_css_class("launcher-card-mode");
             ctrl_done.morph_box.remove_css_class("music-card-mode");
             ctrl_done.main_container.remove_css_class("music-card-mode");
             ctrl_done

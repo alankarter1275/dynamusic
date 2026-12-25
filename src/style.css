@@ -115,6 +115,12 @@ entry:focus-visible {
     border-radius: 36px;
 }
 
+#morph_box.expanded.launcher-card-mode {
+    min-width: 430px;
+    min-height: 410px;
+    border-radius: 36px;
+}
+
 #morph_box.expanded.music-card-mode {
     min-width: 460px;
     min-height: 184px;
@@ -792,6 +798,7 @@ button.island-drop-badge:hover {
 #main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
 #main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
+#main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
 #main_container.music-card-mode { min-width: 460px; min-height: 184px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 420px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
@@ -1173,6 +1180,94 @@ scrollbar, scrollbar contents, scrollbar slider {
     margin: 0px;
     font-size: 15px;
     box-shadow: none;
+}
+
+/* --- STAGE 4: LAUNCHER, COMMAND MODE, POWER, TIMER, WEATHER --- */
+
+.iv2-big-result {
+    background-color: @surface;
+    border-radius: 24px;
+    padding: 16px 20px;
+}
+.iv2-big-result-val {
+    color: @accent_text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 40px;
+    font-weight: 700;
+}
+
+button.iv2-list-row {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 20px;
+    padding: 8px 10px;
+    transition: background-color 120ms ease;
+}
+button.iv2-list-row:hover {
+    background-color: alpha(@surface, 0.75);
+}
+button.iv2-list-row.selected {
+    background-color: @selected;
+}
+
+.iv2-list-badge {
+    background-color: @control;
+    color: @text;
+    border-radius: 12px;
+    font-family: 'JetBrainsMono Nerd Font Propo', 'Roboto Flex', sans-serif;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+button.iv2-mode-btn {
+    min-height: 48px;
+    border-radius: 14px;
+}
+button.iv2-mode-btn.active {
+    border-radius: 24px;
+}
+
+button.iv2-power-tile {
+    background-color: @surface;
+    border: none;
+    box-shadow: none;
+    border-radius: 24px;
+    min-height: 92px;
+    padding: 8px 4px;
+    transition: background-color 140ms ease, border-radius 120ms ease;
+}
+button.iv2-power-tile:hover {
+    background-color: #3B4441;
+}
+button.iv2-power-tile:active {
+    background-color: #454F4B;
+    border-radius: 12px;
+}
+
+.iv2-power-icon {
+    color: @text;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 22px;
+}
+
+.iv2-timer-big {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 46px;
+    font-weight: 700;
+}
+
+.iv2-weather-hero {
+    background: linear-gradient(135deg, #17483C, #24384A);
+    border-radius: 24px;
+    padding: 18px 22px;
+}
+.iv2-weather-temp {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 56px;
+    font-weight: 700;
 }
 
 /* --- SAVE QUEUE UI STYLING --- */
