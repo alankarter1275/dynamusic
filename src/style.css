@@ -103,6 +103,18 @@ entry:focus-visible {
     border-radius: 36px;
 }
 
+#morph_box.expanded.peek-card-mode {
+    min-width: 430px;
+    min-height: 140px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.calendar-card-mode {
+    min-width: 430px;
+    min-height: 334px;
+    border-radius: 36px;
+}
+
 #morph_box.expanded.music-card-mode {
     min-width: 460px;
     min-height: 184px;
@@ -195,6 +207,17 @@ button.iv2-tile-text:hover {
     color: @text_dim;
     font-size: 15px;
     font-weight: 700;
+}
+
+button.iv2-peek-date-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 16px;
+    padding: 4px 0px;
+}
+button.iv2-peek-date-btn:hover {
+    background-color: alpha(@surface, 0.7);
 }
 
 .iv2-cal-title {
@@ -767,6 +790,8 @@ button.island-drop-badge:hover {
 #main_container.floating-mode { min-width: 430px; min-height: 260px; }
 #main_container.clipboard-mode { min-width: 720px; min-height: 440px; }
 #main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
+#main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
+#main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.music-card-mode { min-width: 460px; min-height: 184px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 420px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }

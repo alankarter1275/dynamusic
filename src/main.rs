@@ -1165,6 +1165,23 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .add_named(&clipboard_panel.container, Some(Room::ClipboardText.as_name()));
 
     let calendar_panel = calendar_view::CalendarPanel::new();
+    {
+        let mb = widgets.morph_box.clone();
+        let mc = widgets.main_container.clone();
+        calendar_panel.set_on_mode_change(move |is_cal| {
+            if is_cal {
+                mb.remove_css_class("peek-card-mode");
+                mc.remove_css_class("peek-card-mode");
+                mb.add_css_class("calendar-card-mode");
+                mc.add_css_class("calendar-card-mode");
+            } else {
+                mb.remove_css_class("calendar-card-mode");
+                mc.remove_css_class("calendar-card-mode");
+                mb.add_css_class("peek-card-mode");
+                mc.add_css_class("peek-card-mode");
+            }
+        });
+    }
     widgets
         .room_stack
         .add_named(&calendar_panel.container, Some(Room::Extras.as_name()));
@@ -1320,7 +1337,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
-                    cal_win.refresh();
+                    cal_win.show_peek();
                 } else {
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
