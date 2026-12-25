@@ -359,13 +359,15 @@ pub fn build(app: &Application) -> AppWidgets {
     let art_volume_overlay = Overlay::new();
     art_volume_overlay.set_margin_top(0);
     art_volume_overlay.set_margin_bottom(0);
-    art_volume_overlay.set_halign(Align::Center);
+    art_volume_overlay.set_hexpand(false);
+    art_volume_overlay.set_halign(Align::Start);
     art_volume_overlay.set_valign(Align::Center);
 
     let large_art_stack = Stack::new();
     large_art_stack.set_transition_type(StackTransitionType::Crossfade);
     large_art_stack.set_transition_duration(350);
-    large_art_stack.set_halign(Align::Center);
+    large_art_stack.set_hexpand(false);
+    large_art_stack.set_halign(Align::Start);
 
     let art_bg_large = Box::new(Orientation::Vertical, 0);
     art_bg_large.add_css_class("album-art-bg");
@@ -375,7 +377,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let art_icon_large = Label::new(Some("󰽰"));
     art_icon_large.add_css_class("album-art-icon");
-    art_icon_large.set_hexpand(true);
+    art_icon_large.set_hexpand(false);
     art_icon_large.set_vexpand(true);
     art_icon_large.set_halign(Align::Center);
     art_icon_large.set_valign(Align::Center);
@@ -504,7 +506,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     // Exact DESIGN.md horizontal Media card (02-media.png):
     // 136px cover left + info/queue-btn/wavy-progress/controls right
-    let queue_btn = Button::with_label("󰒒");
+    let queue_btn = Button::with_label("");
     queue_btn.set_css_classes(&["queue-circle-btn"]);
     queue_btn.set_can_focus(false);
     queue_btn.set_valign(Align::Start);
