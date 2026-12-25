@@ -71,7 +71,7 @@ pub fn draw_visualizer(cr: &gtk4::cairo::Context, bars: &[f64], alpha: f64) {
         let y_bottom = VIS_CENTER_Y + (h / 2.0) - half_cap;
 
         let gradient = gtk4::cairo::LinearGradient::new(x, y_bottom, x, y_top);
-        gradient.add_color_stop_rgba(0.0, 0.380, 0.686, 0.937, alpha);
+        gradient.add_color_stop_rgba(0.0, 0.369, 0.859, 0.722, alpha);
         gradient.add_color_stop_rgba(1.0, 0.604, 0.824, 1.000, alpha);
         let _ = cr.set_source(&gradient);
 
@@ -283,7 +283,7 @@ fn draw_volume_ring(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &
     let vol = state.visual_volume.get().clamp(0.0, 100.0);
     if vol > 0.0 {
         let start = -std::f64::consts::FRAC_PI_2;
-        cr.set_source_rgba(0.380, 0.686, 0.937, alpha);
+        cr.set_source_rgba(0.369, 0.859, 0.722, alpha);
         cr.arc(
             center_x,
             center_y,
@@ -352,7 +352,7 @@ fn draw_progress(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &App
             cr.line_to(x_f, wave_y);
         }
         cr.line_to(left_track_end, center_y);
-        cr.set_source_rgb(0.38, 0.68, 0.93);
+        cr.set_source_rgb(0.369, 0.859, 0.722);
         cr.set_line_width(left_width);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         let _ = cr.stroke();
@@ -367,7 +367,7 @@ fn draw_progress(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &App
     cr.new_path();
     cr.move_to(current_pos, center_y - current_stretch);
     cr.line_to(current_pos, center_y + current_stretch);
-    cr.set_source_rgb(0.38, 0.68, 0.93);
+    cr.set_source_rgb(0.369, 0.859, 0.722);
     cr.set_line_width(current_width);
     cr.set_line_cap(gtk4::cairo::LineCap::Round);
     let _ = cr.stroke();

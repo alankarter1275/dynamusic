@@ -99,13 +99,19 @@ entry:focus-visible {
 
 #morph_box.expanded.compact-card-mode {
     min-width: 430px;
-    min-height: 528px;
+    min-height: 564px;
     border-radius: 36px;
 }
 
 #morph_box.expanded.music-card-mode {
     min-width: 460px;
-    min-height: 360px;
+    min-height: 204px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.music-card-mode.queue-open {
+    min-width: 460px;
+    min-height: 420px;
     border-radius: 36px;
 }
 
@@ -595,7 +601,7 @@ switch.iv2-switch:checked slider {
 }
 
 .iv2-empty {
-    padding: 24px 16px;
+    padding: 14px 12px;
 }
 .iv2-empty-icon {
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
@@ -760,8 +766,9 @@ button.island-drop-badge:hover {
 #main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 220ms cubic-bezier(0.16, 1.0, 0.3, 1.0); padding: 0px; margin: 0px; }
 #main_container.floating-mode { min-width: 430px; min-height: 260px; }
 #main_container.clipboard-mode { min-width: 720px; min-height: 440px; }
-#main_container.compact-card-mode { min-width: 430px; min-height: 528px; }
-#main_container.music-card-mode { min-width: 460px; min-height: 360px; }
+#main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
+#main_container.music-card-mode { min-width: 460px; min-height: 204px; }
+#main_container.music-card-mode.queue-open { min-width: 460px; min-height: 420px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
 
 /* --- ROOM TABS --- */
@@ -1078,6 +1085,70 @@ scrollbar, scrollbar contents, scrollbar slider {
 /* --- OPTICAL BALANCING FOR SPECIFIC ICONS --- */
 .shuffle-off-icon { font-size: 26px; }
 .row-action-btn.add-btn { font-size: 24px; }
+
+/* High-priority overrides for Island v2 horizontal Media card (02-media.png)
+   so legacy 180px cover / 50px button rules never clip the right edge. */
+.iv2-med-card .album-art-frame,
+.iv2-med-card .album-art-bg {
+    min-width: 136px;
+    min-height: 136px;
+    border-radius: 18px;
+    background: linear-gradient(160deg, @warm, #8C4A3C);
+}
+.iv2-med-card .album-art-icon {
+    font-size: 62px;
+    color: @on_accent;
+}
+.iv2-med-card button.btn-skip,
+.iv2-med-card button.btn-toggle {
+    background: transparent;
+    color: @text;
+    border: none;
+    border-radius: 18px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0px;
+    margin: 0px;
+    font-size: 16px;
+    box-shadow: none;
+}
+.iv2-med-card button.btn-skip:hover,
+.iv2-med-card button.btn-toggle:hover {
+    background-color: alpha(@control, 0.7);
+}
+.iv2-med-card button.btn-toggle.active {
+    color: @accent;
+}
+.iv2-med-card .shuffle-off-icon {
+    font-size: 18px;
+}
+.iv2-med-card button.btn-play {
+    background-color: @accent;
+    color: @on_accent;
+    border: none;
+    border-radius: 16px;
+    min-width: 56px;
+    min-height: 40px;
+    padding: 0px;
+    margin: 0px;
+    font-size: 16px;
+    box-shadow: none;
+}
+.iv2-med-card button.btn-play:hover {
+    background-color: @accent_text;
+}
+.iv2-med-card button.queue-circle-btn {
+    background-color: @control;
+    color: @text;
+    border: none;
+    border-radius: 20px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0px;
+    margin: 0px;
+    font-size: 15px;
+    box-shadow: none;
+}
 
 /* --- SAVE QUEUE UI STYLING --- */
 

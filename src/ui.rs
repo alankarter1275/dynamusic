@@ -332,7 +332,22 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let view_stack = Stack::new();
     view_stack.set_transition_type(StackTransitionType::SlideLeftRight);
-    view_stack.set_transition_duration(300);
+    view_stack.set_transition_duration(240);
+    view_stack.set_hhomogeneous(false);
+    view_stack.set_vhomogeneous(false);
+    {
+        let mb = morph_box.clone();
+        let mc = main_container.clone();
+        view_stack.connect_visible_child_name_notify(move |vs| {
+            if vs.visible_child_name().as_deref() == Some("queue_page") {
+                mb.add_css_class("queue-open");
+                mc.add_css_class("queue-open");
+            } else {
+                mb.remove_css_class("queue-open");
+                mc.remove_css_class("queue-open");
+            }
+        });
+    }
     view_stack.set_hexpand(true);
     view_stack.set_vexpand(true);
 
@@ -507,13 +522,14 @@ pub fn build(app: &Application) -> AppWidgets {
     right_col.append(&progress_box);
     right_col.append(&controls_box);
 
-    let med_card = Box::new(Orientation::Horizontal, 16);
+    let med_card = Box::new(Orientation::Horizontal, 14);
     med_card.add_css_class("iv2-med-card");
     med_card.set_hexpand(true);
     med_card.set_valign(Align::Center);
     med_card.append(&art_volume_overlay);
     med_card.append(&right_col);
 
+    player_box.set_valign(Align::Center);
     player_box.add_css_class("iv2-med-wrap");
     player_box.append(&med_card);
 
