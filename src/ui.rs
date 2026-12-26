@@ -1,4 +1,5 @@
 use crate::config;
+use crate::island_morph::IslandMorph;
 use crate::island_pill::IslandPill;
 use crate::state::Room;
 use crate::toast::ToastBanner;
@@ -21,8 +22,7 @@ const CSS_RELOAD_DEBOUNCE: Duration = Duration::from_millis(40);
 pub struct AppWidgets {
     pub window: ApplicationWindow,
     pub bg_catcher: Box,
-    pub morph_box: Box,
-    pub island_stack: Stack,
+    pub morph_box: IslandMorph,
     pub main_container: Box,
     #[allow(dead_code)]
     pub room_tabs: Box,
@@ -211,12 +211,9 @@ pub fn build(app: &Application) -> AppWidgets {
     layout_box.set_halign(Align::Center);
     layout_box.set_valign(Align::Start);
 
-    let morph_box = Box::new(Orientation::Vertical, 0);
-    morph_box.set_widget_name("morph_box");
+    let morph_box = IslandMorph::new();
     morph_box.set_halign(Align::Center);
     morph_box.set_valign(Align::Start);
-    morph_box.set_overflow(gtk4::Overflow::Hidden);
-    morph_box.set_size_request(-1, 44);
 
     let content_stack = Stack::new();
     content_stack.set_transition_type(StackTransitionType::None);
@@ -342,25 +339,15 @@ pub fn build(app: &Application) -> AppWidgets {
     view_stack.set_hhomogeneous(false);
     view_stack.set_vhomogeneous(false);
     {
-        let mb = morph_box.clone();
         let mc = main_container.clone();
         view_stack.connect_visible_child_name_notify(move |vs| {
             let name = vs.visible_child_name();
             if name.as_deref() == Some("queue_page") {
-                mb.add_css_class("queue-open");
-                mc.add_css_class("queue-open");
-                mb.remove_css_class("lyrics-open");
-                mc.remove_css_class("lyrics-open");
+                mc.set_size_request(460, 492);
             } else if name.as_deref() == Some("lyrics_page") {
-                mb.remove_css_class("queue-open");
-                mc.remove_css_class("queue-open");
-                mb.add_css_class("lyrics-open");
-                mc.add_css_class("lyrics-open");
+                mc.set_size_request(460, 520);
             } else {
-                mb.remove_css_class("queue-open");
-                mc.remove_css_class("queue-open");
-                mb.remove_css_class("lyrics-open");
-                mc.remove_css_class("lyrics-open");
+                mc.set_size_request(460, 188);
             }
         });
     }
@@ -644,16 +631,7 @@ pub fn build(app: &Application) -> AppWidgets {
     pill_row.append(&rec_pill_box);
     pill_row.append(&drop_badge_btn);
 
-    let island_stack = Stack::new();
-    island_stack.set_transition_type(StackTransitionType::None);
-    island_stack.set_hhomogeneous(false);
-    island_stack.set_vhomogeneous(false);
-    island_stack.set_interpolate_size(false);
-    island_stack.add_named(&pill_row, Some("pill"));
-    island_stack.add_named(&main_container, Some("card"));
-    island_stack.set_visible_child_name("pill");
-
-    morph_box.append(&island_stack);
+    morph_box.set_children(&pill_row, &main_container);
     layout_box.append(&morph_box);
     bg_catcher.append(&layout_box);
     window.set_child(Some(&bg_catcher));
@@ -662,7 +640,6 @@ pub fn build(app: &Application) -> AppWidgets {
         window,
         bg_catcher,
         morph_box,
-        island_stack,
         main_container,
         room_tabs,
         music_tab_btn,

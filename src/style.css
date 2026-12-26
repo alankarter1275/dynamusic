@@ -48,16 +48,13 @@ entry:focus-visible {
 }
 
 #morph_box {
-    background-color: @island;
+    background-color: transparent;
     border: none;
-    border-radius: 22px;
+    border-radius: 0px;
     padding: 0px;
     margin-top: 8px;
-    min-width: 44px;
-    min-height: 44px;
-    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.32);
-
-    transition: border-radius 150ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
+    box-shadow: none;
+    transition: none;
 }
 
 #morph_box.music-playing {
@@ -69,8 +66,8 @@ entry:focus-visible {
 }
 
 #morph_box.drag-over {
-    border: 2px dashed @accent;
-    background-color: @island;
+    background-color: transparent;
+    border: none;
 }
 
 #morph_box.expanded.has-drop {
@@ -78,9 +75,9 @@ entry:focus-visible {
 }
 
 #morph_box.expanded {
-    border-radius: 36px;
+    border-radius: 0px;
     padding: 0px;
-    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.38);
+    box-shadow: none;
 }
 
 #morph_box.expanded.floating-mode,
@@ -1155,7 +1152,7 @@ button.island-drop-badge:hover {
 
 /* ------------------------------------ */
 
-#main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 140ms ease-out; padding: 0px; margin: 0px; }
+#main_container { min-width: 0px; min-height: 0px; opacity: 1.0; padding: 0px; margin: 0px; }
 #main_container.floating-mode { min-width: 430px; min-height: 296px; }
 #main_container.polkit-card-mode { min-width: 430px; min-height: 286px; }
 #main_container.clipboard-mode { min-width: 680px; min-height: 492px; }

@@ -1,3 +1,4 @@
+use crate::island_morph::IslandMorph;
 pub use crate::mpd_client::MpdState;
 
 use gtk4::prelude::*;
@@ -12,10 +13,6 @@ const RESTING_DOT_PX: f64 = 3.5;
 const DEFAULT_VISUALIZER_ALPHA: f64 = 0.50;
 const DEFAULT_VOLUME: f64 = 50.0;
 const DEFAULT_CAIRO_TOTAL: f64 = 100.0;
-
-const MINI_REVEAL_DELAY: Duration = Duration::from_millis(30);
-const OPEN_ANIM_DURATION: Duration = Duration::from_millis(180);
-const CLOSE_ANIM_DURATION: Duration = Duration::from_millis(150);
 
 const MINI_PREP_CLASSES: [&str; 2] = ["show-mini-prep", "collapse-prep"];
 const ALL_MINI_CLASSES: [&str; 3] = ["hide-mini", "show-mini-prep", "collapse-prep"];
@@ -191,6 +188,7 @@ pub struct AppState {
     pub cairo_anim_phase: Cell<f64>,
     pub cairo_anim_amp: Cell<f64>,
     pub anim_playing: Cell<bool>,
+    pub music_card_h: Cell<i32>,
     pub transition: RefCell<TransitionState>,
 }
 
@@ -217,6 +215,7 @@ impl AppState {
             cairo_anim_phase: Cell::new(0.0),
             cairo_anim_amp: Cell::new(0.0),
             anim_playing: Cell::new(false),
+            music_card_h: Cell::new(188),
             transition: RefCell::new(TransitionState::default()),
         }
     }
@@ -233,7 +232,7 @@ pub struct WindowController {
     state: Rc<AppState>,
     window: ApplicationWindow,
     bg_catcher: gtk4::Box,
-    morph_box: gtk4::Box,
+    morph_box: IslandMorph,
     main_container: gtk4::Box,
     idle_view: Label,
     playing_view: gtk4::Box,
@@ -249,7 +248,7 @@ impl WindowController {
         state: Rc<AppState>,
         window: ApplicationWindow,
         bg_catcher: gtk4::Box,
-        morph_box: gtk4::Box,
+        morph_box: IslandMorph,
         main_container: gtk4::Box,
         idle_view: Label,
         playing_view: gtk4::Box,
@@ -284,7 +283,9 @@ impl WindowController {
                 }
                 if let Some(widget) = gesture.widget() {
                     if let Some(picked) = widget.pick(x, y, gtk4::PickFlags::DEFAULT) {
-                        if picked == ignore_box || picked.is_ancestor(&ignore_box) {
+                        if picked == *ignore_box.upcast_ref::<gtk4::Widget>()
+                            || picked.is_ancestor(&ignore_box)
+                        {
                             return;
                         }
                     }
@@ -295,6 +296,35 @@ impl WindowController {
         controller
             .bg_catcher
             .add_controller(controller.close_gesture.clone());
+
+        let c_fin = controller.clone();
+        controller.morph_box.set_on_finish(move |expanded| {
+            let token = c_fin.state.transition.borrow().anim_gen;
+            let (finished, should_hide) = {
+                let mut ts = c_fin.state.transition.borrow_mut();
+                let finished = ts.finish_anim(token);
+                (finished, finished && !ts.visible)
+            };
+            if !expanded {
+                c_fin.remove_mini_class("show-mini-prep");
+                c_fin.cleanup_room_classes();
+                c_fin
+                    .window
+                    .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
+            }
+            if finished {
+                if let Some(target_vis) =
+                    post_close_visibility_action(should_hide, c_fin.window.is_visible())
+                {
+                    if target_vis {
+                        c_fin.window.queue_allocate();
+                    }
+                    c_fin.window.set_visible(target_vis);
+                }
+            }
+            c_fin.sync_input_region();
+            c_fin.notify_change();
+        });
 
         controller
     }
@@ -360,6 +390,7 @@ impl WindowController {
     }
 
     pub fn open_room(&self, room: Room) {
+        self.morph_box.mark_trigger();
         let target_mode = TransitionState::target_mode_for(room);
         let (prev_mode, was_visible, was_animating, token) = {
             let mut ts = self.state.transition.borrow_mut();
@@ -374,194 +405,81 @@ impl WindowController {
             .set_keyboard_mode(TransitionState::keyboard_mode_for(target_mode));
         self.set_bg_close_enabled(target_mode == WindowMode::Overlay);
         self.bg_catcher.set_visible(true);
-        self.morph_box.remove_css_class("music-playing");
         self.main_container.set_visible(true);
         self.main_container.set_can_target(true);
-        if room == Room::DropTray {
-            self.morph_box.add_css_class("floating-mode");
-            self.main_container.add_css_class("floating-mode");
-        } else {
-            self.morph_box.remove_css_class("floating-mode");
-            self.main_container.remove_css_class("floating-mode");
-        }
-        if matches!(room, Room::ClipboardText | Room::ClipboardImage) {
-            self.morph_box.add_css_class("clipboard-mode");
-            self.main_container.add_css_class("clipboard-mode");
-        } else {
-            self.morph_box.remove_css_class("clipboard-mode");
-            self.main_container.remove_css_class("clipboard-mode");
-        }
-        if room == Room::ActionCenter {
-            self.morph_box.add_css_class("compact-card-mode");
-            self.main_container.add_css_class("compact-card-mode");
-        } else {
-            for cls in crate::action_center::ACTION_CENTER_MODE_CLASSES {
-                self.morph_box.remove_css_class(cls);
-                self.main_container.remove_css_class(cls);
-            }
-        }
-        if room == Room::Launcher {
-            self.morph_box.add_css_class("launcher-card-mode");
-            self.main_container.add_css_class("launcher-card-mode");
-        } else {
-            for cls in crate::launcher_view::LAUNCHER_MODE_CLASSES {
-                self.morph_box.remove_css_class(cls);
-                self.main_container.remove_css_class(cls);
-            }
-        }
-        if room == Room::Extras {
-            self.morph_box.add_css_class("peek-card-mode");
-            self.main_container.add_css_class("peek-card-mode");
-        } else {
-            self.morph_box.remove_css_class("peek-card-mode");
-            self.main_container.remove_css_class("peek-card-mode");
-            self.morph_box.remove_css_class("calendar-card-mode");
-            self.main_container.remove_css_class("calendar-card-mode");
-        }
-        if room == Room::Polkit {
-            self.morph_box.add_css_class("polkit-card-mode");
-            self.main_container.add_css_class("polkit-card-mode");
-        } else {
-            self.morph_box.remove_css_class("polkit-card-mode");
-            self.main_container.remove_css_class("polkit-card-mode");
-        }
-        if room == Room::Music {
-            self.morph_box.add_css_class("music-card-mode");
-            self.main_container.add_css_class("music-card-mode");
-        } else {
-            self.morph_box.remove_css_class("music-card-mode");
-            self.main_container.remove_css_class("music-card-mode");
-        }
+        self.apply_room_classes(room);
         self.show_room(room);
         self.hide_mini_views();
 
-        if prev_mode == target_mode && was_visible && !was_animating {
-            self.morph_box.add_css_class("expanded");
-            self.main_container.remove_css_class("ui-hide");
-            self.window.present();
-            self.state.transition.borrow_mut().finish_anim(token);
-            self.notify_change();
-            return;
-        }
-
-        if prev_mode != WindowMode::Collapsed
-            && prev_mode != target_mode
-            && was_visible
-            && !was_animating
-        {
-            self.morph_box.add_css_class("expanded");
-            self.main_container.remove_css_class("ui-hide");
-            self.sync_input_region();
-            self.window.present();
-            self.state.transition.borrow_mut().finish_anim(token);
-            self.notify_change();
-            return;
-        }
-
-        // Layer-shell stays anchored to all 4 edges at all times, so opening never
-        // unmaps the window (no vanish frame, no x=0 SwayFX flash, no black circle!).
-        self.sync_input_region();
         if !self.window.is_visible() {
             self.window.set_visible(true);
         }
-        self.morph_box.add_css_class("expanded");
-        self.main_container.remove_css_class("ui-hide");
+        self.sync_input_region();
         self.window.present();
 
-        let ctrl_done = self.clone();
-        gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
-            let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
-            if finished {
-                ctrl_done.sync_input_region();
-                ctrl_done.notify_change();
-            }
-        });
+        if prev_mode != WindowMode::Collapsed && was_visible && !was_animating {
+            // Already open (switching room directly): no pill->card morph needed.
+            self.state.transition.borrow_mut().finish_anim(token);
+            self.notify_change();
+            return;
+        }
+
+        // Smoothly morph pill -> card from CURRENT rendered size via add_tick_callback.
+        self.morph_box.morph_to(true, room.as_name());
         self.notify_change();
     }
 
     pub fn close(&self) {
+        self.morph_box.mark_trigger();
         self.window
             .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
         self.set_bg_close_enabled(false);
 
         let maybe_token = self.state.transition.borrow_mut().begin_close();
-        let token = match maybe_token {
-            Some(token) => token,
-            None => {
-                let (visible, is_animating) = {
-                    let ts = self.state.transition.borrow();
-                    (ts.visible, ts.is_animating)
-                };
-                if !is_animating {
-                    if let Some(target_vis) =
-                        post_close_visibility_action(!visible, self.window.is_visible())
-                    {
-                        self.window.set_visible(target_vis);
-                    }
-                    self.sync_input_region();
+        if maybe_token.is_none() {
+            let (visible, is_animating) = {
+                let ts = self.state.transition.borrow();
+                (ts.visible, ts.is_animating)
+            };
+            if !is_animating {
+                if let Some(target_vis) =
+                    post_close_visibility_action(!visible, self.window.is_visible())
+                {
+                    self.window.set_visible(target_vis);
                 }
-                return;
+                self.sync_input_region();
             }
-        };
-
-        self.prep_mini_views_for_reveal();
-        self.morph_box.remove_css_class("expanded");
-        self.main_container.set_can_target(false);
-        if self.state.current_mpd_state.get() != MpdState::Stopped {
-            self.morph_box.add_css_class("music-playing");
+            return;
         }
 
-        let ctrl_mini = self.clone();
-        gtk4::glib::timeout_add_local_once(MINI_REVEAL_DELAY, move || {
-            if ctrl_mini.state.transition.borrow().anim_gen != token {
-                return;
-            }
-            ctrl_mini.remove_mini_class("show-mini-prep");
-        });
+        self.prep_mini_views_for_reveal();
+        self.main_container.set_can_target(false);
 
-        let ctrl_done = self.clone();
-        gtk4::glib::timeout_add_local_once(CLOSE_ANIM_DURATION, move || {
-            let (finished, should_hide) = {
-                let mut ts = ctrl_done.state.transition.borrow_mut();
-                let finished = ts.finish_anim(token);
-                (finished, finished && !ts.visible)
-            };
-            if !finished {
-                return;
-            }
-            ctrl_done.morph_box.remove_css_class("floating-mode");
-            ctrl_done.main_container.remove_css_class("floating-mode");
-            ctrl_done.morph_box.remove_css_class("clipboard-mode");
-            ctrl_done.main_container.remove_css_class("clipboard-mode");
-            for cls in crate::action_center::ACTION_CENTER_MODE_CLASSES {
-                ctrl_done.morph_box.remove_css_class(cls);
-                ctrl_done.main_container.remove_css_class(cls);
-            }
-            ctrl_done.morph_box.remove_css_class("peek-card-mode");
-            ctrl_done.main_container.remove_css_class("peek-card-mode");
-            ctrl_done.morph_box.remove_css_class("calendar-card-mode");
-            ctrl_done.main_container.remove_css_class("calendar-card-mode");
-            for cls in crate::launcher_view::LAUNCHER_MODE_CLASSES {
-                ctrl_done.morph_box.remove_css_class(cls);
-                ctrl_done.main_container.remove_css_class(cls);
-            }
-            ctrl_done.morph_box.remove_css_class("music-card-mode");
-            ctrl_done.main_container.remove_css_class("music-card-mode");
-            ctrl_done
-                .window
-                .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
-            if let Some(target_vis) =
-                post_close_visibility_action(should_hide, ctrl_done.window.is_visible())
-            {
-                if target_vis {
-                    ctrl_done.window.queue_allocate();
-                }
-                ctrl_done.window.set_visible(target_vis);
-            }
-            ctrl_done.schedule_input_region_sync();
-            ctrl_done.notify_change();
-        });
+        // Smoothly morph card -> pill; keep card visible & room classes intact
+        // until IslandMorph::on_finish runs when the animation ends.
+        self.morph_box.morph_to(false, "close");
         self.notify_change();
+    }
+
+    fn apply_room_classes(&self, room: Room) {
+        // Set size directly via set_size_request instead of toggling CSS classes
+        // on `morph_box` or `main_container` — mutating classes on an ancestor of
+        // all 9 rooms invalidates 2,000+ CSS nodes (~400ms stall on every open!).
+        let (w, h) = match room {
+            Room::DropTray => (430, 296),
+            Room::Polkit => (430, 286),
+            Room::ClipboardText | Room::ClipboardImage => (680, 492),
+            Room::ActionCenter => (430, 540),
+            Room::Launcher => (430, 410),
+            Room::Extras => (430, 140),
+            Room::Music => (460, self.state.music_card_h.get()),
+            Room::Notifications => (530, 430),
+        };
+        self.main_container.set_size_request(w, h);
+    }
+
+    fn cleanup_room_classes(&self) {
+        // Room sizing is driven directly by `set_size_request` in `apply_room_classes`.
     }
 
     pub fn toggle(&self, room: Room) {
@@ -594,6 +512,7 @@ impl WindowController {
                 self.morph_box.add_css_class("music-playing");
             }
             self.clear_mini_classes();
+            self.morph_box.snap_to(false);
             self.window.set_visible(false);
         } else {
             self.bg_catcher.set_visible(true);

@@ -10,6 +10,7 @@ mod config;
 mod controls;
 mod drop_tray;
 mod ipc;
+mod island_morph;
 mod island_pill;
 mod island_widgets;
 mod launcher_backend;
@@ -286,21 +287,14 @@ fn sync_room_tabs_and_badge(
         widgets.clip_tab_btn.remove_css_class("active");
     }
 
-    let expanded = win_ctrl.is_expanded();
-    let show_rec = recording && !expanded;
-    let show_drop = drop_count > 0 && !expanded;
+    let _expanded = win_ctrl.is_expanded();
 
     // Island v2 single 44px pill replaces the legacy Arch / rec / drop widgets.
     widgets.content_stack.set_visible(false);
     widgets.rec_pill_box.set_visible(false);
     widgets.drop_badge_btn.set_visible(false);
-    // Switch cleanly between pill and card inside `island_stack` (crossfade +
-    // interpolate_size) so #morph_box never collapses to a 44x44 black dot and
-    // the pill never draws on top of a closing card.
+    // IslandMorph owns pill/card visibility and crossfade timing directly.
     widgets.island_pill.stack.set_visible(true);
-    widgets
-        .island_stack
-        .set_visible_child_name(if expanded { "card" } else { "pill" });
     widgets
         .island_pill
         .set_music(mpd_state == MpdState::Playing, &widgets.mini_title.text());
@@ -312,11 +306,7 @@ fn sync_room_tabs_and_badge(
         "00:00",
     );
 
-    if show_rec || show_drop {
-        widgets.morph_box.add_css_class("has-drop");
-    } else {
-        widgets.morph_box.remove_css_class("has-drop");
-    }
+    // Legacy morph_box CSS classes removed to avoid invalidating the full CSS tree.
 }
 
 fn apply_toggle_action(current: bool, action: ToggleAction) -> bool {
@@ -1348,22 +1338,19 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         ))
     };
     action_center.set_on_subpage_change({
-        let mb = widgets.morph_box.clone();
         let mc = widgets.main_container.clone();
         let wc_ac = win_ctrl.clone();
         move |mode_cls| {
             if wc_ac.active_room() != Room::ActionCenter {
                 return;
             }
-            for cls in action_center::ACTION_CENTER_MODE_CLASSES {
-                if *cls == mode_cls {
-                    mb.add_css_class(cls);
-                    mc.add_css_class(cls);
-                } else {
-                    mb.remove_css_class(cls);
-                    mc.remove_css_class(cls);
-                }
-            }
+            let (w, h) = match mode_cls {
+                "coffee-active-card-mode" => (430, 274),
+                "coffee-card-mode" => (430, 222),
+                "wifi-pw-card-mode" => (430, 230),
+                _ => (430, 540),
+            };
+            mc.set_size_request(w, h);
         }
     });
     widgets
@@ -1387,19 +1374,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
 
     let calendar_panel = calendar_view::CalendarPanel::new();
     {
-        let mb = widgets.morph_box.clone();
         let mc = widgets.main_container.clone();
         calendar_panel.set_on_mode_change(move |is_cal| {
             if is_cal {
-                mb.remove_css_class("peek-card-mode");
-                mc.remove_css_class("peek-card-mode");
-                mb.add_css_class("calendar-card-mode");
-                mc.add_css_class("calendar-card-mode");
+                mc.set_size_request(430, 334);
             } else {
-                mb.remove_css_class("calendar-card-mode");
-                mc.remove_css_class("calendar-card-mode");
-                mb.add_css_class("peek-card-mode");
-                mc.add_css_class("peek-card-mode");
+                mc.set_size_request(430, 140);
             }
         });
     }
@@ -1621,18 +1601,24 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         )
     };
     launcher_panel.set_on_subpage_change({
-        let mb = widgets.morph_box.clone();
         let mc = widgets.main_container.clone();
+        let wc_lp = win_ctrl.clone();
         move |mode_cls| {
-            for cls in launcher_view::LAUNCHER_MODE_CLASSES {
-                if *cls == mode_cls {
-                    mb.add_css_class(cls);
-                    mc.add_css_class(cls);
-                } else {
-                    mb.remove_css_class(cls);
-                    mc.remove_css_class(cls);
-                }
+            if wc_lp.active_room() != Room::Launcher {
+                return;
             }
+            let (w, h) = match mode_cls {
+                "calc-card-mode" => (430, 216),
+                "convert-app-mode" => (446, 353),
+                "theme-picker-mode" => (920, 170),
+                "power-card-mode" => (468, 120),
+                "power-confirm-mode" => (430, 156),
+                "battery-card-mode" => (430, 188),
+                "timer-card-mode" => (430, 256),
+                "weather-card-mode" => (430, 346),
+                _ => (430, 410),
+            };
+            mc.set_size_request(w, h);
         }
     });
     widgets
@@ -1640,6 +1626,17 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .add_named(&launcher_panel.container, Some(Room::Launcher.as_name()));
 
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone());
+    {
+        let st_h = state.clone();
+        widgets.view_stack.connect_visible_child_name_notify(move |vs| {
+            let h = match vs.visible_child_name().as_deref() {
+                Some("queue_page") => 492,
+                Some("lyrics_page") => 520,
+                _ => 188,
+            };
+            st_h.music_card_h.set(h);
+        });
+    }
     {
         let lp = lyrics_panel.clone();
         let vs = widgets.view_stack.clone();
@@ -1921,7 +1918,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
-                    if is_unfiltered_queue(&qp) {
+                    if !animating && is_unfiltered_queue(&qp) {
                         restore_queue_from_snapshot(&qp, &snap_ref);
                     }
                 }
