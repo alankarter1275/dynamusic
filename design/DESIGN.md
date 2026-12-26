@@ -11,7 +11,7 @@ If this file and a PNG disagree, follow this file and point out the conflict.
 - The pill and its panels are the same surface: the island grows into a card and shrinks back.
 - Dark surface, one accent colour, large rounded shapes.
 - Idle pill holds only workspaces, clock, battery and Wi-Fi (only when connected).
-- Music appears in the idle pill only while playing, in the middle. Workspaces and clock sit left of it, Wi-Fi and battery right.
+- Music, tray, timer and recording are "live activities". They appear only while active, in the middle. Workspaces and clock stay left, Wi-Fi and battery right. They never replace the idle pill.
 - Text and image clipboards are separate menus.
 - Text and names in the PNGs are sample data.
 
@@ -57,6 +57,8 @@ Card widths in the mockup: about 430 for most cards, 460 for the music queue car
 - **Brightness and volume OSD in the pill:** a plain thin bar, 150 x 8, radius 4, with icon and percentage. No handle.
 
 ## Components
+**Battery:** outline with a small nub, fill matching the level, then the number with a % sign. While charging, a bolt sits in the middle of the icon, slightly taller than it, with a dark gap around it. No separate bolt beside it. Below 20% the icon and number use the danger colour. Draw it as a custom widget.
+
 **Workspaces:** 8px dots; the focused one is an 18px accent bar.
 
 **Music player card** (`02-media.png`): cover on the left (136 wide, full height, radius 18). Right side: title, artist, album and source; one "queue and search" round button at the **top right**; wavy progress line in accent with flat remainder; elapsed and total time; then shuffle, previous, pause (56 wide, accent, radius 16), next, repeat. Shuffle and repeat turn accent when on.
@@ -73,10 +75,46 @@ Card widths in the mockup: about 430 for most cards, 460 for the music queue car
 
 **Other states:** see the PNG with the matching name.
 
+## Live activities (`00-live-activities.png`)
+- The front one is 176 x 36. With others active, a neighbour peeks out on each side (a 34px circle, tucked 8px under the front one, 80% opacity, icon only). Two active: one neighbour on the right.
+- The most recently started one comes to the front. A manual swipe holds until something new starts.
+- Two-finger horizontal swipe cycles them in a loop, one step per gesture. Scroll wheel and clicking a neighbour do the same.
+- Click the front one for its full card. Hovering the pill shows the small peek.
+- Keep the slot width fixed so the pill does not jiggle while cycling.
+- Volume, brightness and other brief messages still take over the pill, then give it back.
+
+## Converter
+Keep the existing build: back and title, one row of category chips that scrolls sideways, value field, two dropdowns with a swap button, result box (click or Enter copies). The dropdown list may extend past the island, so the input region must include it while open.
+
+## Lyrics
+Opened by the second round button on the player card. Background tinted from the cover. Header: back button and a capsule with round cover, title, artist, equaliser. Lines are bold and left aligned: current 32px in a light cover tint, others 21 to 22px fading with distance. Click a line to seek; on hover it gets a soft background and its time. Scrolling by hand pauses following and shows "Back to current line". Bottom: play/pause (rounded rectangle), wavy progress with times, Synced/Plain switch, source name. States: loading bars, none found.
+
+Optional, off by default: the current line replaces the song title in the pill (slot 290 wide).
+
+## Queue and search details
+Up next has "Open rmpc" (the MPD client), Save and Clear. Result rows show Play next and Add to queue on hover only. The artist filter shows as a removable chip in the search field. Long lists fade out at the bottom edge instead of cutting a row in half.
+
+## Changing cards
+The old contents must be invisible before the new ones appear: fade out 80ms, then fade in 150ms while the shape grows. Never show two cards at once.
+
+## Drop tray
+Four steps (PNGs `drop-tray-*`):
+1. A drag enters the pill: dashed accent border, "Drag here to hold".
+2. Over the island: it grows into a drop zone with an accent glow; file sheets fan out, with count and size.
+3. Holding: three tiles per row, image thumbnails, click to select, action bar (Drag all, Copy path, Open, Remove), Clear at top.
+4. Closed: "3 files" is a live activity, only while files are held.
+
+The tray holds references to files, not copies. Test drag-and-drop on the layer-shell surface early.
+
+## Animation
+Hover: small peek. Click: full card. Contents move between states rather than only fading (album art grows into the cover, clock slides into the peek). Build fades first, then shared movement.
+
+The window keeps a fixed size; only the island inside it animates (width, height, radius), 380ms cubic-bezier(.2,0,0,1) unless changed. Contents crossfade and clip to the shape. Keep the input region matched to the island.
+
 ## States (don't skip these)
 Each has a PNG in `screens/`; the pill ones are in `00-pill-states-more.png`.
 
-- **Pill:** charging (bolt), battery low (danger colour), volume muted, mic muted, recording with Stop on hover, timer finished, device connected, copy confirmation.
+- **Pill:** charging (bolt inside the battery), battery low (danger colour), volume muted, mic muted, recording with Stop on hover, timer finished, device connected, copy confirmation.
 - **Notifications:** with actions, critical (danger border), several (count chip).
 - **Prompts:** Wi-Fi password, Bluetooth pairing code, polkit wrong password, power-off confirm, timer setup.
 - **Off, empty and error:** Wi-Fi off, no notifications, empty queue, no search results, empty clipboard, weather unavailable. Never show a blank card.
@@ -103,5 +141,4 @@ Each has a PNG in `screens/`; the pill ones are in `00-pill-states-more.png`.
 4. One panel at a time.
 
 ## Not decided yet
-- Animation timing.
-- Music source (this decides how queue and search work).
+- Animation feel (snappy, smooth or bouncy).
