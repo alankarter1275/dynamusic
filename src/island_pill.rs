@@ -71,6 +71,7 @@ pub struct IslandPill {
     battery_pct: Label,
     battery_bolt: Label,
     drop_dot_btn: Button,
+    drop_count_label: Label,
 
     rec_time_label: Label,
     timer_time_label: Label,
@@ -397,19 +398,47 @@ impl IslandPill {
         battery_box.append(&battery_bar);
         battery_box.append(&battery_pct);
 
-        let drop_dot_btn = Button::with_label("󰆏 0");
+        let drop_dot_btn = Button::new();
         drop_dot_btn.add_css_class("island-drop-badge");
         drop_dot_btn.set_can_focus(false);
         drop_dot_btn.set_valign(Align::Center);
         drop_dot_btn.set_visible(false);
         drop_dot_btn.set_tooltip_text(Some("Open Drop Tray"));
 
+        let drop_inner = GtkBox::new(Orientation::Horizontal, 6);
+        drop_inner.set_valign(Align::Center);
+        let stack_ico = DrawingArea::new();
+        stack_ico.set_content_width(28);
+        stack_ico.set_content_height(18);
+        stack_ico.set_valign(Align::Center);
+        stack_ico.set_draw_func(|_, cr, _, _| {
+            let sheets: [(f64, (f64, f64, f64)); 3] = [
+                (1.0, (1.0, 0.835, 0.604)),   // #FFD59A amber
+                (8.5, (0.659, 0.796, 0.886)), // #A8CBE2 sky
+                (16.0, (1.0, 0.706, 0.671)),  // #FFB4AB pink
+            ];
+            for (x, (r, g, b)) in sheets {
+                draw_round_rect(cr, x, 1.5, 11.0, 15.0, 2.5);
+                cr.set_source_rgb(r, g, b);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgb(0.043, 0.063, 0.055);
+                cr.set_line_width(1.2);
+                let _ = cr.stroke();
+            }
+        });
+        let drop_count_label = Label::new(Some("0"));
+        drop_count_label.add_css_class("island-drop-count");
+        drop_count_label.set_valign(Align::Center);
+        drop_inner.append(&stack_ico);
+        drop_inner.append(&drop_count_label);
+        drop_dot_btn.set_child(Some(&drop_inner));
+
         idle_row.append(&ws_area);
         idle_row.append(&clock_label);
         idle_row.append(&music_chip);
+        idle_row.append(&drop_dot_btn);
         idle_row.append(&wifi_icon);
         idle_row.append(&battery_box);
-        idle_row.append(&drop_dot_btn);
 
         // ------------------------------------------------------------------
         // Page 2: RECORDING (no stop button — clicking pill stops it)
@@ -581,6 +610,7 @@ impl IslandPill {
             battery_pct,
             battery_bolt,
             drop_dot_btn: drop_dot_btn.clone(),
+            drop_count_label,
             rec_time_label,
             timer_time_label,
             timer_dismiss_btn,
@@ -840,7 +870,7 @@ impl IslandPill {
 
     pub fn set_drop_count(&self, count: usize) {
         if count > 0 {
-            self.drop_dot_btn.set_label(&format!("󰆏 {count}"));
+            self.drop_count_label.set_label(&format!("{count}"));
             self.drop_dot_btn.set_visible(true);
         } else {
             self.drop_dot_btn.set_visible(false);

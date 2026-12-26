@@ -1,10 +1,18 @@
+//! Island v2 Drop Tray (`15-drop-tray-dragging-in.png` & `16-drop-tray-holding-files.png`).
+//!
+//! - Empty / drag-over state: dashed teal drop zone with 3 fanned colored file sheets
+//! - Holding state: 3-column tile grid (real image thumbnails or colored file sheets),
+//!   click to select (accent border + check badge), single-tile outbound drag,
+//!   and floating bottom action dock (`Drag all | Copy path | Open | Remove`).
+
+use gtk4::cairo;
 use gtk4::gdk::{ContentProvider, DragAction, Texture};
 use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, DragSource, Label, ListBox, ListBoxRow, Orientation,
-    Overflow, Picture, PolicyType, ScrolledWindow, SelectionMode, ToggleButton,
+    Align, Box as GtkBox, Button, ContentFit, DragSource, DrawingArea, Grid, Label, Orientation,
+    Overflow, Overlay, Picture, PolicyType, ScrolledWindow,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -12,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 const MAX_THUMBNAIL_BYTES: u64 = 10 * 1024 * 1024;
-const THUMBNAIL_SIZE_PX: i32 = 36;
+const THUMBNAIL_SIZE_PX: i32 = 112;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DropItem {
@@ -70,8 +78,13 @@ impl DropTrayState {
         self.auto_clear
     }
 
+    #[allow(dead_code)]
     pub fn set_auto_clear(&mut self, enabled: bool) {
         self.auto_clear = enabled;
+    }
+
+    pub fn total_bytes(&self) -> u64 {
+        self.items.iter().map(|i| i.size_bytes).sum()
     }
 
     pub fn stage_paths(&mut self, raw_paths: &[String]) -> StageReport {
@@ -215,6 +228,7 @@ pub fn format_file_size(bytes: u64) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn icon_glyph_for_item(item: &DropItem) -> &'static str {
     if item.is_dir {
         return "󰉋";
@@ -232,6 +246,27 @@ pub fn icon_glyph_for_item(item: &DropItem) -> &'static str {
         }
         _ => "󰈔",
     }
+}
+
+fn sheet_badge_and_color(item: &DropItem) -> (String, (f64, f64, f64)) {
+    if item.is_dir {
+        return ("DIR".to_string(), (0.369, 0.859, 0.722)); // #5EDBB8 teal
+    }
+    let ext = lowercase_extension(&item.path).unwrap_or_default();
+    let label = if ext.is_empty() {
+        "FILE".to_string()
+    } else {
+        ext.chars().take(4).collect::<String>().to_ascii_uppercase()
+    };
+    let rgb = match ext.as_str() {
+        "pdf" => (1.0, 0.706, 0.671),                                  // #FFB4AB soft pink
+        "zip" | "tar" | "gz" | "xz" | "zst" | "7z" | "rar" => (1.0, 0.835, 0.604), // #FFD59A amber
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => (0.659, 0.796, 0.886), // #A8CBE2 sky
+        "mp4" | "mkv" | "webm" | "mov" | "mp3" | "flac" | "opus" => (0.949, 0.722, 0.627), // #F2B8A0 peach
+        "txt" | "md" | "rs" | "toml" | "json" | "py" | "sh" => (0.78, 0.72, 0.91), // #C7B8E8 lavender
+        _ => (0.745, 0.788, 0.769),                                    // #BEC9C4 neutral
+    };
+    (label, rgb)
 }
 
 fn encode_uri_bytes(raw: &[u8]) -> String {
@@ -302,22 +337,94 @@ fn load_thumbnail_texture(path: &Path) -> Option<Texture> {
     Some(Texture::for_pixbuf(&pixbuf))
 }
 
+fn draw_sheet(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    color: (f64, f64, f64),
+    label: &str,
+) {
+    let fold = 14.0_f64;
+    let r = 9.0_f64;
+    cr.new_path();
+    cr.move_to(r, 0.0);
+    cr.line_to(w - fold, 0.0);
+    cr.curve_to(w - 2.0, 0.0, w, 2.0, w, fold);
+    cr.line_to(w, h - r);
+    cr.arc(w - r, h - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+    cr.line_to(r, h);
+    cr.arc(r, h - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+    cr.line_to(0.0, r);
+    cr.arc(r, r, r, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
+    cr.close_path();
+    cr.set_source_rgb(color.0, color.1, color.2);
+    let _ = cr.fill();
+
+    // Crisp uppercase extension tag inside sheet
+    cr.set_source_rgb(0.078, 0.125, 0.110); // #14201C
+    cr.select_font_face("Roboto Flex", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+    cr.set_font_size(12.5);
+    if let Ok(ext) = cr.text_extents(label) {
+        let tx = (w - ext.width()) / 2.0 - ext.x_bearing();
+        let ty = (h - ext.height()) / 2.0 - ext.y_bearing();
+        cr.move_to(tx, ty);
+        let _ = cr.show_text(label);
+    }
+}
+
+fn build_fanned_sheets_widget() -> DrawingArea {
+    let area = DrawingArea::new();
+    area.set_content_width(160);
+    area.set_content_height(82);
+    area.set_halign(Align::Center);
+    area.set_draw_func(|_, cr, w, h| {
+        let cx = w as f64 / 2.0;
+        let cy = h as f64 / 2.0 + 4.0;
+        // Left: ZIP (amber, tilted -12°)
+        let _ = cr.save();
+        cr.translate(cx - 32.0, cy);
+        cr.rotate(-0.21);
+        cr.translate(-24.0, -30.0);
+        draw_sheet(cr, 48.0, 60.0, (1.0, 0.835, 0.604), "ZIP");
+        let _ = cr.restore();
+        // Right: PNG (sky, tilted +12°)
+        let _ = cr.save();
+        cr.translate(cx + 32.0, cy);
+        cr.rotate(0.21);
+        cr.translate(-24.0, -30.0);
+        draw_sheet(cr, 48.0, 60.0, (0.659, 0.796, 0.886), "PNG");
+        let _ = cr.restore();
+        // Center: PDF (pink, upright)
+        let _ = cr.save();
+        cr.translate(cx - 25.0, cy - 31.0);
+        draw_sheet(cr, 50.0, 62.0, (1.0, 0.706, 0.671), "PDF");
+        let _ = cr.restore();
+    });
+    area
+}
+
 #[derive(Clone)]
 pub struct DropTrayPanel {
     pub container: GtkBox,
     state: Rc<RefCell<DropTrayState>>,
-    count_label: Label,
-    scroll: ScrolledWindow,
-    list_box: ListBox,
-    empty_label: Label,
-    drag_all_btn: Button,
+    selected: Rc<RefCell<HashSet<PathBuf>>>,
+    header_box: GtkBox,
+    meta_label: Label,
     clear_btn: Button,
-    auto_clear_btn: ToggleButton,
+    drop_zone: GtkBox,
+    scroll: ScrolledWindow,
+    grid: Grid,
+    dock_box: GtkBox,
+    drag_all_btn: Button,
+    copy_btn: Button,
+    open_btn: Button,
+    remove_btn: Button,
     textures: Rc<RefCell<Vec<Texture>>>,
     is_open: Rc<Cell<bool>>,
     rows_dirty: Rc<Cell<bool>>,
     on_change: Rc<dyn Fn(usize)>,
     on_toast: Rc<dyn Fn(&str, bool)>,
+    on_close: Rc<dyn Fn()>,
 }
 
 impl DropTrayPanel {
@@ -327,122 +434,180 @@ impl DropTrayPanel {
         on_close: Rc<dyn Fn()>,
     ) -> Self {
         let state = Rc::new(RefCell::new(DropTrayState::new()));
+        let selected: Rc<RefCell<HashSet<PathBuf>>> = Rc::new(RefCell::new(HashSet::new()));
         let textures = Rc::new(RefCell::new(Vec::new()));
 
-        let container = GtkBox::new(Orientation::Vertical, 8);
-        container.add_css_class("drop-tray-panel");
+        let container = GtkBox::new(Orientation::Vertical, 12);
+        container.add_css_class("iv2-drop-panel");
         container.set_hexpand(true);
         container.set_vexpand(true);
 
-        // Header
-        let header = GtkBox::new(Orientation::Horizontal, 6);
-        header.add_css_class("drop-tray-header");
-
-        let title = Label::new(Some("Drop Tray"));
-        title.add_css_class("drop-tray-title");
+        // Header: "Drop tray" + "3 files · 4.2 MB" left, "Clear" chip right
+        let header_box = GtkBox::new(Orientation::Horizontal, 8);
+        let title_col = GtkBox::new(Orientation::Vertical, 1);
+        title_col.set_hexpand(true);
+        let title = Label::new(Some("Drop tray"));
+        title.add_css_class("iv2-card-title");
         title.set_halign(Align::Start);
-
-        let count_label = Label::new(Some("0"));
-        count_label.add_css_class("drop-tray-count");
-
-        let spacer = GtkBox::new(Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-
-        let auto_clear_btn = ToggleButton::with_label("Auto-clear");
-        auto_clear_btn.add_css_class("drop-chip-btn");
-        auto_clear_btn.set_active(true);
-        auto_clear_btn.set_can_focus(false);
-        auto_clear_btn.set_tooltip_text(Some("Remove dragged items after drop"));
+        let meta_label = Label::new(Some("0 files"));
+        meta_label.add_css_class("iv2-sub");
+        meta_label.set_halign(Align::Start);
+        title_col.append(&title);
+        title_col.append(&meta_label);
 
         let clear_btn = Button::with_label("Clear");
-        clear_btn.add_css_class("drop-chip-btn");
-        clear_btn.add_css_class("danger");
+        clear_btn.add_css_class("iv2-chip");
         clear_btn.set_can_focus(false);
-        clear_btn.set_tooltip_text(Some("Clear all staged files"));
+        clear_btn.set_valign(Align::Center);
 
-        let close_btn = Button::with_label("󰅖");
-        close_btn.add_css_class("drop-close-btn");
-        close_btn.set_can_focus(false);
-        close_btn.set_tooltip_text(Some("Close Drop Tray"));
-        let on_close_cb = on_close.clone();
-        close_btn.connect_clicked(move |_| on_close_cb());
+        header_box.append(&title_col);
+        header_box.append(&clear_btn);
 
-        header.append(&title);
-        header.append(&count_label);
-        header.append(&spacer);
-        header.append(&auto_clear_btn);
-        header.append(&clear_btn);
-        header.append(&close_btn);
+        // Empty / Dragging-in drop zone (15-drop-tray-dragging-in.png)
+        let drop_zone = GtkBox::new(Orientation::Vertical, 8);
+        drop_zone.add_css_class("iv2-drop-zone");
+        drop_zone.set_valign(Align::Center);
+        drop_zone.set_halign(Align::Fill);
+        let fanned = build_fanned_sheets_widget();
+        let dz_title = Label::new(Some("Drop files here"));
+        dz_title.add_css_class("iv2-drop-zone-title");
+        let dz_sub = Label::new(Some("Press Shift+R in Yazi or drag files onto the pill"));
+        dz_sub.add_css_class("iv2-sub");
+        drop_zone.append(&fanned);
+        drop_zone.append(&dz_title);
+        drop_zone.append(&dz_sub);
 
-        // Prominent Drag All handle
-        let drag_all_btn = Button::with_label("󰆏  Drag All Files");
-        drag_all_btn.add_css_class("drop-drag-all-btn");
-        drag_all_btn.set_hexpand(true);
-        drag_all_btn.set_can_focus(false);
-        drag_all_btn.set_tooltip_text(Some("Drag all staged files into another app"));
-
-        // Scrollable staged file list
+        // 3-column file card grid (16-drop-tray-holding-files.png)
         let scroll = ScrolledWindow::new();
         scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
         scroll.set_propagate_natural_height(true);
-        scroll.set_max_content_height(220);
-        scroll.set_vexpand(true);
+        scroll.set_max_content_height(290);
         scroll.set_hexpand(true);
         scroll.set_can_focus(false);
-        scroll.add_css_class("drop-scroll");
 
-        let list_box = ListBox::new();
-        list_box.set_selection_mode(SelectionMode::None);
-        list_box.set_can_focus(false);
-        list_box.add_css_class("drop-list");
-        scroll.set_child(Some(&list_box));
+        let grid = Grid::new();
+        grid.set_column_homogeneous(true);
+        grid.set_column_spacing(8);
+        grid.set_row_spacing(8);
+        scroll.set_child(Some(&grid));
 
-        let empty_label = Label::new(Some("No files staged.\nPress Shift+R in Yazi to add files."));
-        empty_label.add_css_class("drop-empty-label");
-        empty_label.set_justify(gtk4::Justification::Center);
-        empty_label.set_valign(Align::Center);
-        empty_label.set_vexpand(true);
-        empty_label.set_visible(true);
+        // Floating bottom action dock (Drag all | Copy path | Open | Remove)
+        let dock_box = GtkBox::new(Orientation::Horizontal, 6);
+        dock_box.add_css_class("iv2-drop-dock");
+        dock_box.set_halign(Align::Center);
 
-        container.append(&header);
-        container.append(&drag_all_btn);
-        container.append(&empty_label);
+        let drag_all_btn = Button::with_label("Drag all");
+        drag_all_btn.add_css_class("iv2-drop-go");
+        drag_all_btn.set_can_focus(false);
+
+        let copy_btn = Button::with_label("Copy path");
+        copy_btn.add_css_class("iv2-drop-act");
+        copy_btn.set_can_focus(false);
+
+        let open_btn = Button::with_label("Open");
+        open_btn.add_css_class("iv2-drop-act");
+        open_btn.set_can_focus(false);
+
+        let remove_btn = Button::with_label("Remove");
+        remove_btn.add_css_class("iv2-drop-act");
+        remove_btn.add_css_class("danger");
+        remove_btn.set_can_focus(false);
+
+        dock_box.append(&drag_all_btn);
+        dock_box.append(&copy_btn);
+        dock_box.append(&open_btn);
+        dock_box.append(&remove_btn);
+
+        container.append(&header_box);
+        container.append(&drop_zone);
         container.append(&scroll);
+        container.append(&dock_box);
 
         let panel = Self {
             container,
             state: state.clone(),
-            count_label,
-            scroll,
-            list_box,
-            empty_label,
-            drag_all_btn,
+            selected,
+            header_box,
+            meta_label,
             clear_btn,
-            auto_clear_btn,
+            drop_zone,
+            scroll,
+            grid,
+            dock_box,
+            drag_all_btn,
+            copy_btn,
+            open_btn,
+            remove_btn,
             textures,
             is_open: Rc::new(Cell::new(false)),
             rows_dirty: Rc::new(Cell::new(true)),
             on_change,
             on_toast,
+            on_close,
         };
 
-        // Wire Auto-clear toggle
-        {
-            let st = state.clone();
-            panel.auto_clear_btn.connect_toggled(move |btn| {
-                st.borrow_mut().set_auto_clear(btn.is_active());
-            });
-        }
-
-        // Wire Clear button
+        // Clear all
         {
             let p = panel.clone();
-            panel.clear_btn.connect_clicked(move |_| {
-                p.clear();
+            panel.clear_btn.connect_clicked(move |_| p.clear());
+        }
+
+        // Copy path(s)
+        {
+            let p = panel.clone();
+            panel.copy_btn.connect_clicked(move |_| {
+                let paths = p.active_or_all_paths();
+                if paths.is_empty() {
+                    return;
+                }
+                let joined = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                copy_text(&joined);
+                (p.on_toast)(
+                    if paths.len() == 1 {
+                        "Copied file path"
+                    } else {
+                        "Copied file paths"
+                    },
+                    false,
+                );
             });
         }
 
-        // Wire Drag All source (snapshot dragged paths so new drops mid-drag aren't cleared)
+        // Open selected (or first) file
+        {
+            let p = panel.clone();
+            panel.open_btn.connect_clicked(move |_| {
+                let paths = p.active_or_all_paths();
+                if let Some(first) = paths.first() {
+                    let _ = std::process::Command::new("xdg-open").arg(first).spawn();
+                    (p.on_close)();
+                }
+            });
+        }
+
+        // Remove selected (or clear none message)
+        {
+            let p = panel.clone();
+            panel.remove_btn.connect_clicked(move |_| {
+                let targets: Vec<PathBuf> = p.selected.borrow().iter().cloned().collect();
+                if targets.is_empty() {
+                    (p.on_toast)("Select a file tile first", false);
+                    return;
+                }
+                let removed = p.state.borrow_mut().remove_paths(&targets);
+                p.selected.borrow_mut().clear();
+                if removed > 0 {
+                    p.rebuild_rows();
+                    (p.on_change)(p.count());
+                }
+            });
+        }
+
+        // Wire Drag All outbound source
         {
             let drag_all = DragSource::new();
             drag_all.set_actions(DragAction::COPY);
@@ -488,6 +653,7 @@ impl DropTrayPanel {
                 if !cancel_end.get() && !paths.is_empty() && p_end.state.borrow().auto_clear() {
                     let removed = p_end.state.borrow_mut().remove_paths(&paths);
                     if removed > 0 {
+                        p_end.selected.borrow_mut().clear();
                         p_end.rows_dirty.set(true);
                         p_end.sync_header_and_empty();
                         (p_end.on_change)(p_end.count());
@@ -511,6 +677,26 @@ impl DropTrayPanel {
         panel
     }
 
+    fn active_or_all_paths(&self) -> Vec<PathBuf> {
+        let sel = self.selected.borrow();
+        if !sel.is_empty() {
+            return self
+                .state
+                .borrow()
+                .items()
+                .iter()
+                .filter(|i| sel.contains(&i.path))
+                .map(|i| i.path.clone())
+                .collect();
+        }
+        self.state
+            .borrow()
+            .items()
+            .iter()
+            .map(|i| i.path.clone())
+            .collect()
+    }
+
     pub fn stage_paths(&self, raw_paths: &[String]) -> StageReport {
         let report = self.state.borrow_mut().stage_paths(raw_paths);
         if report.added > 0 {
@@ -527,13 +713,14 @@ impl DropTrayPanel {
             if !was_open || self.rows_dirty.get() {
                 self.rebuild_rows();
             }
-        } else if was_open || self.list_box.first_child().is_some() {
+        } else if was_open || self.grid.first_child().is_some() {
             self.release_ephemeral_ui();
         }
     }
 
     pub fn clear(&self) {
         self.state.borrow_mut().clear();
+        self.selected.borrow_mut().clear();
         self.rows_dirty.set(true);
         self.release_ephemeral_ui();
         self.sync_header_and_empty();
@@ -549,114 +736,126 @@ impl DropTrayPanel {
         let items: Vec<DropItem> = self.state.borrow().items().to_vec();
         self.sync_header_and_empty();
 
-        for item in items {
-            let row_widget = self.build_row(&item);
-            self.list_box.append(&row_widget);
+        for (i, item) in items.iter().enumerate() {
+            let tile = self.build_tile(item);
+            let col = (i % 3) as i32;
+            let row = (i / 3) as i32;
+            self.grid.attach(&tile, col, row, 1, 1);
         }
         self.rows_dirty.set(false);
     }
 
     pub fn release_ephemeral_ui(&self) {
-        while let Some(child) = self.list_box.first_child() {
-            self.list_box.remove(&child);
+        while let Some(child) = self.grid.first_child() {
+            self.grid.remove(&child);
         }
         self.textures.borrow_mut().clear();
         self.rows_dirty.set(true);
     }
 
     fn sync_header_and_empty(&self) {
-        let count = self.state.borrow().len();
-        self.count_label.set_label(&count.to_string());
+        let (count, total) = {
+            let st = self.state.borrow();
+            (st.len(), st.total_bytes())
+        };
         let has_items = count > 0;
-        self.empty_label.set_visible(!has_items);
+        self.header_box.set_visible(has_items);
+        self.drop_zone.set_visible(!has_items);
         self.scroll.set_visible(has_items);
-        self.drag_all_btn.set_sensitive(has_items);
+        self.dock_box.set_visible(has_items);
         self.clear_btn.set_sensitive(has_items);
-        self.drag_all_btn.set_label(&if count == 1 {
-            "󰆏  Drag 1 File".to_string()
-        } else if count > 1 {
-            format!("󰆏  Drag All ({count} Files)")
-        } else {
-            "󰆏  Drag All Files".to_string()
-        });
+        self.meta_label.set_label(&format!(
+            "{} {} · {}",
+            count,
+            if count == 1 { "file" } else { "files" },
+            format_file_size(total)
+        ));
     }
 
-    fn build_row(&self, item: &DropItem) -> ListBoxRow {
-        let row = ListBoxRow::new();
-        row.add_css_class("drop-row");
-        row.set_activatable(false);
-        row.set_focusable(false);
+    fn build_tile(&self, item: &DropItem) -> Button {
+        let tile = Button::new();
+        tile.add_css_class("iv2-drop-tile");
+        if self.selected.borrow().contains(&item.path) {
+            tile.add_css_class("selected");
+        }
+        tile.set_can_focus(false);
 
-        let hbox = GtkBox::new(Orientation::Horizontal, 10);
-        hbox.set_margin_start(8);
-        hbox.set_margin_end(6);
-        hbox.set_margin_top(5);
-        hbox.set_margin_bottom(5);
-        hbox.set_valign(Align::Center);
+        let col = GtkBox::new(Orientation::Vertical, 6);
+        col.set_hexpand(true);
 
-        // Lazy thumbnail for small images only while the panel is open
+        // Preview frame (real thumbnail or colored folded file sheet)
+        let preview_overlay = Overlay::new();
+        let preview_box = GtkBox::new(Orientation::Vertical, 0);
+        preview_box.add_css_class("iv2-drop-preview");
+        preview_box.set_size_request(-1, 78);
+        preview_box.set_overflow(Overflow::Hidden);
+        preview_box.set_halign(Align::Fill);
+        preview_box.set_valign(Align::Center);
+
         if is_small_image_candidate(item) {
             if let Some(tex) = load_thumbnail_texture(&item.path) {
                 let pic = Picture::for_paintable(&tex);
                 pic.set_content_fit(ContentFit::Cover);
                 pic.set_can_shrink(true);
-                pic.set_size_request(THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX);
-                let frame = GtkBox::new(Orientation::Vertical, 0);
-                frame.add_css_class("drop-thumb-frame");
-                frame.set_size_request(THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX);
-                frame.set_overflow(Overflow::Hidden);
-                frame.append(&pic);
+                pic.set_size_request(-1, 78);
+                preview_box.append(&pic);
                 self.textures.borrow_mut().push(tex);
-                hbox.append(&frame);
             } else {
-                let icon = Label::new(Some(icon_glyph_for_item(item)));
-                icon.add_css_class("drop-file-icon");
-                icon.set_size_request(THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX);
-                hbox.append(&icon);
+                let (tag, rgb) = sheet_badge_and_color(item);
+                preview_box.append(&make_sheet_area(tag, rgb));
             }
         } else {
-            let icon = Label::new(Some(icon_glyph_for_item(item)));
-            icon.add_css_class("drop-file-icon");
-            icon.set_size_request(THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX);
-            hbox.append(&icon);
+            let (tag, rgb) = sheet_badge_and_color(item);
+            preview_box.append(&make_sheet_area(tag, rgb));
         }
 
-        let text_box = GtkBox::new(Orientation::Vertical, 1);
-        text_box.set_hexpand(true);
-        text_box.set_valign(Align::Center);
+        let check = Label::new(Some("✓"));
+        check.add_css_class("iv2-drop-check");
+        check.set_halign(Align::End);
+        check.set_valign(Align::Start);
+        check.set_visible(self.selected.borrow().contains(&item.path));
 
-        let name_label = Label::new(Some(&item.name));
-        name_label.add_css_class("drop-file-name");
-        name_label.set_halign(Align::Start);
-        name_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-        name_label.set_max_width_chars(30);
+        preview_overlay.set_child(Some(&preview_box));
+        preview_overlay.add_overlay(&check);
 
-        let subtitle = if item.is_dir {
+        let name_lbl = Label::new(Some(&item.name));
+        name_lbl.add_css_class("iv2-drop-name");
+        name_lbl.set_halign(Align::Start);
+        name_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+
+        let size_txt = if item.is_dir {
             "Folder".to_string()
         } else {
             format_file_size(item.size_bytes)
         };
-        let meta_label = Label::new(Some(&subtitle));
-        meta_label.add_css_class("drop-file-meta");
-        meta_label.set_halign(Align::Start);
+        let meta_lbl = Label::new(Some(&size_txt));
+        meta_lbl.add_css_class("iv2-meta");
+        meta_lbl.set_halign(Align::Start);
 
-        text_box.append(&name_label);
-        text_box.append(&meta_label);
-        hbox.append(&text_box);
+        col.append(&preview_overlay);
+        col.append(&name_lbl);
+        col.append(&meta_lbl);
+        tile.set_child(Some(&col));
 
-        let remove_btn = Button::with_label("󰅖");
-        remove_btn.add_css_class("drop-remove-btn");
-        remove_btn.set_can_focus(false);
-        remove_btn.set_tooltip_text(Some("Remove from tray"));
-        let p_rm = self.clone();
-        let path_rm = item.path.clone();
-        remove_btn.connect_clicked(move |_| {
-            if p_rm.state.borrow_mut().remove_by_path(&path_rm) {
-                p_rm.rebuild_rows();
-                (p_rm.on_change)(p_rm.count());
-            }
-        });
-        hbox.append(&remove_btn);
+        // Click toggles selection
+        {
+            let sel = self.selected.clone();
+            let path = item.path.clone();
+            let t_ref = tile.clone();
+            let chk = check;
+            tile.connect_clicked(move |_| {
+                let mut s = sel.borrow_mut();
+                if s.contains(&path) {
+                    s.remove(&path);
+                    t_ref.remove_css_class("selected");
+                    chk.set_visible(false);
+                } else {
+                    s.insert(path.clone());
+                    t_ref.add_css_class("selected");
+                    chk.set_visible(true);
+                }
+            });
+        }
 
         // Single-file outbound Wayland drag source
         let drag = DragSource::new();
@@ -687,6 +886,7 @@ impl DropTrayPanel {
             set_overlay_pass_through(&p_end.container, false);
             if !cancel_end.get() && p_end.state.borrow().auto_clear() {
                 if p_end.state.borrow_mut().remove_by_path(&path_end) {
+                    p_end.selected.borrow_mut().remove(&path_end);
                     p_end.rows_dirty.set(true);
                     p_end.sync_header_and_empty();
                     (p_end.on_change)(p_end.count());
@@ -702,10 +902,42 @@ impl DropTrayPanel {
             }
         });
 
-        row.set_child(Some(&hbox));
-        row.add_controller(drag);
-        row
+        tile.add_controller(drag);
+        tile
     }
+}
+
+fn make_sheet_area(tag: String, rgb: (f64, f64, f64)) -> DrawingArea {
+    let area = DrawingArea::new();
+    area.set_content_width(48);
+    area.set_content_height(58);
+    area.set_halign(Align::Center);
+    area.set_valign(Align::Center);
+    area.set_vexpand(true);
+    area.set_draw_func(move |_, cr, w, h| {
+        let x = (w as f64 - 46.0) / 2.0;
+        let y = (h as f64 - 56.0) / 2.0;
+        let _ = cr.save();
+        cr.translate(x, y);
+        draw_sheet(cr, 46.0, 56.0, rgb, &tag);
+        let _ = cr.restore();
+    });
+    area
+}
+
+fn copy_text(text: &str) {
+    let mut child = match std::process::Command::new("wl-copy")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let _ = child.wait();
 }
 
 #[cfg(test)]
@@ -798,12 +1030,10 @@ mod tests {
         let report = state.stage_paths(&[link.to_string_lossy().into_owned()]);
         assert_eq!(report.added, 1);
 
-        // Delete symlink before removing from tray; canonicalize() now fails.
         std::fs::remove_file(&link).unwrap();
         assert!(state.remove_by_path(&link));
         assert!(state.is_empty());
 
-        // Re-staging the original target must NOT be falsely skipped as duplicate.
         let report2 = state.stage_paths(&[target.to_string_lossy().into_owned()]);
         assert_eq!(report2.added, 1);
         assert_eq!(report2.skipped_duplicates, 0);
@@ -836,7 +1066,6 @@ mod tests {
 
         let mut state = DropTrayState::new();
         state.stage_paths(&[a.to_string_lossy().into_owned()]);
-        // Simulate a new file staged while a drag is in flight.
         state.stage_paths(&[b.to_string_lossy().into_owned()]);
 
         let removed = state.remove_paths(&[a.clone()]);

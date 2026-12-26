@@ -890,8 +890,8 @@ impl LauncherPanel {
                 self.stack.set_visible_child_name("power");
                 true
             }
-            Some("power") | Some("power_confirm") | Some("battery") | Some("timer")
-            | Some("weather") | Some("converter") | Some("theme") => {
+            Some("power") | Some("battery") | Some("timer") | Some("weather")
+            | Some("converter") | Some("theme") => {
                 self.search_mode.set(SearchMode::Normal);
                 self.calc_back_btn.set_visible(false);
                 self.calc_card.set_visible(false);
