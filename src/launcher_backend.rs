@@ -259,6 +259,7 @@ pub enum CommandAction {
     Timer,
     Weather,
     PowerMenu,
+    Battery,
     Lock,
     Calculator,
     Convert,
@@ -410,6 +411,14 @@ pub const COMMANDS: &[CommandEntry] = &[
         subtitle: "Lock, suspend, reboot, power off",
         icon: "󰐥",
         keywords: &["shutdown", "restart", "logout", "suspend"],
+    },
+    CommandEntry {
+        action: CommandAction::Battery,
+        slug: "battery",
+        title: "Battery & Power",
+        subtitle: "Power saver, balanced, performance",
+        icon: "󰁹",
+        keywords: &["power", "profile", "tlp", "saver", "balanced", "performance", "charge"],
     },
     CommandEntry {
         action: CommandAction::Lock,

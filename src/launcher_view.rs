@@ -1308,6 +1308,10 @@ impl LauncherPanel {
                     self.set_power_selected(0);
                     self.stack.set_visible_child_name("power");
                 }
+                CommandAction::Battery => {
+                    self.refresh_battery();
+                    self.stack.set_visible_child_name("battery");
+                }
                 CommandAction::Timer => {
                     self.stack.set_visible_child_name("timer");
                     self.refresh_timer_view();

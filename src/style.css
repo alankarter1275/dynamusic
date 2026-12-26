@@ -141,11 +141,11 @@ entry:focus-visible {
 
 #morph_box.expanded.calc-card-mode {
     min-width: 430px;
-    min-height: 180px;
+    min-height: 160px;
     border-radius: 36px;
 }
 #morph_box.expanded.calc-card-mode .iv2-panel {
-    padding: 16px;
+    padding: 18px;
 }
 
 #morph_box.expanded.convert-app-mode {
@@ -881,7 +881,7 @@ button.island-drop-badge:hover {
 #main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
-#main_container.calc-card-mode { min-width: 430px; min-height: 180px; }
+#main_container.calc-card-mode { min-width: 430px; min-height: 160px; }
 #main_container.convert-app-mode { min-width: 446px; min-height: 346px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
@@ -1277,12 +1277,12 @@ scrollbar, scrollbar contents, scrollbar slider {
 .iv2-big-result {
     background-color: @surface;
     border-radius: 20px;
-    padding: 16px 20px;
+    padding: 14px 18px;
 }
 .iv2-big-result-val {
     color: @accent_text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 38px;
+    font-size: 40px;
     font-weight: 700;
 }
 .iv2-big-result-val.placeholder {
@@ -1422,6 +1422,48 @@ dropdown.iv2-unit-drop > button {
 }
 dropdown.iv2-unit-drop > button:hover {
     background-color: #252B29;
+}
+dropdown.iv2-unit-drop popover,
+dropdown.iv2-unit-drop popover > contents,
+popover.background > contents {
+    background-color: @island;
+    color: @text;
+    border: 1px solid alpha(@accent, 0.28);
+    border-radius: 18px;
+    padding: 6px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+dropdown.iv2-unit-drop popover > arrow,
+popover.background > arrow {
+    background-color: @island;
+    border-color: alpha(@accent, 0.28);
+}
+dropdown.iv2-unit-drop popover scrolledwindow,
+dropdown.iv2-unit-drop popover listview {
+    background: transparent;
+}
+dropdown.iv2-unit-drop popover listview > row {
+    background: transparent;
+    color: @text;
+    border-radius: 12px;
+    padding: 7px 12px;
+    margin: 1px 0px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+}
+dropdown.iv2-unit-drop popover listview > row:hover {
+    background-color: @surface;
+}
+dropdown.iv2-unit-drop popover listview > row:selected {
+    background-color: @selected;
+    color: @accent_text;
+}
+dropdown.iv2-unit-drop popover entry {
+    background-color: @surface;
+    color: @text;
+    border: none;
+    border-radius: 10px;
+    padding: 4px 10px;
 }
 
 button.iv2-cat-chip {

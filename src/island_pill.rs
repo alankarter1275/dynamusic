@@ -318,31 +318,70 @@ impl IslandPill {
         battery_box.set_visible(false);
 
         let battery_bar = DrawingArea::new();
-        battery_bar.set_content_width(24);
-        battery_bar.set_content_height(12);
+        battery_bar.set_content_width(31);
+        battery_bar.set_content_height(18);
         battery_bar.set_valign(Align::Center);
         {
             let pct_r = battery_state.clone();
             let chg_r = battery_charging.clone();
-            battery_bar.set_draw_func(move |_area, cr, w, h| {
-                let wf = w as f64;
-                let hf = h as f64;
-                let pct = (pct_r.get().min(100) as f64) / 100.0;
-                // Outline (#BEC9C4)
-                cr.set_source_rgb(0.745, 0.788, 0.769);
+            battery_bar.set_draw_func(move |_area, cr, _w, _h| {
+                let pct_u = pct_r.get().min(100);
+                let pct = pct_u as f64 / 100.0;
+                let chg = chg_r.get();
+                let low = pct_u < 20 && !chg;
+
+                // Outline + right nub (#BEC9C4, or danger #FFB4AB below 20%)
+                if low {
+                    cr.set_source_rgb(1.0, 0.706, 0.671); // #FFB4AB
+                } else {
+                    cr.set_source_rgb(0.745, 0.788, 0.769); // #BEC9C4
+                }
                 cr.set_line_width(1.5);
-                draw_round_rect(cr, 0.75, 0.75, wf - 1.5, hf - 1.5, 3.5);
+                draw_round_rect(cr, 0.75, 2.75, 26.5, 12.5, 4.0);
                 let _ = cr.stroke();
-                // Fill (#5EDBB8, or danger #FFB4AB when <= 15% and discharging)
-                if pct_r.get() <= 15 && !chg_r.get() {
+                draw_round_rect(cr, 29.0, 6.5, 2.0, 5.0, 1.0);
+                let _ = cr.fill();
+
+                // Level fill (#5EDBB8, or danger #FFB4AB below 20%)
+                if low {
                     cr.set_source_rgb(1.0, 0.706, 0.671);
                 } else {
-                    cr.set_source_rgb(0.369, 0.859, 0.722);
+                    cr.set_source_rgb(0.369, 0.859, 0.722); // #5EDBB8
                 }
-                let inner_max = (wf - 6.0).max(0.0);
-                let fill_w = (inner_max * pct).max(if pct > 0.0 { 2.0 } else { 0.0 });
+                let fill_w = (22.0 * pct).max(if pct > 0.0 { 2.5 } else { 0.0 });
                 if fill_w > 0.0 {
-                    draw_round_rect(cr, 3.0, 3.0, fill_w, (hf - 6.0).max(2.0), 1.5);
+                    draw_round_rect(cr, 3.0, 5.0, fill_w, 8.0, 1.5);
+                    let _ = cr.fill();
+                }
+
+                // Charging bolt centered inside the battery icon with dark gap cutout
+                // (no separate bolt beside the percentage).
+                if chg {
+                    let cx = 14.0_f64;
+                    let bolt = [
+                        (cx + 1.5, 0.8),
+                        (cx - 4.2, 9.8),
+                        (cx - 0.1, 9.8),
+                        (cx - 1.5, 17.2),
+                        (cx + 4.2, 8.2),
+                        (cx + 0.1, 8.2),
+                    ];
+                    let trace = |cr: &cairo::Context| {
+                        cr.new_path();
+                        cr.move_to(bolt[0].0, bolt[0].1);
+                        for &(px, py) in &bolt[1..] {
+                            cr.line_to(px, py);
+                        }
+                        cr.close_path();
+                    };
+                    // Dark #0B100E cutout ring around bolt
+                    trace(cr);
+                    cr.set_source_rgb(0.043, 0.063, 0.055);
+                    cr.set_line_width(3.0);
+                    cr.set_line_join(cairo::LineJoin::Round);
+                    let _ = cr.stroke_preserve();
+                    // Bright crisp bolt fill
+                    cr.set_source_rgb(0.867, 0.894, 0.878); // #DDE4E0
                     let _ = cr.fill();
                 }
             });
@@ -352,14 +391,11 @@ impl IslandPill {
         battery_pct.add_css_class("island-battery-pct");
         battery_pct.set_valign(Align::Center);
 
-        let battery_bolt = Label::new(Some(""));
-        battery_bolt.add_css_class("island-battery-bolt");
-        battery_bolt.set_valign(Align::Center);
+        let battery_bolt = Label::new(Some(""));
         battery_bolt.set_visible(false);
 
         battery_box.append(&battery_bar);
         battery_box.append(&battery_pct);
-        battery_box.append(&battery_bolt);
 
         let drop_dot_btn = Button::with_label("󰆏 0");
         drop_dot_btn.add_css_class("island-drop-badge");
@@ -583,21 +619,17 @@ impl IslandPill {
         match info {
             Some(bat) => {
                 let plugged = bat.is_plugged_in();
-                let low = bat.capacity <= 15 && !plugged;
+                let low = bat.capacity < 20 && !plugged;
                 self.battery_state.set(bat.capacity);
                 self.battery_charging.set(plugged);
-                self.battery_pct.set_label(&format!("{}", bat.capacity));
-                self.battery_bolt.set_visible(plugged);
+                self.battery_pct.set_label(&format!("{}%", bat.capacity));
+                self.battery_bolt.set_visible(false);
                 if low {
                     self.battery_pct.add_css_class("low");
                 } else {
                     self.battery_pct.remove_css_class("low");
                 }
-                if plugged {
-                    self.battery_pct.add_css_class("charging");
-                } else {
-                    self.battery_pct.remove_css_class("charging");
-                }
+                self.battery_pct.remove_css_class("charging");
                 self.battery_bar.queue_draw();
                 self.battery_box.set_visible(true);
             }
