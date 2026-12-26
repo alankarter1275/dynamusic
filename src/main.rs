@@ -19,6 +19,7 @@ mod mpd_client;
 mod notifications;
 mod pill_data;
 mod player_view;
+mod polkit_view;
 mod queue;
 mod search;
 mod state;
@@ -328,6 +329,11 @@ struct RuntimeCtx {
     q_panel: Rc<QueuePanel>,
     drop_tray: Rc<drop_tray::DropTrayPanel>,
     action_center: Rc<action_center::ActionCenterPanel>,
+    launcher_panel: launcher_view::LauncherPanel,
+    lp_skip_default: Rc<Cell<bool>>,
+    polkit_panel: Rc<polkit_view::PolkitPanel>,
+    notif_store: Rc<RefCell<notifications::NotificationStore>>,
+    notif_server: Rc<RefCell<Option<notifications::NotificationServer>>>,
     coffee: Rc<RefCell<system::CoffeeInhibitor>>,
     coffee_duration_preset: Rc<Cell<Option<u64>>>,
     coffee_remaining_secs: Rc<Cell<Option<u64>>>,
@@ -495,6 +501,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
 
 fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
     ctx.dnd_enabled.set(enable);
+    ctx.notif_store.borrow_mut().set_dnd(enable);
     ctx.action_center.set_dnd_ui(enable);
     let widgets = ctx.widgets.clone();
     let rec_active = ctx.rec_active.clone();
@@ -611,6 +618,14 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                     &ctx.q_panel,
                     &ctx.latest_snap,
                 );
+            } else if target == Room::Launcher
+                && matches!(
+                    room.as_str(),
+                    "power" | "timer" | "weather" | "battery" | "theme" | "calc" | "convert"
+                )
+            {
+                ctx.lp_skip_default.set(true);
+                ctx.launcher_panel.open_mode(&room);
             }
             ctx.win_ctrl.open_room(target);
             IpcResponse {
@@ -891,6 +906,87 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 },
             }
         }
+        IpcCommand::Osd { kind, pct, muted } => {
+            let osd_kind = match kind {
+                ipc::OsdTarget::Volume => island_pill::OsdKind::Volume,
+                ipc::OsdTarget::Brightness => island_pill::OsdKind::Brightness,
+            };
+            let ra = ctx.rec_active.clone();
+            let rs = ctx.rec_secs.clone();
+            let cd = ctx.countdown.clone();
+            ctx.widgets
+                .island_pill
+                .show_osd(osd_kind, pct, muted, move |pill| {
+                    let active = cd.borrow().is_active();
+                    let rem = cd.borrow().remaining_secs(std::time::Instant::now());
+                    pill.sync_mode_force(
+                        ra.get(),
+                        &system::format_elapsed_mm_ss(rs.get()),
+                        active,
+                        &pill_data::format_timer(rem),
+                    );
+                });
+            IpcResponse {
+                ok: true,
+                message: Some("ok".to_string()),
+                data: None,
+            }
+        }
+        IpcCommand::Notify {
+            summary,
+            body,
+            critical,
+        } => {
+            let incoming = notifications::IncomingNotification {
+                app_name: "dynamusic".to_string(),
+                replaces_id: 0,
+                app_icon: String::new(),
+                summary: summary.clone(),
+                body: body.clone(),
+                actions: Vec::new(),
+                urgency: if critical {
+                    notifications::Urgency::Critical
+                } else {
+                    notifications::Urgency::Normal
+                },
+                progress: None,
+                transient: false,
+                sync_tag: None,
+                expire_timeout_ms: if critical { 0 } else { 5000 },
+            };
+            let (item, show_popup) = ctx
+                .notif_store
+                .borrow_mut()
+                .push(incoming, notifications::now_epoch_secs());
+            let all_items: Vec<_> = ctx.notif_store.borrow().history().to_vec();
+            ctx.action_center.update_notifications(&all_items);
+            if show_popup {
+                show_ctx_pill_toast(
+                    &ctx.widgets,
+                    &ctx.rec_active,
+                    &ctx.rec_secs,
+                    &ctx.countdown,
+                    if critical { "!" } else { item.icon_glyph },
+                    &item.summary,
+                    if item.body.is_empty() {
+                        None
+                    } else {
+                        Some(&item.body)
+                    },
+                    critical,
+                );
+            }
+            IpcResponse {
+                ok: true,
+                message: Some(format!("notified #{}", item.id)),
+                data: None,
+            }
+        }
+        IpcCommand::PolkitPrompt { .. } => IpcResponse {
+            ok: false,
+            message: Some("handled asynchronously".to_string()),
+            data: None,
+        },
     }
 }
 
@@ -1517,6 +1613,95 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
 
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone(), bar_targets.clone());
 
+    let polkit_panel = {
+        let wc_pk = win_ctrl.clone();
+        let on_close: Rc<dyn Fn()> = Rc::new(move || wc_pk.close());
+        Rc::new(polkit_view::PolkitPanel::new(on_close))
+    };
+    widgets
+        .room_stack
+        .add_named(&polkit_panel.container, Some(Room::Polkit.as_name()));
+
+    let notif_store = Rc::new(RefCell::new(notifications::NotificationStore::new(
+        notifications::DEFAULT_HISTORY_CAP,
+    )));
+    let notif_server: Rc<RefCell<Option<notifications::NotificationServer>>> =
+        Rc::new(RefCell::new(None));
+    {
+        let store_ev = notif_store.clone();
+        let ac_ev = action_center.clone();
+        let w_ev = widgets.clone();
+        let ra_ev = rec_active.clone();
+        let rs_ev = rec_secs.clone();
+        let cd_ev = countdown.clone();
+        match notifications::NotificationServer::start(notif_store.clone(), move |ev| {
+            let items: Vec<_> = store_ev.borrow().history().to_vec();
+            ac_ev.update_notifications(&items);
+            if let notifications::NotificationEvent::Added { item, show_popup } = ev {
+                if show_popup {
+                    let crit = item.urgency == notifications::Urgency::Critical;
+                    show_ctx_pill_toast(
+                        &w_ev,
+                        &ra_ev,
+                        &rs_ev,
+                        &cd_ev,
+                        if crit { "!" } else { item.icon_glyph },
+                        &item.summary,
+                        if item.body.is_empty() {
+                            None
+                        } else {
+                            Some(&item.body)
+                        },
+                        crit,
+                    );
+                }
+            }
+        }) {
+            Ok(srv) => *notif_server.borrow_mut() = Some(srv),
+            Err(err) => eprintln!("dynamusic: notifications bus skipped ({err})"),
+        }
+    }
+    {
+        let ns_dis = notif_store.clone();
+        let srv_dis = notif_server.clone();
+        let ac_dis = action_center.clone();
+        let ns_clr = notif_store.clone();
+        let srv_clr = notif_server.clone();
+        let ac_clr = action_center.clone();
+        let srv_act = notif_server.clone();
+        let ns_act = notif_store.clone();
+        let ac_act = action_center.clone();
+        action_center.set_notification_callbacks(
+            move |id| {
+                ns_dis.borrow_mut().remove(id);
+                if let Some(s) = srv_dis.borrow().as_ref() {
+                    s.emit_closed(id, notifications::CLOSE_REASON_DISMISSED);
+                }
+                let items: Vec<_> = ns_dis.borrow().history().to_vec();
+                ac_dis.update_notifications(&items);
+            },
+            move || {
+                let ids: Vec<u32> = ns_clr.borrow().history().iter().map(|n| n.id).collect();
+                ns_clr.borrow_mut().dismiss_all();
+                if let Some(s) = srv_clr.borrow().as_ref() {
+                    for id in ids {
+                        s.emit_closed(id, notifications::CLOSE_REASON_DISMISSED);
+                    }
+                }
+                ac_clr.update_notifications(&[]);
+            },
+            move |id, key| {
+                if let Some(s) = srv_act.borrow().as_ref() {
+                    s.emit_action_invoked(id, &key);
+                }
+                ns_act.borrow_mut().remove(id);
+                let items: Vec<_> = ns_act.borrow().history().to_vec();
+                ac_act.update_notifications(&items);
+            },
+        );
+    }
+
+    let lp_skip_default = Rc::new(Cell::new(false));
     let ctx = RuntimeCtx {
         widgets: widgets.clone(),
         state: state.clone(),
@@ -1524,6 +1709,11 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         q_panel: q_panel.clone(),
         drop_tray: drop_tray.clone(),
         action_center: action_center.clone(),
+        launcher_panel: launcher_panel.clone(),
+        lp_skip_default: lp_skip_default.clone(),
+        polkit_panel: polkit_panel.clone(),
+        notif_store: notif_store.clone(),
+        notif_server: notif_server.clone(),
         coffee: coffee.clone(),
         coffee_duration_preset: coffee_duration_preset.clone(),
         coffee_remaining_secs: coffee_remaining_secs.clone(),
@@ -1601,7 +1791,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     });
 
     // Update visualizer activity, tick wake, and queue cleanup on window transitions.
-    let lp_skip_default = Rc::new(Cell::new(false));
     {
         let wc = win_ctrl.clone();
         let st = state.clone();
@@ -1617,6 +1806,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let cal_win = calendar_panel.clone();
         let lp_win = launcher_panel.clone();
         let lp_skip = lp_skip_default.clone();
+        let pk_win = polkit_panel.clone();
+        let ns_win = notif_store.clone();
         let ra_win = rec_active.clone();
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
@@ -1661,6 +1852,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     cp_win.set_open(false, None);
                     if entered_ac {
                         ac_win.refresh();
+                        let items: Vec<_> = ns_win.borrow().history().to_vec();
+                        ac_win.update_notifications(&items);
                     }
                 } else if matches!(active_room, Room::ClipboardText | Room::ClipboardImage) {
                     dt_win.set_open(false);
@@ -1692,6 +1885,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     }
                 }
             } else {
+                pk_win.cancel_pending_only();
                 search_gen_win.fetch_add(1, Ordering::SeqCst);
                 ac_win.reset_power_confirms();
                 if !animating {
@@ -2461,8 +2655,40 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let ctx_ipc = ctx.clone();
         glib::spawn_future_local(async move {
             while let Ok((cmd, reply)) = ipc_rx.recv().await {
-                let resp = handle_ipc_command(&ctx_ipc, cmd);
-                let _ = reply.send(resp);
+                if let IpcCommand::PolkitPrompt {
+                    message,
+                    action_id,
+                    error,
+                } = cmd
+                {
+                    let (pk_tx, pk_rx) =
+                        std::sync::mpsc::sync_channel::<polkit_view::PolkitReply>(1);
+                    ctx_ipc.polkit_panel.show_prompt(
+                        &message,
+                        action_id.as_deref(),
+                        error.as_deref(),
+                        Some(pk_tx),
+                    );
+                    ctx_ipc.win_ctrl.open_room(Room::Polkit);
+                    std::thread::spawn(move || {
+                        let resp = match pk_rx.recv_timeout(Duration::from_secs(115)) {
+                            Ok(polkit_view::PolkitReply::Password(pw)) => IpcResponse {
+                                ok: true,
+                                message: Some(pw),
+                                data: None,
+                            },
+                            _ => IpcResponse {
+                                ok: false,
+                                message: None,
+                                data: None,
+                            },
+                        };
+                        let _ = reply.send(resp);
+                    });
+                } else {
+                    let resp = handle_ipc_command(&ctx_ipc, cmd);
+                    let _ = reply.send(resp);
+                }
             }
         });
     }

@@ -13,6 +13,7 @@ use crate::ipc::RecordMode;
 use crate::island_widgets::{
     action_btn, chip_btn, empty_state, panel_header, round_btn, ActionStyle, SplitSlider,
 };
+use crate::notifications::{NotificationItem, Urgency};
 use crate::system::{self, SystemSnapshot};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -165,6 +166,13 @@ pub struct ActionCenterPanel {
     coffee_off_btn: Button,
     coffee_active: Rc<Cell<bool>>,
 
+    // Live Notifications box
+    notif_list_box: GtkBox,
+    notif_clear_btn: Button,
+    on_notif_dismiss: Rc<RefCell<Option<Rc<dyn Fn(u32)>>>>,
+    on_notif_clear: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    on_notif_action: Rc<RefCell<Option<Rc<dyn Fn(u32, String)>>>>,
+
     // Shared state
     on_toast: Rc<dyn Fn(&str, bool)>,
     on_recording_detected: Rc<RefCell<Option<Rc<dyn Fn(bool, u64)>>>>,
@@ -310,7 +318,7 @@ impl ActionCenterPanel {
         display_box.append(&display_slider.widget);
         main_page.append(&display_box);
 
-        // Notifications slot (empty state until Stage 4 wires live D-Bus feed)
+        // Live Notifications box (29, 30, 31, 39)
         let notif_box = GtkBox::new(Orientation::Vertical, 8);
         notif_box.add_css_class("iv2-box");
         let notif_hdr = GtkBox::new(Orientation::Horizontal, 6);
@@ -318,16 +326,20 @@ impl ActionCenterPanel {
         notif_title.add_css_class("iv2-sub");
         notif_title.set_halign(Align::Start);
         notif_title.set_hexpand(true);
-        let clear_lbl = Label::new(Some("Clear all"));
-        clear_lbl.add_css_class("iv2-sub");
+        let notif_clear_btn = Button::with_label("Clear all");
+        notif_clear_btn.add_css_class("iv2-notif-clear");
+        notif_clear_btn.set_can_focus(false);
+        notif_clear_btn.set_visible(false);
         notif_hdr.append(&notif_title);
-        notif_hdr.append(&clear_lbl);
+        notif_hdr.append(&notif_clear_btn);
         notif_box.append(&notif_hdr);
-        notif_box.append(&empty_state(
+        let notif_list_box = GtkBox::new(Orientation::Vertical, 6);
+        notif_list_box.append(&empty_state(
             "󰂚",
             "No notifications",
             "You're all caught up",
         ));
+        notif_box.append(&notif_list_box);
         main_page.append(&notif_box);
 
         stack.add_named(&main_page, Some("main"));
@@ -620,11 +632,25 @@ impl ActionCenterPanel {
             coffee_active: Rc::new(Cell::new(false)),
             on_toast,
             on_recording_detected,
+            notif_list_box,
+            notif_clear_btn,
+            on_notif_dismiss: Rc::new(RefCell::new(None)),
+            on_notif_clear: Rc::new(RefCell::new(None)),
+            on_notif_action: Rc::new(RefCell::new(None)),
             on_subpage_change: Rc::new(RefCell::new(None)),
             vol_debounce,
             bright_debounce,
             night_debounce,
         };
+
+        {
+            let clear_cb = panel.on_notif_clear.clone();
+            panel.notif_clear_btn.connect_clicked(move |_| {
+                if let Some(cb) = clear_cb.borrow().as_ref() {
+                    cb();
+                }
+            });
+        }
 
         // Wire Wi-Fi password submit
         {
@@ -889,6 +915,108 @@ impl ActionCenterPanel {
     pub fn set_dnd_ui(&self, enabled: bool) {
         self.dnd_tile
             .set_state(enabled, if enabled { "On" } else { "Off" }, None);
+    }
+
+    pub fn set_notification_callbacks(
+        &self,
+        on_dismiss: impl Fn(u32) + 'static,
+        on_clear: impl Fn() + 'static,
+        on_action: impl Fn(u32, String) + 'static,
+    ) {
+        *self.on_notif_dismiss.borrow_mut() = Some(Rc::new(on_dismiss));
+        *self.on_notif_clear.borrow_mut() = Some(Rc::new(on_clear));
+        *self.on_notif_action.borrow_mut() = Some(Rc::new(on_action));
+    }
+
+    pub fn update_notifications(&self, items: &[NotificationItem]) {
+        clear_box(&self.notif_list_box);
+        let active: Vec<&NotificationItem> = items.iter().filter(|n| !n.dismissed).collect();
+        if active.is_empty() {
+            self.notif_clear_btn.set_visible(false);
+            self.notif_list_box.append(&empty_state(
+                "󰂚",
+                "No notifications",
+                "You're all caught up",
+            ));
+            return;
+        }
+        self.notif_clear_btn.set_visible(true);
+        for item in active.into_iter().take(4) {
+            let card = GtkBox::new(Orientation::Vertical, 6);
+            card.add_css_class("iv2-notif-item");
+            if item.urgency == Urgency::Critical {
+                card.add_css_class("critical");
+            }
+            let top = GtkBox::new(Orientation::Horizontal, 10);
+            let badge = Label::new(Some(if item.urgency == Urgency::Critical {
+                "!"
+            } else {
+                item.icon_glyph
+            }));
+            badge.add_css_class("iv2-notif-badge");
+            if item.urgency == Urgency::Critical {
+                badge.add_css_class("critical");
+            }
+            badge.set_size_request(32, 32);
+            badge.set_valign(Align::Center);
+
+            let col = GtkBox::new(Orientation::Vertical, 1);
+            col.set_hexpand(true);
+            let sum = Label::new(Some(&item.summary));
+            sum.add_css_class("iv2-tile-title");
+            sum.set_halign(Align::Start);
+            sum.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            col.append(&sum);
+            if !item.body.is_empty() {
+                let b = Label::new(Some(&item.body));
+                b.add_css_class("iv2-meta");
+                b.set_halign(Align::Start);
+                b.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                col.append(&b);
+            }
+
+            let dismiss = Button::with_label("×");
+            dismiss.add_css_class("iv2-notif-dismiss");
+            dismiss.set_can_focus(false);
+            dismiss.set_valign(Align::Center);
+            let nid = item.id;
+            let dis_cb = self.on_notif_dismiss.clone();
+            dismiss.connect_clicked(move |_| {
+                if let Some(cb) = dis_cb.borrow().as_ref() {
+                    cb(nid);
+                }
+            });
+
+            top.append(&badge);
+            top.append(&col);
+            top.append(&dismiss);
+            card.append(&top);
+
+            if !item.actions.is_empty() {
+                let acts = GtkBox::new(Orientation::Horizontal, 6);
+                acts.set_halign(Align::End);
+                for (ai, act) in item.actions.iter().take(2).enumerate() {
+                    let ab = Button::with_label(&act.label);
+                    ab.add_css_class(if ai == item.actions.len().min(2) - 1 {
+                        "iv2-drop-go"
+                    } else {
+                        "iv2-drop-act"
+                    });
+                    ab.add_css_class("iv2-notif-act");
+                    ab.set_can_focus(false);
+                    let key = act.key.clone();
+                    let act_cb = self.on_notif_action.clone();
+                    ab.connect_clicked(move |_| {
+                        if let Some(cb) = act_cb.borrow().as_ref() {
+                            cb(nid, key.clone());
+                        }
+                    });
+                    acts.append(&ab);
+                }
+                card.append(&acts);
+            }
+            self.notif_list_box.append(&card);
+        }
     }
 
     pub fn set_recording_ui(&self, _active: bool, _secs: u64) {}

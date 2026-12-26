@@ -33,6 +33,7 @@ pub enum Room {
     Launcher,
     Notifications,
     Extras,
+    Polkit,
 }
 
 impl Room {
@@ -43,11 +44,11 @@ impl Room {
             "action_center" => Some(Self::ActionCenter),
             "clipboard_text" | "clip-text" => Some(Self::ClipboardText),
             "clipboard_image" | "clip-image" => Some(Self::ClipboardImage),
-            "launcher" | "command" | "power" | "timer" | "weather" | "battery" => {
-                Some(Self::Launcher)
-            }
+            "launcher" | "command" | "power" | "timer" | "weather" | "battery" | "theme"
+            | "calc" | "convert" => Some(Self::Launcher),
             "notifications" => Some(Self::Notifications),
             "extras" | "calendar" => Some(Self::Extras),
+            "polkit" => Some(Self::Polkit),
             _ => None,
         }
     }
@@ -62,6 +63,7 @@ impl Room {
             Self::Launcher => "launcher",
             Self::Notifications => "notifications",
             Self::Extras => "extras",
+            Self::Polkit => "polkit",
         }
     }
 }
@@ -152,7 +154,8 @@ impl TransitionState {
             | Room::ClipboardImage
             | Room::Launcher
             | Room::Notifications
-            | Room::Extras => WindowMode::Overlay,
+            | Room::Extras
+            | Room::Polkit => WindowMode::Overlay,
         }
     }
 
@@ -375,6 +378,13 @@ impl WindowController {
             self.main_container.remove_css_class("peek-card-mode");
             self.morph_box.remove_css_class("calendar-card-mode");
             self.main_container.remove_css_class("calendar-card-mode");
+        }
+        if room == Room::Polkit {
+            self.morph_box.add_css_class("polkit-card-mode");
+            self.main_container.add_css_class("polkit-card-mode");
+        } else {
+            self.morph_box.remove_css_class("polkit-card-mode");
+            self.main_container.remove_css_class("polkit-card-mode");
         }
         if room == Room::Music {
             self.morph_box.add_css_class("music-card-mode");

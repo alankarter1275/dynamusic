@@ -13,7 +13,7 @@ const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
 const MAX_COMMAND_BYTES: u64 = 64 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 
-const USAGE: &str = "Usage: dynamusic [toggle [room] | open <room> | close | visibility-toggle | play-pause | next | prev | reload-css | status --json | drop <path>... | drop-clear | record-toggle full|region [--audio] | record-status | dnd toggle|on|off | coffee toggle|on|off]";
+const USAGE: &str = "Usage: dynamusic [toggle [room] | open <room> | close | visibility-toggle | play-pause | next | prev | reload-css | status --json | drop <path>... | drop-clear | record-toggle full|region [--audio] | record-status | dnd toggle|on|off | coffee toggle|on|off | osd volume|brightness <0-100> [muted] | notify <summary> [body] [--critical] | polkit-prompt <message> [action_id] [--error <msg>]]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,6 +28,13 @@ pub enum ToggleAction {
     Toggle,
     On,
     Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdTarget {
+    Volume,
+    Brightness,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +55,13 @@ pub enum IpcCommand {
     RecordStatus,
     Dnd { action: ToggleAction },
     Coffee { action: ToggleAction },
+    Osd { kind: OsdTarget, pct: u8, muted: bool },
+    Notify { summary: String, body: String, critical: bool },
+    PolkitPrompt {
+        message: String,
+        action_id: Option<String>,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +201,72 @@ pub fn parse_cli_args_with_cwd(
             .map(|action| IpcCommand::Coffee { action })
             .ok_or_else(|| usage_error("Expected 'coffee toggle|on|off'")),
         [cmd, ..] if cmd == "coffee" => Err(usage_error("Expected 'coffee toggle|on|off'")),
+        [cmd, kind, pct_raw, rest @ ..] if cmd == "osd" => {
+            let kind = match kind.as_str() {
+                "volume" | "vol" => OsdTarget::Volume,
+                "brightness" | "bright" => OsdTarget::Brightness,
+                _ => return Some(Err(usage_error("Expected 'osd volume|brightness <0-100> [muted]'"))),
+            };
+            let Ok(pct) = pct_raw.parse::<u8>() else {
+                return Some(Err(usage_error("OSD percentage must be 0..100")));
+            };
+            let muted = match rest {
+                [] => false,
+                [flag] if flag == "muted" || flag == "--muted" => true,
+                _ => return Some(Err(usage_error("Expected 'osd volume|brightness <0-100> [muted]'"))),
+            };
+            Ok(IpcCommand::Osd {
+                kind,
+                pct: pct.min(100),
+                muted,
+            })
+        }
+        [cmd, ..] if cmd == "osd" => {
+            Err(usage_error("Expected 'osd volume|brightness <0-100> [muted]'"))
+        }
+        [cmd, rest @ ..] if cmd == "notify" => {
+            let mut critical = false;
+            let mut positional: Vec<String> = Vec::new();
+            for arg in rest {
+                if arg == "--critical" || arg == "-c" {
+                    critical = true;
+                } else {
+                    positional.push(arg.clone());
+                }
+            }
+            if positional.is_empty() {
+                return Some(Err(usage_error("Expected 'notify <summary> [body] [--critical]'")));
+            }
+            let summary = positional[0].clone();
+            let body = positional.get(1).cloned().unwrap_or_default();
+            Ok(IpcCommand::Notify {
+                summary,
+                body,
+                critical,
+            })
+        }
+        [cmd, rest @ ..] if cmd == "polkit-prompt" => {
+            let mut error: Option<String> = None;
+            let mut positional: Vec<String> = Vec::new();
+            let mut iter = rest.iter();
+            while let Some(arg) = iter.next() {
+                if arg == "--error" {
+                    error = iter.next().cloned();
+                } else {
+                    positional.push(arg.clone());
+                }
+            }
+            let message = positional
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Authentication is needed to continue".to_string());
+            let action_id = positional.get(1).cloned();
+            Ok(IpcCommand::PolkitPrompt {
+                message,
+                action_id,
+                error,
+            })
+        }
         [cmd, ..] => Err(usage_error(&format!("Invalid arguments for command '{cmd}'"))),
     };
 
@@ -272,7 +352,12 @@ pub fn send_command(path: &Path, cmd: &IpcCommand) -> Result<IpcResponse, String
         _ => format!("failed to connect to dynamusic at {}: {err}", path.display()),
     })?;
 
-    configure_stream_timeouts(&stream)?;
+    let is_polkit = matches!(cmd, IpcCommand::PolkitPrompt { .. });
+    if is_polkit {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(125)));
+    } else {
+        configure_stream_timeouts(&stream)?;
+    }
 
     write_json_line(&mut stream, cmd)
         .map_err(|err| format!("failed to send IPC command: {err}"))?;
@@ -342,13 +427,18 @@ fn handle_client(
         }
     };
 
+    let wait_timeout = if matches!(cmd, IpcCommand::PolkitPrompt { .. }) {
+        Duration::from_secs(120)
+    } else {
+        IO_TIMEOUT
+    };
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     if tx.send_blocking((cmd, reply_tx)).is_err() {
         send_error_response(reader.get_mut(), "dynamusic is shutting down");
         return false;
     }
 
-    let resp = match reply_rx.recv_timeout(IO_TIMEOUT) {
+    let resp = match reply_rx.recv_timeout(wait_timeout) {
         Ok(resp) => resp,
         Err(RecvTimeoutError::Timeout) => IpcResponse::error("timed out waiting for dynamusic"),
         Err(RecvTimeoutError::Disconnected) => IpcResponse::error("dynamusic dropped IPC request"),
@@ -783,5 +873,39 @@ mod tests {
         }
         assert!(closed, "IPC server should stop accepting after channel closes");
         let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn test_parse_stage6_commands() {
+        assert!(matches!(
+            parse_cli_args(&["osd".into(), "volume".into(), "65".into()]),
+            Some(Ok(IpcCommand::Osd { kind: OsdTarget::Volume, pct: 65, muted: false }))
+        ));
+        assert!(matches!(
+            parse_cli_args(&["osd".into(), "vol".into(), "0".into(), "muted".into()]),
+            Some(Ok(IpcCommand::Osd { kind: OsdTarget::Volume, pct: 0, muted: true }))
+        ));
+        assert!(matches!(
+            parse_cli_args(&["osd".into(), "brightness".into(), "140".into()]),
+            Some(Ok(IpcCommand::Osd { kind: OsdTarget::Brightness, pct: 100, muted: false }))
+        ));
+        assert!(matches!(
+            parse_cli_args(&["notify".into(), "Build".into(), "Done".into(), "--critical".into()]),
+            Some(Ok(IpcCommand::Notify { summary, body, critical: true }))
+                if summary == "Build" && body == "Done"
+        ));
+        assert!(matches!(
+            parse_cli_args(&[
+                "polkit-prompt".into(),
+                "Auth needed".into(),
+                "org.test.exec".into(),
+                "--error".into(),
+                "Wrong password".into(),
+            ]),
+            Some(Ok(IpcCommand::PolkitPrompt { message, action_id, error }))
+                if message == "Auth needed"
+                    && action_id.as_deref() == Some("org.test.exec")
+                    && error.as_deref() == Some("Wrong password")
+        ));
     }
 }

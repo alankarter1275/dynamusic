@@ -96,6 +96,12 @@ entry:focus-visible {
     border-radius: 36px;
 }
 
+#morph_box.expanded.polkit-card-mode {
+    min-width: 430px;
+    min-height: 286px;
+    border-radius: 36px;
+}
+
 #morph_box.expanded.clipboard-mode {
     min-width: 680px;
     min-height: 492px;
@@ -905,6 +911,7 @@ button.island-drop-badge:hover {
 
 #main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 220ms cubic-bezier(0.16, 1.0, 0.3, 1.0); padding: 0px; margin: 0px; }
 #main_container.floating-mode { min-width: 430px; min-height: 296px; }
+#main_container.polkit-card-mode { min-width: 430px; min-height: 286px; }
 #main_container.clipboard-mode { min-width: 680px; min-height: 492px; }
 #main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
 #main_container.coffee-card-mode { min-width: 430px; min-height: 222px; }
@@ -1678,6 +1685,126 @@ button.iv2-drop-act:hover {
 }
 button.iv2-drop-act.danger {
     color: @danger;
+}
+
+/* --- STAGE 6: POLKIT PROMPT & LIVE NOTIFICATION CARDS --- */
+
+.iv2-polkit-panel {
+    padding: 18px;
+}
+
+.iv2-polkit-badge {
+    background-color: @accent;
+    color: @on_accent;
+    border-radius: 20px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.iv2-polkit-err {
+    color: @danger;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.iv2-polkit-pw-wrap {
+    background-color: @surface;
+    border: 1.5px solid @accent;
+    border-radius: 24px;
+    padding: 5px 12px 5px 6px;
+    min-height: 36px;
+}
+
+.iv2-polkit-panel.has-error .iv2-polkit-pw-wrap {
+    border-color: @danger;
+}
+
+.iv2-polkit-pw-ico {
+    background-color: @control;
+    color: @text;
+    border-radius: 15px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 13px;
+}
+
+entry.iv2-polkit-entry {
+    background: transparent;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+}
+entry.iv2-polkit-entry:focus {
+    outline: none;
+    border: none;
+    box-shadow: none;
+}
+
+button.iv2-notif-clear {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: @accent_text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 6px;
+    min-height: 20px;
+    border-radius: 10px;
+}
+button.iv2-notif-clear:hover {
+    background-color: alpha(@accent, 0.14);
+}
+
+.iv2-notif-item {
+    background-color: @surface_high;
+    border: 1px solid transparent;
+    border-radius: 18px;
+    padding: 8px 10px;
+}
+.iv2-notif-item.critical {
+    border-color: @danger;
+    background-color: alpha(@danger_bg, 0.25);
+}
+
+.iv2-notif-badge {
+    background-color: @control;
+    color: @text;
+    border-radius: 16px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 14px;
+}
+.iv2-notif-badge.critical {
+    background-color: @danger_bg;
+    color: @danger_fg;
+    font-weight: 800;
+}
+
+button.iv2-notif-dismiss {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: @text_dim;
+    font-size: 16px;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0px;
+    border-radius: 12px;
+}
+button.iv2-notif-dismiss:hover {
+    background-color: alpha(@fg_main, 0.12);
+    color: @text;
+}
+
+button.iv2-notif-act {
+    min-height: 28px;
+    padding: 0px 12px;
+    border-radius: 14px;
+    font-size: 11px;
 }
 
 /* --- STAGE 5C: CLIPBOARD 3-COLUMN SMART-CARD GRIDS (22 - 27 PNGs) --- */
