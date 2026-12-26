@@ -29,6 +29,7 @@ pub const LAUNCHER_MODE_CLASSES: &[&str] = &[
     "weather-card-mode",
     "calc-card-mode",
     "convert-app-mode",
+    "theme-picker-mode",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,7 @@ pub struct LauncherPanel {
     countdown: Rc<RefCell<pill_data::CountdownTimer>>,
     weather_content: GtkBox,
     weather_loaded: Rc<Cell<bool>>,
+    theme_picker: crate::theme_picker::ThemePickerPanel,
 
     apps: Rc<RefCell<Vec<DesktopApp>>>,
     apps_loaded: Rc<Cell<bool>>,
@@ -107,6 +109,7 @@ impl LauncherPanel {
         on_toggle_dnd: Rc<dyn Fn()>,
         on_record: Rc<dyn Fn(bool)>,
         on_copied: Rc<dyn Fn()>,
+        on_apply_theme: Rc<dyn Fn(crate::theme::Theme)>,
     ) -> Self {
         let container = GtkBox::new(Orientation::Vertical, 0);
         container.add_css_class("iv2-panel-root");
@@ -607,6 +610,16 @@ impl LauncherPanel {
         conv_app_page.append(&conv_app_res_btn);
         stack.add_named(&conv_app_page, Some("converter"));
 
+        // ====================================================================
+        // Page 8: Full-width Theme Picker (28-theme-picker.png)
+        // ====================================================================
+        let theme_picker = crate::theme_picker::ThemePickerPanel::new(
+            on_apply_theme,
+            on_toast.clone(),
+            on_close.clone(),
+        );
+        stack.add_named(&theme_picker.container, Some("theme"));
+
         stack.set_visible_child_name("search");
 
         let panel = Self {
@@ -641,6 +654,7 @@ impl LauncherPanel {
             countdown,
             weather_content,
             weather_loaded: Rc::new(Cell::new(false)),
+            theme_picker,
             apps: Rc::new(RefCell::new(Vec::new())),
             apps_loaded: Rc::new(Cell::new(false)),
             current_results: Rc::new(RefCell::new(Vec::new())),
@@ -876,7 +890,8 @@ impl LauncherPanel {
                 self.stack.set_visible_child_name("power");
                 true
             }
-            Some("power" | "battery" | "timer" | "weather" | "converter") => {
+            Some("power") | Some("power_confirm") | Some("battery") | Some("timer")
+            | Some("weather") | Some("converter") | Some("theme") => {
                 self.search_mode.set(SearchMode::Normal);
                 self.calc_back_btn.set_visible(false);
                 self.calc_card.set_visible(false);
@@ -923,6 +938,7 @@ impl LauncherPanel {
             Some("timer") => "timer-card-mode",
             Some("weather") => "weather-card-mode",
             Some("converter") => "convert-app-mode",
+            Some("theme") => "theme-picker-mode",
             _ if self.calc_card.is_visible() || self.conv_card.is_visible() => "calc-card-mode",
             _ => "launcher-card-mode",
         }
@@ -955,6 +971,10 @@ impl LauncherPanel {
                 if !self.weather_loaded.get() {
                     self.fetch_weather();
                 }
+            }
+            "theme" => {
+                self.theme_picker.open();
+                self.stack.set_visible_child_name("theme");
             }
             _ => {
                 self.search_mode.set(SearchMode::Normal);
@@ -1142,6 +1162,14 @@ impl LauncherPanel {
         if let Some(btn) = self.power_buttons.get(self.power_selected.get()) {
             btn.emit_clicked();
         }
+    }
+
+    pub fn move_theme_selection(&self, delta: isize) {
+        self.theme_picker.move_selection(delta);
+    }
+
+    pub fn activate_theme_selected(&self) {
+        self.theme_picker.activate_selected();
     }
 
     fn set_power_selected(&self, idx: usize) {
@@ -1417,7 +1445,8 @@ impl LauncherPanel {
                 CommandAction::Display => (self.on_open_action_subpage)("display"),
                 CommandAction::Calendar => (self.on_open_room)("calendar"),
                 CommandAction::ThemePicker => {
-                    (self.on_toast)("Theme picker lands in Stage 5!", false);
+                    self.theme_picker.open();
+                    self.stack.set_visible_child_name("theme");
                 }
             },
         }

@@ -1,0 +1,342 @@
+//! Island v2 full-width Theme Picker (`28-theme-picker.png`).
+//!
+//! Applies `@define-color` CSS overrides live via a higher-priority
+//! `CssProvider` with zero app restart, persists the chosen theme id to
+//! `~/.config/dynamusic/theme`, and supports extracting a matching dark theme
+//! directly from `~/.config/sway/current_wallpaper`.
+
+use crate::theme::{self, Theme};
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{
+    Align, Box as GtkBox, Button, CssProvider, DrawingArea, Entry, Label, Orientation,
+    PolicyType, ScrolledWindow,
+};
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+const WALLPAPER_ID: &str = "wallpaper";
+
+#[derive(Clone)]
+pub struct ThemePickerPanel {
+    pub container: GtkBox,
+    search_entry: Entry,
+    count_label: Label,
+    cards_box: GtkBox,
+    all_themes: Rc<RefCell<Vec<Theme>>>,
+    visible_themes: Rc<RefCell<Vec<Theme>>>,
+    card_buttons: Rc<RefCell<Vec<Button>>>,
+    selected_idx: Rc<Cell<usize>>,
+    on_apply: Rc<dyn Fn(Theme)>,
+    on_toast: Rc<dyn Fn(&str, bool)>,
+    on_close: Rc<dyn Fn()>,
+}
+
+impl ThemePickerPanel {
+    pub fn new(
+        on_apply: Rc<dyn Fn(Theme)>,
+        on_toast: Rc<dyn Fn(&str, bool)>,
+        on_close: Rc<dyn Fn()>,
+    ) -> Self {
+        let container = GtkBox::new(Orientation::Vertical, 12);
+        container.add_css_class("iv2-theme-panel");
+        container.set_hexpand(true);
+
+        // Top row: search icon + borderless input + counter hint
+        let top_row = GtkBox::new(Orientation::Horizontal, 10);
+        top_row.set_valign(Align::Center);
+        let search_ico = Label::new(Some("󰍉"));
+        search_ico.add_css_class("iv2-sub");
+        let search_entry = Entry::new();
+        search_entry.add_css_class("iv2-theme-search");
+        search_entry.set_placeholder_text(Some("Search themes…"));
+        search_entry.set_hexpand(true);
+        let count_label = Label::new(Some(""));
+        count_label.add_css_class("iv2-meta");
+        top_row.append(&search_ico);
+        top_row.append(&search_entry);
+        top_row.append(&count_label);
+
+        // Horizontal strip of theme swatch cards
+        let scroll = ScrolledWindow::new();
+        scroll.set_policy(PolicyType::Automatic, PolicyType::Never);
+        scroll.set_hexpand(true);
+        let cards_box = GtkBox::new(Orientation::Horizontal, 10);
+        cards_box.set_halign(Align::Center);
+        cards_box.set_valign(Align::Center);
+        scroll.set_child(Some(&cards_box));
+
+        container.append(&top_row);
+        container.append(&scroll);
+
+        let mut list = theme::builtin_themes();
+        list.push(wallpaper_placeholder_theme());
+
+        let panel = Self {
+            container,
+            search_entry,
+            count_label,
+            cards_box,
+            all_themes: Rc::new(RefCell::new(list)),
+            visible_themes: Rc::new(RefCell::new(Vec::new())),
+            card_buttons: Rc::new(RefCell::new(Vec::new())),
+            selected_idx: Rc::new(Cell::new(0)),
+            on_apply,
+            on_toast,
+            on_close,
+        };
+
+        {
+            let p = panel.clone();
+            panel.search_entry.connect_changed(move |ent| {
+                p.rebuild_cards(&ent.text());
+            });
+        }
+        {
+            let p = panel.clone();
+            panel.search_entry.connect_activate(move |_| {
+                p.activate_selected();
+            });
+        }
+
+        panel.rebuild_cards("");
+        panel
+    }
+
+    pub fn open(&self) {
+        self.search_entry.set_text("");
+        self.rebuild_cards("");
+        let active_id = read_saved_theme_id().unwrap_or_else(|| "ariadne".to_string());
+        let found = self
+            .visible_themes
+            .borrow()
+            .iter()
+            .position(|t| t.id == active_id);
+        if let Some(idx) = found {
+            self.set_selected(idx);
+        }
+        let ent = self.search_entry.clone();
+        glib::idle_add_local_once(move || {
+            ent.grab_focus();
+        });
+    }
+
+    pub fn move_selection(&self, delta: isize) {
+        let len = self.card_buttons.borrow().len();
+        if len == 0 {
+            return;
+        }
+        let cur = self.selected_idx.get() as isize;
+        let next = (cur + delta).rem_euclid(len as isize) as usize;
+        self.set_selected(next);
+    }
+
+    pub fn activate_selected(&self) {
+        let Some(chosen) = self
+            .visible_themes
+            .borrow()
+            .get(self.selected_idx.get())
+            .cloned()
+        else {
+            return;
+        };
+
+        if chosen.id == WALLPAPER_ID {
+            let wp_path = wallpaper_path();
+            if !wp_path.exists() {
+                (self.on_toast)("No current wallpaper found", true);
+                return;
+            }
+            match theme::extract_theme_from_wallpaper(&wp_path) {
+                Ok(t) => {
+                    save_theme_id(WALLPAPER_ID);
+                    (self.on_apply)(t);
+                    (self.on_close)();
+                }
+                Err(err) => (self.on_toast)(&err, true),
+            }
+        } else {
+            save_theme_id(&chosen.id);
+            (self.on_apply)(chosen);
+            (self.on_close)();
+        }
+    }
+
+    fn set_selected(&self, idx: usize) {
+        let btns = self.card_buttons.borrow();
+        let clamped = idx.min(btns.len().saturating_sub(1));
+        for (i, b) in btns.iter().enumerate() {
+            if i == clamped {
+                b.add_css_class("selected");
+            } else {
+                b.remove_css_class("selected");
+            }
+        }
+        self.selected_idx.set(clamped);
+        let total = btns.len();
+        drop(btns);
+        self.count_label
+            .set_label(&format!("{}/{} · Enter to apply", clamped + 1, total));
+    }
+
+    fn rebuild_cards(&self, query: &str) {
+        while let Some(c) = self.cards_box.first_child() {
+            self.cards_box.remove(&c);
+        }
+        self.card_buttons.borrow_mut().clear();
+
+        let filtered = theme::search_themes(query, &self.all_themes.borrow());
+        *self.visible_themes.borrow_mut() = filtered.clone();
+        self.selected_idx.set(0);
+
+        if filtered.is_empty() {
+            self.count_label.set_label("0/0");
+            let empty = Label::new(Some("No matching themes"));
+            empty.add_css_class("iv2-sub");
+            self.cards_box.append(&empty);
+            return;
+        }
+
+        for (i, th) in filtered.iter().enumerate() {
+            let btn = Button::new();
+            btn.add_css_class("iv2-theme-card");
+            if i == 0 {
+                btn.add_css_class("selected");
+            }
+            btn.set_can_focus(false);
+            btn.set_size_request(140, 96);
+
+            let col = GtkBox::new(Orientation::Vertical, 12);
+            col.set_halign(Align::Center);
+            col.set_valign(Align::Center);
+
+            // 5 live swatch dots drawn cleanly in Cairo
+            let dots = DrawingArea::new();
+            dots.set_content_width(78);
+            dots.set_content_height(14);
+            dots.set_halign(Align::Center);
+            let sw_colors: [(f64, f64, f64); 5] = [
+                hex_to_rgb(&th.swatches[0]),
+                hex_to_rgb(&th.swatches[1]),
+                hex_to_rgb(&th.swatches[2]),
+                hex_to_rgb(&th.swatches[3]),
+                hex_to_rgb(&th.swatches[4]),
+            ];
+            dots.set_draw_func(move |_, cr, _w, h| {
+                let cy = h as f64 / 2.0;
+                for (idx, &(r, g, b)) in sw_colors.iter().enumerate() {
+                    let cx = 7.0 + idx as f64 * 16.0;
+                    cr.set_source_rgb(r, g, b);
+                    cr.arc(cx, cy, 5.5, 0.0, std::f64::consts::TAU);
+                    let _ = cr.fill();
+                }
+            });
+
+            let label_txt = if th.id == WALLPAPER_ID {
+                "from wallpaper".to_string()
+            } else {
+                th.id.clone()
+            };
+            let lbl = Label::new(Some(&label_txt));
+            lbl.add_css_class("iv2-theme-name");
+
+            col.append(&dots);
+            col.append(&lbl);
+            btn.set_child(Some(&col));
+
+            let p_r = self.clone();
+            btn.connect_clicked(move |_| {
+                p_r.set_selected(i);
+                p_r.activate_selected();
+            });
+            self.cards_box.append(&btn);
+            self.card_buttons.borrow_mut().push(btn);
+        }
+
+        self.set_selected(0);
+    }
+}
+
+fn wallpaper_placeholder_theme() -> Theme {
+    let mut t = theme::builtin_themes()
+        .into_iter()
+        .next()
+        .expect("at least one builtin theme");
+    t.id = WALLPAPER_ID.to_string();
+    t.name = "From Wallpaper".to_string();
+    t.swatches = [
+        "#5EDBB8".into(),
+        "#A2B8B0".into(),
+        "#A8CBE2".into(),
+        "#F2B8A0".into(),
+        "#DDE4E0".into(),
+    ];
+    t
+}
+
+pub fn create_theme_provider() -> CssProvider {
+    let provider = CssProvider::new();
+    if let Some(display) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 101,
+        );
+    }
+    provider
+}
+
+pub fn load_saved_theme() -> Option<Theme> {
+    let id = read_saved_theme_id()?;
+    if id == WALLPAPER_ID {
+        let wp = wallpaper_path();
+        if wp.exists() {
+            return theme::extract_theme_from_wallpaper(&wp).ok();
+        }
+        return None;
+    }
+    let builtins = theme::builtin_themes();
+    theme::find_theme(&builtins, &id)
+}
+
+fn theme_state_path() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h).join(".config/dynamusic/theme"))
+}
+
+fn wallpaper_path() -> PathBuf {
+    std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join(".config/sway/current_wallpaper"))
+        .unwrap_or_else(|_| PathBuf::from("/tmp/current_wallpaper"))
+}
+
+fn read_saved_theme_id() -> Option<String> {
+    let p = theme_state_path()?;
+    fs::read_to_string(p)
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+fn save_theme_id(id: &str) {
+    if let Some(p) = theme_state_path() {
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(p, format!("{id}\n"));
+    }
+}
+
+fn hex_to_rgb(hex: &str) -> (f64, f64, f64) {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() < 6 {
+        return (0.37, 0.86, 0.72);
+    }
+    let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(94) as f64 / 255.0;
+    let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(219) as f64 / 255.0;
+    let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(184) as f64 / 255.0;
+    (r, g, b)
+}

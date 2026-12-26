@@ -157,6 +157,12 @@ entry:focus-visible {
     padding: 16px;
 }
 
+#morph_box.expanded.theme-picker-mode {
+    min-width: 920px;
+    min-height: 170px;
+    border-radius: 36px;
+}
+
 #morph_box.expanded.power-card-mode {
     min-width: 468px;
     min-height: 120px;
@@ -883,6 +889,7 @@ button.island-drop-badge:hover {
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
 #main_container.calc-card-mode { min-width: 430px; min-height: 216px; }
 #main_container.convert-app-mode { min-width: 446px; min-height: 353px; }
+#main_container.theme-picker-mode { min-width: 920px; min-height: 170px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
@@ -1479,6 +1486,45 @@ button.iv2-cat-chip {
     padding: 0px 12px;
     border-radius: 15px;
     font-size: 12px;
+}
+
+/* --- STAGE 5A: FULL-WIDTH THEME PICKER (28-theme-picker.png) --- */
+
+.iv2-theme-panel {
+    padding: 16px 22px;
+}
+
+entry.iv2-theme-search {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
+    padding: 2px 0px;
+    min-height: 28px;
+}
+
+button.iv2-theme-card {
+    background-color: @surface;
+    border: 2px solid transparent;
+    box-shadow: none;
+    border-radius: 24px;
+    padding: 10px 8px;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+button.iv2-theme-card:hover {
+    background-color: #252B29;
+}
+button.iv2-theme-card.selected {
+    border-color: @accent;
+}
+
+.iv2-theme-name {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
 }
 
 /* --- SAVE QUEUE UI STYLING --- */

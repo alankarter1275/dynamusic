@@ -24,6 +24,7 @@ mod search;
 mod state;
 mod system;
 mod theme;
+mod theme_picker;
 mod toast;
 mod ui;
 mod visualizer;
@@ -1454,6 +1455,28 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 false,
             );
         });
+        let theme_provider = theme_picker::create_theme_provider();
+        if let Some(saved) = theme_picker::load_saved_theme() {
+            theme_provider.load_from_data(&saved.to_css_overrides());
+        }
+        let tp_apply = theme_provider.clone();
+        let w_th = widgets.clone();
+        let ra_th = rec_active.clone();
+        let rs_th = rec_secs.clone();
+        let cd_th = countdown.clone();
+        let on_apply_theme: Rc<dyn Fn(theme::Theme)> = Rc::new(move |th| {
+            tp_apply.load_from_data(&th.to_css_overrides());
+            show_ctx_pill_toast(
+                &w_th,
+                &ra_th,
+                &rs_th,
+                &cd_th,
+                "󰏘",
+                "Theme",
+                Some(&th.name),
+                false,
+            );
+        });
         launcher_view::LauncherPanel::new(
             cfg.commands.clone(),
             countdown.clone(),
@@ -1467,6 +1490,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             on_dnd,
             on_rec,
             on_copied,
+            on_apply_theme,
         )
     };
     launcher_panel.set_on_subpage_change({
@@ -1922,6 +1946,22 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         }
                         Key::Return | Key::KP_Enter => {
                             lp_key.activate_power_selected();
+                            return Propagation::Stop;
+                        }
+                        _ => {}
+                    }
+                } else if lp_key.active_subpage().as_deref() == Some("theme") {
+                    match keyval {
+                        Key::Left => {
+                            lp_key.move_theme_selection(-1);
+                            return Propagation::Stop;
+                        }
+                        Key::Right => {
+                            lp_key.move_theme_selection(1);
+                            return Propagation::Stop;
+                        }
+                        Key::Return | Key::KP_Enter if !entry_focused => {
+                            lp_key.activate_theme_selected();
                             return Propagation::Stop;
                         }
                         _ => {}
