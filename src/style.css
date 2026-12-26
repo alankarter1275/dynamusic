@@ -105,19 +105,19 @@ entry:focus-visible {
 
 #morph_box.expanded.coffee-card-mode {
     min-width: 430px;
-    min-height: 222px;
+    min-height: 0px;
     border-radius: 36px;
 }
 
 #morph_box.expanded.coffee-active-card-mode {
     min-width: 430px;
-    min-height: 274px;
+    min-height: 0px;
     border-radius: 36px;
 }
 
 #morph_box.expanded.wifi-pw-card-mode {
     min-width: 430px;
-    min-height: 230px;
+    min-height: 0px;
     border-radius: 36px;
 }
 
@@ -141,10 +141,19 @@ entry:focus-visible {
 
 #morph_box.expanded.calc-card-mode {
     min-width: 430px;
-    min-height: 196px;
+    min-height: 0px;
     border-radius: 36px;
 }
 #morph_box.expanded.calc-card-mode .iv2-panel {
+    padding: 16px;
+}
+
+#morph_box.expanded.convert-app-mode {
+    min-width: 446px;
+    min-height: 0px;
+    border-radius: 36px;
+}
+#morph_box.expanded.convert-app-mode .iv2-panel {
     padding: 16px;
 }
 
@@ -174,7 +183,7 @@ entry:focus-visible {
 
 #morph_box.expanded.weather-card-mode {
     min-width: 430px;
-    min-height: 230px;
+    min-height: 0px;
     border-radius: 36px;
 }
 
@@ -866,18 +875,19 @@ button.island-drop-badge:hover {
 #main_container.floating-mode { min-width: 430px; min-height: 260px; }
 #main_container.clipboard-mode { min-width: 720px; min-height: 440px; }
 #main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
-#main_container.coffee-card-mode { min-width: 430px; min-height: 222px; }
-#main_container.coffee-active-card-mode { min-width: 430px; min-height: 274px; }
-#main_container.wifi-pw-card-mode { min-width: 430px; min-height: 230px; }
+#main_container.coffee-card-mode { min-width: 430px; min-height: 0px; }
+#main_container.coffee-active-card-mode { min-width: 430px; min-height: 0px; }
+#main_container.wifi-pw-card-mode { min-width: 430px; min-height: 0px; }
 #main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
-#main_container.calc-card-mode { min-width: 430px; min-height: 196px; }
+#main_container.calc-card-mode { min-width: 430px; min-height: 0px; }
+#main_container.convert-app-mode { min-width: 446px; min-height: 0px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
 #main_container.timer-card-mode { min-width: 430px; min-height: 256px; }
-#main_container.weather-card-mode { min-width: 430px; min-height: 230px; }
+#main_container.weather-card-mode { min-width: 430px; min-height: 0px; }
 #main_container.music-card-mode { min-width: 460px; min-height: 184px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 420px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
@@ -1367,8 +1377,58 @@ button.iv2-power-tile:active {
 .iv2-weather-temp {
     color: @text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 56px;
+    font-size: 54px;
     font-weight: 700;
+}
+.iv2-weather-day-card {
+    background-color: @surface;
+    border-radius: 18px;
+    padding: 10px 6px;
+}
+.iv2-weather-day-icon {
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 20px;
+    color: @pin;
+}
+.iv2-weather-day-icon.cloud {
+    color: #9FC4E8;
+}
+.iv2-weather-day-icon.rain {
+    color: #7CB8F7;
+}
+
+button.iv2-result-copy-btn {
+    background-color: @surface;
+    border: none;
+    box-shadow: none;
+    border-radius: 20px;
+    padding: 14px 18px;
+    transition: background-color 120ms ease;
+}
+button.iv2-result-copy-btn:hover {
+    background-color: #212A27;
+}
+
+dropdown.iv2-unit-drop > button {
+    background-color: @surface;
+    color: @text;
+    border: 1px solid alpha(@fg_main, 0.12);
+    border-radius: 14px;
+    min-height: 38px;
+    padding: 0px 10px;
+    box-shadow: none;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+}
+dropdown.iv2-unit-drop > button:hover {
+    background-color: #252B29;
+}
+
+button.iv2-cat-chip {
+    min-height: 30px;
+    padding: 0px 12px;
+    border-radius: 15px;
+    font-size: 12px;
 }
 
 /* --- SAVE QUEUE UI STYLING --- */

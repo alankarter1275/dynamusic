@@ -259,6 +259,23 @@ pub fn parse_sway_workspaces(json: &str) -> Result<Vec<WorkspaceInfo>, String> {
     Ok(out)
 }
 
+pub fn ensure_min_workspaces(mut list: Vec<WorkspaceInfo>, min_count: i64) -> Vec<WorkspaceInfo> {
+    for n in 1..=min_count {
+        if !list.iter().any(|w| w.num == n || w.name == n.to_string()) {
+            list.push(WorkspaceInfo {
+                num: n,
+                name: n.to_string(),
+                focused: false,
+                visible: false,
+                urgent: false,
+                output: String::new(),
+            });
+        }
+    }
+    list.sort_by(|a, b| a.num.cmp(&b.num).then_with(|| a.name.cmp(&b.name)));
+    list
+}
+
 pub fn list_workspaces() -> Result<Vec<WorkspaceInfo>, String> {
     let out = Command::new("swaymsg")
         .args(["-r", "-t", "get_workspaces"])
@@ -270,7 +287,7 @@ pub fn list_workspaces() -> Result<Vec<WorkspaceInfo>, String> {
     }
     let json = String::from_utf8(out.stdout)
         .map_err(|err| format!("swaymsg returned non-UTF-8: {err}"))?;
-    parse_sway_workspaces(&json)
+    Ok(ensure_min_workspaces(parse_sway_workspaces(&json)?, 3))
 }
 
 pub fn switch_workspace(name: &str) -> Result<(), String> {

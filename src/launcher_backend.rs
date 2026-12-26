@@ -1056,6 +1056,217 @@ fn format_number_compact(val: f64) -> String {
     }
 }
 
+// Interactive converter category catalog (used by the Converter UI dropdowns).
+#[derive(Debug, Clone, Copy)]
+pub struct ConverterUnitOption {
+    pub label: &'static str,
+    pub code: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ConverterCategory {
+    pub name: &'static str,
+    pub default_from: usize,
+    pub default_to: usize,
+    pub units: &'static [ConverterUnitOption],
+}
+
+pub const CONVERTER_CATEGORIES: &[ConverterCategory] = &[
+    ConverterCategory {
+        name: "Length",
+        default_from: 4, // km
+        default_to: 7,   // mi
+        units: &[
+            ConverterUnitOption { label: "Nanometers (nm)", code: "nm" },
+            ConverterUnitOption { label: "Millimeters (mm)", code: "mm" },
+            ConverterUnitOption { label: "Centimeters (cm)", code: "cm" },
+            ConverterUnitOption { label: "Meters (m)", code: "m" },
+            ConverterUnitOption { label: "Kilometers (km)", code: "km" },
+            ConverterUnitOption { label: "Inches (in)", code: "in" },
+            ConverterUnitOption { label: "Feet (ft)", code: "ft" },
+            ConverterUnitOption { label: "Miles (mi)", code: "mi" },
+            ConverterUnitOption { label: "Yards (yd)", code: "yd" },
+            ConverterUnitOption { label: "Nautical miles (nmi)", code: "nmi" },
+        ],
+    },
+    ConverterCategory {
+        name: "Weight",
+        default_from: 2, // kg
+        default_to: 4,   // lb
+        units: &[
+            ConverterUnitOption { label: "Milligrams (mg)", code: "mg" },
+            ConverterUnitOption { label: "Grams (g)", code: "g" },
+            ConverterUnitOption { label: "Kilograms (kg)", code: "kg" },
+            ConverterUnitOption { label: "Ounces (oz)", code: "oz" },
+            ConverterUnitOption { label: "Pounds (lb)", code: "lb" },
+            ConverterUnitOption { label: "Stones (st)", code: "st" },
+            ConverterUnitOption { label: "Tonnes (t)", code: "t" },
+        ],
+    },
+    ConverterCategory {
+        name: "Temp",
+        default_from: 0, // C
+        default_to: 1,   // F
+        units: &[
+            ConverterUnitOption { label: "Celsius (°C)", code: "c" },
+            ConverterUnitOption { label: "Fahrenheit (°F)", code: "f" },
+            ConverterUnitOption { label: "Kelvin (K)", code: "k" },
+        ],
+    },
+    ConverterCategory {
+        name: "Data",
+        default_from: 3, // GB
+        default_to: 2,   // MB
+        units: &[
+            ConverterUnitOption { label: "Bits (bit)", code: "bit" },
+            ConverterUnitOption { label: "Bytes (B)", code: "b" },
+            ConverterUnitOption { label: "Megabytes (MB)", code: "mb" },
+            ConverterUnitOption { label: "Gigabytes (GB)", code: "gb" },
+            ConverterUnitOption { label: "Terabytes (TB)", code: "tb" },
+            ConverterUnitOption { label: "Mebibytes (MiB)", code: "mib" },
+            ConverterUnitOption { label: "Gibibytes (GiB)", code: "gib" },
+            ConverterUnitOption { label: "Tebibytes (TiB)", code: "tib" },
+        ],
+    },
+    ConverterCategory {
+        name: "Bitrate",
+        default_from: 2, // Mbps
+        default_to: 4,   // MB/s
+        units: &[
+            ConverterUnitOption { label: "bps", code: "bps" },
+            ConverterUnitOption { label: "Kbps", code: "kbps" },
+            ConverterUnitOption { label: "Mbps", code: "mbps" },
+            ConverterUnitOption { label: "Gbps", code: "gbps" },
+            ConverterUnitOption { label: "MB/s", code: "mb/s" },
+            ConverterUnitOption { label: "KB/s", code: "kb/s" },
+            ConverterUnitOption { label: "GB/s", code: "gb/s" },
+        ],
+    },
+    ConverterCategory {
+        name: "Volume",
+        default_from: 1, // L
+        default_to: 6,   // gal
+        units: &[
+            ConverterUnitOption { label: "Milliliters (mL)", code: "ml" },
+            ConverterUnitOption { label: "Liters (L)", code: "l" },
+            ConverterUnitOption { label: "Teaspoons (tsp)", code: "tsp" },
+            ConverterUnitOption { label: "Tablespoons (tbsp)", code: "tbsp" },
+            ConverterUnitOption { label: "Fluid oz (fl oz)", code: "floz" },
+            ConverterUnitOption { label: "Cups", code: "cup" },
+            ConverterUnitOption { label: "Gallons (gal)", code: "gal" },
+        ],
+    },
+    ConverterCategory {
+        name: "Time",
+        default_from: 3, // hr
+        default_to: 2,   // min
+        units: &[
+            ConverterUnitOption { label: "Milliseconds (ms)", code: "ms" },
+            ConverterUnitOption { label: "Seconds (s)", code: "s" },
+            ConverterUnitOption { label: "Minutes (min)", code: "min" },
+            ConverterUnitOption { label: "Hours (hr)", code: "h" },
+            ConverterUnitOption { label: "Days (d)", code: "d" },
+            ConverterUnitOption { label: "Weeks (wk)", code: "wk" },
+            ConverterUnitOption { label: "Years (yr)", code: "yr" },
+        ],
+    },
+    ConverterCategory {
+        name: "Speed",
+        default_from: 1, // km/h
+        default_to: 2,   // mph
+        units: &[
+            ConverterUnitOption { label: "m/s", code: "m/s" },
+            ConverterUnitOption { label: "km/h", code: "km/h" },
+            ConverterUnitOption { label: "mph", code: "mph" },
+            ConverterUnitOption { label: "Knots (kn)", code: "kn" },
+            ConverterUnitOption { label: "ft/s", code: "ft/s" },
+        ],
+    },
+    ConverterCategory {
+        name: "Area",
+        default_from: 2, // m2
+        default_to: 5,   // ft2
+        units: &[
+            ConverterUnitOption { label: "cm²", code: "cm2" },
+            ConverterUnitOption { label: "m²", code: "m2" },
+            ConverterUnitOption { label: "km²", code: "km2" },
+            ConverterUnitOption { label: "Hectares (ha)", code: "ha" },
+            ConverterUnitOption { label: "Acres", code: "acre" },
+            ConverterUnitOption { label: "ft²", code: "ft2" },
+            ConverterUnitOption { label: "mi²", code: "mi2" },
+        ],
+    },
+    ConverterCategory {
+        name: "Energy",
+        default_from: 3, // kWh
+        default_to: 2,   // kcal
+        units: &[
+            ConverterUnitOption { label: "Joules (J)", code: "j" },
+            ConverterUnitOption { label: "Kilojoules (kJ)", code: "kj" },
+            ConverterUnitOption { label: "Kilocalories (kcal)", code: "kcal" },
+            ConverterUnitOption { label: "Kilowatt-hr (kWh)", code: "kwh" },
+            ConverterUnitOption { label: "Watt-hr (Wh)", code: "wh" },
+            ConverterUnitOption { label: "BTU", code: "btu" },
+        ],
+    },
+    ConverterCategory {
+        name: "Power",
+        default_from: 1, // kW
+        default_to: 2,   // hp
+        units: &[
+            ConverterUnitOption { label: "Watts (W)", code: "w" },
+            ConverterUnitOption { label: "Kilowatts (kW)", code: "kw" },
+            ConverterUnitOption { label: "Horsepower (hp)", code: "hp" },
+            ConverterUnitOption { label: "Megawatts (MW)", code: "mw" },
+        ],
+    },
+    ConverterCategory {
+        name: "Pressure",
+        default_from: 3, // atm
+        default_to: 2,   // psi
+        units: &[
+            ConverterUnitOption { label: "kPa", code: "kpa" },
+            ConverterUnitOption { label: "bar", code: "bar" },
+            ConverterUnitOption { label: "psi", code: "psi" },
+            ConverterUnitOption { label: "atm", code: "atm" },
+            ConverterUnitOption { label: "mmHg", code: "mmhg" },
+        ],
+    },
+    ConverterCategory {
+        name: "Angle",
+        default_from: 0, // deg
+        default_to: 1,   // rad
+        units: &[
+            ConverterUnitOption { label: "Degrees (°)", code: "deg" },
+            ConverterUnitOption { label: "Radians (rad)", code: "rad" },
+            ConverterUnitOption { label: "Gradians", code: "grad" },
+            ConverterUnitOption { label: "Turns", code: "turn" },
+        ],
+    },
+    ConverterCategory {
+        name: "Freq",
+        default_from: 2, // GHz
+        default_to: 1,   // MHz
+        units: &[
+            ConverterUnitOption { label: "Hz", code: "hz" },
+            ConverterUnitOption { label: "kHz", code: "khz" },
+            ConverterUnitOption { label: "MHz", code: "mhz" },
+            ConverterUnitOption { label: "GHz", code: "ghz" },
+        ],
+    },
+    ConverterCategory {
+        name: "Base",
+        default_from: 0, // dec
+        default_to: 1,   // hex
+        units: &[
+            ConverterUnitOption { label: "Decimal (10)", code: "dec" },
+            ConverterUnitOption { label: "Hex (16)", code: "hex" },
+            ConverterUnitOption { label: "Binary (2)", code: "bin" },
+            ConverterUnitOption { label: "Octal (8)", code: "oct" },
+        ],
+    },
+];
+
 // ============================================================================
 // Unified search entry point
 // ============================================================================

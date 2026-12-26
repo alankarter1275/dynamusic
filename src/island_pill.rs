@@ -40,6 +40,9 @@ struct WsDotState {
     start_w: f64,
     cur_w: f64,
     target_w: f64,
+    start_scale: f64,
+    cur_scale: f64,
+    target_scale: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,8 +137,8 @@ impl IslandPill {
                     return;
                 }
                 let cy = (h as f64 - WS_DOT_H) / 2.0;
-                // Normalize animated weights so total strip width is 100% constant
-                // on every single frame — zero pill shaking!
+                // Normalize animated weights so total strip width is constant during
+                // switches (zero pill shake), while newly opened dots smoothly grow in.
                 let weight_sum: f64 = dots.iter().map(|d| d.cur_w.max(0.0)).sum();
                 let hovered = hover_r.get();
                 let mut x = 0.0_f64;
@@ -147,7 +150,9 @@ impl IslandPill {
                     } else {
                         0.0
                     };
-                    let dot_w = WS_DOT_SMALL + WS_DOT_EXTRA * frac;
+                    let dot_w = (WS_DOT_SMALL + WS_DOT_EXTRA * frac) * d.cur_scale.clamp(0.0, 1.0);
+                    let dot_h = WS_DOT_H * (0.35 + 0.65 * d.cur_scale.clamp(0.0, 1.0));
+                    let dot_y = (h as f64 - dot_h) / 2.0;
                     let base_rgb = if d.urgent {
                         WS_URGENT_RGB
                     } else if hovered == Some(i) {
@@ -158,10 +163,12 @@ impl IslandPill {
                     let r = lerp(base_rgb.0, WS_ACCENT_RGB.0, frac);
                     let g = lerp(base_rgb.1, WS_ACCENT_RGB.1, frac);
                     let b = lerp(base_rgb.2, WS_ACCENT_RGB.2, frac);
-                    cr.set_source_rgb(r, g, b);
-                    draw_round_rect(cr, x, cy, dot_w, WS_DOT_H, 4.0);
-                    let _ = cr.fill();
-                    x += dot_w + WS_DOT_GAP;
+                    if dot_w > 0.5 {
+                        cr.set_source_rgba(r, g, b, d.cur_scale.clamp(0.0, 1.0));
+                        draw_round_rect(cr, x, dot_y.max(cy - 1.0), dot_w, dot_h, (dot_h / 2.0).min(4.0));
+                        let _ = cr.fill();
+                        x += dot_w + WS_DOT_GAP * d.cur_scale.clamp(0.0, 1.0);
+                    }
                 }
             });
         }
@@ -602,48 +609,75 @@ impl IslandPill {
 
     pub fn set_workspaces(&self, workspaces: &[WorkspaceInfo]) {
         let mut dots = self.ws_dots.borrow_mut();
+        let was_empty = dots.is_empty();
         let same_names = dots.len() == workspaces.len()
             && dots
                 .iter()
                 .zip(workspaces.iter())
                 .all(|(d, ws)| d.name == ws.name);
 
-        if !same_names {
-            dots.clear();
-            for ws in workspaces {
-                let w = if ws.focused { 1.0 } else { 0.0 };
-                dots.push(WsDotState {
-                    name: ws.name.clone(),
-                    focused: ws.focused,
-                    urgent: ws.urgent,
-                    start_w: w,
-                    cur_w: w,
-                    target_w: w,
-                });
-            }
-            let n = dots.len();
-            let fixed_w = if n == 0 {
-                0
-            } else {
-                ((n as f64) * WS_DOT_SMALL + ((n - 1) as f64) * WS_DOT_GAP + WS_DOT_EXTRA).round()
-                    as i32
-            };
-            self.ws_area.set_content_width(fixed_w);
-            drop(dots);
-            self.ws_area.queue_draw();
-            return;
-        }
-
         let mut needs_anim = false;
-        for (d, ws) in dots.iter_mut().zip(workspaces.iter()) {
-            let next_target = if ws.focused { 1.0 } else { 0.0 };
-            if (d.target_w - next_target).abs() > 1e-4 {
-                d.start_w = d.cur_w;
-                d.target_w = next_target;
-                needs_anim = true;
+        if !same_names {
+            let prev: Vec<WsDotState> = std::mem::take(&mut *dots);
+            for ws in workspaces {
+                let target_w = if ws.focused { 1.0 } else { 0.0 };
+                if let Some(old) = prev.iter().find(|p| p.name == ws.name) {
+                    if (old.cur_w - target_w).abs() > 1e-4 || (old.cur_scale - 1.0).abs() > 1e-4 {
+                        needs_anim = true;
+                    }
+                    dots.push(WsDotState {
+                        name: ws.name.clone(),
+                        focused: ws.focused,
+                        urgent: ws.urgent,
+                        start_w: old.cur_w,
+                        cur_w: old.cur_w,
+                        target_w,
+                        start_scale: old.cur_scale,
+                        cur_scale: old.cur_scale,
+                        target_scale: 1.0,
+                    });
+                } else {
+                    let init_scale = if was_empty { 1.0 } else { 0.0 };
+                    let init_w = if was_empty { target_w } else { 0.0 };
+                    if !was_empty {
+                        needs_anim = true;
+                    }
+                    dots.push(WsDotState {
+                        name: ws.name.clone(),
+                        focused: ws.focused,
+                        urgent: ws.urgent,
+                        start_w: init_w,
+                        cur_w: init_w,
+                        target_w,
+                        start_scale: init_scale,
+                        cur_scale: init_scale,
+                        target_scale: 1.0,
+                    });
+                }
             }
-            d.focused = ws.focused;
-            d.urgent = ws.urgent;
+            if was_empty {
+                let n = dots.len();
+                let fixed_w = if n == 0 {
+                    0
+                } else {
+                    ((n as f64) * WS_DOT_SMALL + ((n - 1) as f64) * WS_DOT_GAP + WS_DOT_EXTRA)
+                        .round() as i32
+                };
+                self.ws_area.set_content_width(fixed_w);
+            }
+        } else {
+            for (d, ws) in dots.iter_mut().zip(workspaces.iter()) {
+                let next_target = if ws.focused { 1.0 } else { 0.0 };
+                if (d.target_w - next_target).abs() > 1e-4 {
+                    d.start_w = d.cur_w;
+                    d.target_w = next_target;
+                    d.start_scale = d.cur_scale;
+                    d.target_scale = 1.0;
+                    needs_anim = true;
+                }
+                d.focused = ws.focused;
+                d.urgent = ws.urgent;
+            }
         }
         drop(dots);
 
@@ -652,7 +686,7 @@ impl IslandPill {
             return;
         }
 
-        // Smooth 200ms ease-in-out morph on a mathematically constant width.
+        // Smooth 200ms ease-in-out morph + smooth width expansion when a new workspace opens.
         let token = self.ws_anim_gen.get().wrapping_add(1);
         self.ws_anim_gen.set(token);
         self.ws_anim_start.set(Some(Instant::now()));
@@ -679,17 +713,56 @@ impl IslandPill {
             };
 
             let mut dots = dots_r.borrow_mut();
+            let mut total_w = 0.0_f64;
+            let weight_sum: f64 = dots
+                .iter()
+                .map(|d| lerp(d.start_w, d.target_w, eased).max(0.0))
+                .sum();
+            let mut visible_count = 0_usize;
             for d in dots.iter_mut() {
                 d.cur_w = lerp(d.start_w, d.target_w, eased);
+                d.cur_scale = lerp(d.start_scale, d.target_scale, eased);
+                let frac = if weight_sum > 1e-6 {
+                    (d.cur_w.max(0.0) / weight_sum).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                total_w += (WS_DOT_SMALL + WS_DOT_EXTRA * frac) * d.cur_scale.clamp(0.0, 1.0);
+                if d.cur_scale > 0.02 {
+                    visible_count += 1;
+                }
+            }
+            if visible_count > 1 {
+                total_w += dots
+                    .iter()
+                    .skip(1)
+                    .map(|d| WS_DOT_GAP * d.cur_scale.clamp(0.0, 1.0))
+                    .sum::<f64>();
             }
             let done = raw_t >= 1.0;
             if done {
                 for d in dots.iter_mut() {
                     d.cur_w = d.target_w;
                     d.start_w = d.target_w;
+                    d.cur_scale = d.target_scale;
+                    d.start_scale = d.target_scale;
                 }
             }
+            let n = dots.len();
+            let target_fixed = if done {
+                if n == 0 {
+                    0
+                } else {
+                    ((n as f64) * WS_DOT_SMALL + ((n - 1) as f64) * WS_DOT_GAP + WS_DOT_EXTRA)
+                        .round() as i32
+                }
+            } else {
+                total_w.round() as i32
+            };
             drop(dots);
+            if !same_names || done {
+                area_r.set_content_width(target_fixed);
+            }
             area_r.queue_draw();
             if done {
                 glib::ControlFlow::Break

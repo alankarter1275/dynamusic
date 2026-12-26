@@ -12,8 +12,8 @@ use crate::system::{self, PowerProfile};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, Grid, Image, Label, Orientation, ScrolledWindow, Stack,
-    StackTransitionType,
+    Align, Box as GtkBox, Button, DrawingArea, DropDown, Entry, Grid, Image, Label, Orientation,
+    ScrolledWindow, Stack, StackTransitionType, StringList,
 };
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -28,6 +28,7 @@ pub const LAUNCHER_MODE_CLASSES: &[&str] = &[
     "timer-card-mode",
     "weather-card-mode",
     "calc-card-mode",
+    "convert-app-mode",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -394,6 +395,211 @@ impl LauncherPanel {
         weather_page.append(&weather_content);
         stack.add_named(&weather_page, Some("weather"));
 
+        // ====================================================================
+        // Page 7: Interactive Unit Converter App (category chips + dropdowns)
+        // ====================================================================
+        let conv_app_page = GtkBox::new(Orientation::Vertical, 12);
+        conv_app_page.add_css_class("iv2-panel");
+        let st_cvb = stack.clone();
+        let (cv_hdr, _) = panel_header(
+            "Unit Converter",
+            move || st_cvb.set_visible_child_name("search"),
+            false,
+        );
+
+        let conv_cat_idx = Rc::new(Cell::new(0_usize));
+        let conv_guard = Rc::new(Cell::new(false));
+        let conv_value_entry = Entry::new();
+        conv_value_entry.add_css_class("iv2-search-field");
+        conv_value_entry.set_placeholder_text(Some("Value (e.g. 1, 10+5, 5'10\")"));
+        conv_value_entry.set_text("1");
+
+        let from_drop = DropDown::from_strings(&[]);
+        from_drop.add_css_class("iv2-unit-drop");
+        from_drop.set_hexpand(true);
+        let to_drop = DropDown::from_strings(&[]);
+        to_drop.add_css_class("iv2-unit-drop");
+        to_drop.set_hexpand(true);
+        let swap_btn = crate::island_widgets::round_btn("⇄", "Swap units");
+        let drop_row = GtkBox::new(Orientation::Horizontal, 8);
+        drop_row.set_valign(Align::Center);
+        drop_row.append(&from_drop);
+        drop_row.append(&swap_btn);
+        drop_row.append(&to_drop);
+
+        let conv_app_res_btn = Button::new();
+        conv_app_res_btn.add_css_class("iv2-result-copy-btn");
+        conv_app_res_btn.set_can_focus(false);
+        let conv_app_col = GtkBox::new(Orientation::Vertical, 2);
+        let conv_app_sub = Label::new(Some("1 km → mi"));
+        conv_app_sub.add_css_class("iv2-sub");
+        conv_app_sub.set_halign(Align::Start);
+        let conv_app_val = Label::new(Some("0.621 mi"));
+        conv_app_val.add_css_class("iv2-big-result-val");
+        conv_app_val.set_halign(Align::Start);
+        let conv_app_hint = Label::new(Some("Click or ↵ to copy"));
+        conv_app_hint.add_css_class("iv2-sub");
+        conv_app_hint.set_halign(Align::Start);
+        conv_app_col.append(&conv_app_sub);
+        conv_app_col.append(&conv_app_val);
+        conv_app_col.append(&conv_app_hint);
+        conv_app_res_btn.set_child(Some(&conv_app_col));
+
+        let conv_last_val = Rc::new(RefCell::new(String::new()));
+        let recompute_conv: Rc<dyn Fn()> = {
+            let cat_i = conv_cat_idx.clone();
+            let ent = conv_value_entry.clone();
+            let fd = from_drop.clone();
+            let td = to_drop.clone();
+            let sub_l = conv_app_sub.clone();
+            let val_l = conv_app_val.clone();
+            let last_v = conv_last_val.clone();
+            Rc::new(move || {
+                let Some(cat) = launcher_backend::CONVERTER_CATEGORIES.get(cat_i.get()) else {
+                    return;
+                };
+                let fi = fd.selected() as usize;
+                let ti = td.selected() as usize;
+                let (Some(fu), Some(tu)) = (cat.units.get(fi), cat.units.get(ti)) else {
+                    return;
+                };
+                let raw_v = ent.text().to_string();
+                let v = raw_v.trim();
+                if v.is_empty() {
+                    sub_l.set_label(&format!("{} → {}", fu.code, tu.code));
+                    val_l.set_label("Type a value");
+                    val_l.add_css_class("placeholder");
+                    last_v.borrow_mut().clear();
+                    return;
+                }
+                let expr = if cat.name == "Base" || v.contains('\'') || v.contains("ft") {
+                    format!("{v} to {}", tu.code)
+                } else {
+                    format!("{v} {} to {}", fu.code, tu.code)
+                };
+                if let Some(res) = eval_conversion(&expr) {
+                    sub_l.set_label(&format!("{v} {} → {}", fu.code, tu.code));
+                    val_l.set_label(&res.display);
+                    val_l.remove_css_class("placeholder");
+                    *last_v.borrow_mut() = res.display;
+                } else {
+                    sub_l.set_label(&expr);
+                    val_l.set_label("Invalid input");
+                    val_l.add_css_class("placeholder");
+                    last_v.borrow_mut().clear();
+                }
+            })
+        };
+
+        let load_conv_cat: Rc<dyn Fn(usize)> = {
+            let cat_i = conv_cat_idx.clone();
+            let guard = conv_guard.clone();
+            let fd = from_drop.clone();
+            let td = to_drop.clone();
+            let rec = recompute_conv.clone();
+            Rc::new(move |idx| {
+                let Some(cat) = launcher_backend::CONVERTER_CATEGORIES.get(idx) else {
+                    return;
+                };
+                cat_i.set(idx);
+                guard.set(true);
+                let labels: Vec<&str> = cat.units.iter().map(|u| u.label).collect();
+                fd.set_model(Some(&StringList::new(&labels)));
+                td.set_model(Some(&StringList::new(&labels)));
+                fd.set_selected(cat.default_from.min(cat.units.len().saturating_sub(1)) as u32);
+                td.set_selected(cat.default_to.min(cat.units.len().saturating_sub(1)) as u32);
+                guard.set(false);
+                rec();
+            })
+        };
+
+        let cat_scroll = ScrolledWindow::new();
+        cat_scroll.set_policy(gtk4::PolicyType::Automatic, gtk4::PolicyType::Never);
+        let cat_row = GtkBox::new(Orientation::Horizontal, 6);
+        let cat_btns: Rc<RefCell<Vec<Button>>> = Rc::new(RefCell::new(Vec::new()));
+        for (i, cat) in launcher_backend::CONVERTER_CATEGORIES.iter().enumerate() {
+            let b = chip_btn(cat.name, i == 0);
+            b.add_css_class("iv2-cat-chip");
+            let lc = load_conv_cat.clone();
+            let cbs = cat_btns.clone();
+            b.connect_clicked(move |_| {
+                for (j, btn) in cbs.borrow().iter().enumerate() {
+                    if j == i {
+                        btn.add_css_class("active");
+                    } else {
+                        btn.remove_css_class("active");
+                    }
+                }
+                lc(i);
+            });
+            cat_row.append(&b);
+            cat_btns.borrow_mut().push(b);
+        }
+        cat_scroll.set_child(Some(&cat_row));
+
+        load_conv_cat(0);
+
+        {
+            let rec = recompute_conv.clone();
+            conv_value_entry.connect_changed(move |_| rec());
+        }
+        {
+            let rec = recompute_conv.clone();
+            let g = conv_guard.clone();
+            from_drop.connect_selected_notify(move |_| {
+                if !g.get() {
+                    rec();
+                }
+            });
+        }
+        {
+            let rec = recompute_conv.clone();
+            let g = conv_guard.clone();
+            to_drop.connect_selected_notify(move |_| {
+                if !g.get() {
+                    rec();
+                }
+            });
+        }
+        {
+            let fd = from_drop.clone();
+            let td = to_drop.clone();
+            let g = conv_guard.clone();
+            let rec = recompute_conv.clone();
+            swap_btn.connect_clicked(move |_| {
+                let a = fd.selected();
+                let b = td.selected();
+                g.set(true);
+                fd.set_selected(b);
+                td.set_selected(a);
+                g.set(false);
+                rec();
+            });
+        }
+        {
+            let last_v = conv_last_val.clone();
+            let cl = on_close.clone();
+            let cp = on_copied.clone();
+            let copy_fn: Rc<dyn Fn()> = Rc::new(move || {
+                let txt = last_v.borrow().clone();
+                if !txt.is_empty() {
+                    copy_text(&txt);
+                    cl();
+                    cp();
+                }
+            });
+            let c1 = copy_fn.clone();
+            conv_app_res_btn.connect_clicked(move |_| c1());
+            conv_value_entry.connect_activate(move |_| copy_fn());
+        }
+
+        conv_app_page.append(&cv_hdr);
+        conv_app_page.append(&cat_scroll);
+        conv_app_page.append(&conv_value_entry);
+        conv_app_page.append(&drop_row);
+        conv_app_page.append(&conv_app_res_btn);
+        stack.add_named(&conv_app_page, Some("converter"));
+
         stack.set_visible_child_name("search");
 
         let panel = Self {
@@ -655,6 +861,7 @@ impl LauncherPanel {
             Some("battery") => "battery-card-mode",
             Some("timer") => "timer-card-mode",
             Some("weather") => "weather-card-mode",
+            Some("converter") => "convert-app-mode",
             _ if self.calc_card.is_visible() || self.conv_card.is_visible() => "calc-card-mode",
             _ => "launcher-card-mode",
         }
@@ -1112,7 +1319,7 @@ impl LauncherPanel {
                     }
                 }
                 CommandAction::Calculator => self.enter_math_mode(SearchMode::Calc),
-                CommandAction::Convert => self.enter_math_mode(SearchMode::Convert),
+                CommandAction::Convert => self.stack.set_visible_child_name("converter"),
                 CommandAction::Lock => {
                     (self.on_close)();
                     let _ = system::spawn_power_action("lock");
@@ -1187,29 +1394,107 @@ impl LauncherPanel {
             "Fetching current conditions",
         ));
 
-        let (tx, rx) =
-            async_channel::bounded::<Result<(String, String, String, String), String>>(1);
+        #[derive(Clone)]
+        struct DayForecast {
+            label: String,
+            code: u32,
+            max_c: String,
+        }
+        struct WeatherData {
+            city: String,
+            temp_c: String,
+            feels_c: String,
+            humidity: String,
+            wind_kmh: String,
+            cond: String,
+            code: u32,
+            days: Vec<DayForecast>,
+        }
+
+        let (tx, rx) = async_channel::bounded::<Result<WeatherData, String>>(1);
         std::thread::spawn(move || {
             let out = std::process::Command::new("curl")
-                .args([
-                    "-s",
-                    "--max-time",
-                    "6",
-                    "https://wttr.in/?format=%t|%C|%h|%w",
-                ])
+                .args(["-s", "--max-time", "7", "https://wttr.in/?format=j1"])
                 .output()
                 .map_err(|e| format!("curl failed: {e}"));
             let res = out.and_then(|o| {
                 if !o.status.success() {
                     return Err("Couldn't reach weather service".into());
                 }
-                let txt = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                let mut parts = txt.split('|');
-                let temp = parts.next().unwrap_or("--").trim().to_string();
-                let cond = parts.next().unwrap_or("Unknown").trim().to_string();
-                let hum = parts.next().unwrap_or("--").trim().to_string();
-                let wind = parts.next().unwrap_or("--").trim().to_string();
-                Ok((temp, cond, hum, wind))
+                let val: serde_json::Value = serde_json::from_slice(&o.stdout)
+                    .map_err(|_| "Invalid weather response".to_string())?;
+                let cur = val
+                    .get("current_condition")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .ok_or_else(|| "Missing current weather".to_string())?;
+                let city = val
+                    .get("nearest_area")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|n| n.get("areaName"))
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.get("value"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Local")
+                    .to_string();
+                let str_field = |k: &str| {
+                    cur.get(k)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("--")
+                        .trim_start_matches('+')
+                        .to_string()
+                };
+                let cond = cur
+                    .get("weatherDesc")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.get("value"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Unknown")
+                    .to_string();
+                let code: u32 = str_field("weatherCode").parse().unwrap_or(116);
+
+                let mut days = Vec::new();
+                if let Some(arr) = val.get("weather").and_then(|v| v.as_array()) {
+                    for (idx, w) in arr.iter().take(5).enumerate() {
+                        let date_s = w.get("date").and_then(|v| v.as_str()).unwrap_or("");
+                        let label = if idx == 0 {
+                            "Today".to_string()
+                        } else {
+                            weekday_short(date_s)
+                        };
+                        let max_c = w
+                            .get("maxtempC")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("--")
+                            .to_string();
+                        let d_code: u32 = w
+                            .get("hourly")
+                            .and_then(|v| v.as_array())
+                            .and_then(|a| a.get(4).or_else(|| a.first()))
+                            .and_then(|h| h.get("weatherCode"))
+                            .and_then(|v| v.as_str())
+                            .and_then(|s| s.parse().ok())
+                            .unwrap_or(116);
+                        days.push(DayForecast {
+                            label,
+                            code: d_code,
+                            max_c,
+                        });
+                    }
+                }
+                Ok(WeatherData {
+                    city,
+                    temp_c: str_field("temp_C"),
+                    feels_c: str_field("FeelsLikeC"),
+                    humidity: str_field("humidity"),
+                    wind_kmh: str_field("windspeedKmph"),
+                    cond,
+                    code,
+                    days,
+                })
             });
             let _ = tx.send_blocking(res);
         });
@@ -1221,28 +1506,121 @@ impl LauncherPanel {
                 p.weather_content.remove(&c);
             }
             match res {
-                Ok((temp, cond, hum, wind)) => {
+                Ok(w) => {
                     p.weather_loaded.set(true);
-                    let hero = GtkBox::new(Orientation::Vertical, 4);
+
+                    // Hero card matching 17-weather.png: left city/temp/cond + right emblem
+                    let hero = GtkBox::new(Orientation::Horizontal, 12);
                     hero.add_css_class("iv2-weather-hero");
-                    let t = Label::new(Some(&temp));
-                    t.add_css_class("iv2-weather-temp");
-                    t.set_halign(Align::Start);
-                    let c = Label::new(Some(&cond));
-                    c.add_css_class("iv2-tile-title");
-                    c.set_halign(Align::Start);
-                    hero.append(&t);
-                    hero.append(&c);
-                    let meta = GtkBox::new(Orientation::Horizontal, 16);
-                    meta.set_halign(Align::Center);
-                    let h_l = Label::new(Some(&format!("Humidity {hum}")));
-                    h_l.add_css_class("iv2-sub");
-                    let w_l = Label::new(Some(&format!("Wind {wind}")));
-                    w_l.add_css_class("iv2-sub");
-                    meta.append(&h_l);
-                    meta.append(&w_l);
+                    let left = GtkBox::new(Orientation::Vertical, 2);
+                    left.set_hexpand(true);
+                    left.set_valign(Align::Center);
+                    let city_l = Label::new(Some(&w.city));
+                    city_l.add_css_class("iv2-sub");
+                    city_l.set_halign(Align::Start);
+                    let t_l = Label::new(Some(&format!("{}°", w.temp_c)));
+                    t_l.add_css_class("iv2-weather-temp");
+                    t_l.set_halign(Align::Start);
+                    let c_l = Label::new(Some(&w.cond));
+                    c_l.add_css_class("iv2-tile-title");
+                    c_l.set_halign(Align::Start);
+                    left.append(&city_l);
+                    left.append(&t_l);
+                    left.append(&c_l);
+
+                    let emblem = DrawingArea::new();
+                    emblem.set_content_width(82);
+                    emblem.set_content_height(82);
+                    emblem.set_valign(Align::Center);
+                    let w_code = w.code;
+                    emblem.set_draw_func(move |_, cr, width, height| {
+                        let cx = width as f64 / 2.0;
+                        let cy = height as f64 / 2.0;
+                        let sunny = w_code == 113;
+                        let rainy = matches!(w_code, 176 | 263..=395);
+                        if sunny {
+                            cr.set_source_rgba(1.0, 0.835, 0.604, 0.16);
+                            cr.arc(cx, cy, 38.0, 0.0, std::f64::consts::TAU);
+                            let _ = cr.fill();
+                            cr.set_source_rgb(1.0, 0.835, 0.604); // #FFD59A
+                            cr.arc(cx, cy, 26.0, 0.0, std::f64::consts::TAU);
+                            let _ = cr.fill();
+                        } else {
+                            // Translucent atmospheric ring
+                            cr.set_source_rgba(0.62, 0.77, 0.91, 0.14);
+                            cr.arc(cx, cy, 38.0, 0.0, std::f64::consts::TAU);
+                            let _ = cr.fill();
+                            if !rainy {
+                                // Soft warm sun peeking behind haze/cloud
+                                cr.set_source_rgba(1.0, 0.835, 0.604, 0.85);
+                                cr.arc(cx + 10.0, cy - 10.0, 14.0, 0.0, std::f64::consts::TAU);
+                                let _ = cr.fill();
+                            }
+                            // Soft cloud silhouette
+                            cr.set_source_rgba(0.82, 0.88, 0.92, 0.92);
+                            cr.arc(cx - 10.0, cy + 4.0, 13.0, 0.0, std::f64::consts::TAU);
+                            let _ = cr.fill();
+                            cr.arc(cx + 4.0, cy - 1.0, 16.0, 0.0, std::f64::consts::TAU);
+                            let _ = cr.fill();
+                            cr.arc(cx + 16.0, cy + 6.0, 11.0, 0.0, std::f64::consts::TAU);
+                            let _ = cr.fill();
+                            cr.rectangle(cx - 10.0, cy + 4.0, 26.0, 13.0);
+                            let _ = cr.fill();
+                            if rainy {
+                                cr.set_source_rgb(0.49, 0.72, 0.97);
+                                for dx in [-10.0_f64, 2.0, 14.0] {
+                                    cr.arc(cx + dx, cy + 25.0, 2.6, 0.0, std::f64::consts::TAU);
+                                    let _ = cr.fill();
+                                }
+                            }
+                        }
+                    });
+
+                    hero.append(&left);
+                    hero.append(&emblem);
+
+                    // 3-column meta row matching 17-weather.png
+                    let meta = GtkBox::new(Orientation::Horizontal, 8);
+                    meta.set_homogeneous(true);
+                    for txt in [
+                        format!("Feels {}°", w.feels_c),
+                        format!("Humidity {}%", w.humidity),
+                        format!("Wind {} km/h", w.wind_kmh),
+                    ] {
+                        let l = Label::new(Some(&txt));
+                        l.add_css_class("iv2-sub");
+                        l.set_halign(Align::Center);
+                        meta.append(&l);
+                    }
+
+                    // Forecast day tiles row
+                    let days_row = GtkBox::new(Orientation::Horizontal, 8);
+                    days_row.set_homogeneous(true);
+                    for d in &w.days {
+                        let card = GtkBox::new(Orientation::Vertical, 4);
+                        card.add_css_class("iv2-weather-day-card");
+                        card.set_halign(Align::Fill);
+                        let dl = Label::new(Some(&d.label));
+                        dl.add_css_class("iv2-sub");
+                        let (glyph, cls) = weather_glyph_and_class(d.code);
+                        let il = Label::new(Some(glyph));
+                        il.add_css_class("iv2-weather-day-icon");
+                        if !cls.is_empty() {
+                            il.add_css_class(cls);
+                        }
+                        let tl = Label::new(Some(&format!("{}°", d.max_c)));
+                        tl.add_css_class("iv2-tile-title");
+                        card.append(&dl);
+                        card.append(&il);
+                        card.append(&tl);
+                        days_row.append(&card);
+                    }
+
                     p.weather_content.append(&hero);
                     p.weather_content.append(&meta);
+                    if !w.days.is_empty() {
+                        p.weather_content.append(&days_row);
+                    }
                 }
                 Err(err) => {
                     p.weather_content
@@ -1251,6 +1629,30 @@ impl LauncherPanel {
             }
         });
     }
+}
+
+fn weather_glyph_and_class(code: u32) -> (&'static str, &'static str) {
+    match code {
+        113 => ("󰖙", ""),
+        116 => ("󰖕", "cloud"),
+        119 | 122 | 143 | 149 | 248 | 260 => ("󰖐", "cloud"),
+        _ => ("󰖗", "rain"),
+    }
+}
+
+fn weekday_short(date_str: &str) -> String {
+    let mut parts = date_str.split('-');
+    let (Some(y), Some(m), Some(d)) = (
+        parts.next().and_then(|s| s.parse::<i32>().ok()),
+        parts.next().and_then(|s| s.parse::<i32>().ok()),
+        parts.next().and_then(|s| s.parse::<i32>().ok()),
+    ) else {
+        return date_str.to_string();
+    };
+    if let Ok(dt) = glib::DateTime::from_local(y, m, d, 12, 0, 0.0) {
+        return dt.format("%a").map(|s| s.to_string()).unwrap_or_else(|_| date_str.to_string());
+    }
+    date_str.to_string()
 }
 
 fn strip_math_prefix(q: &str) -> &str {
