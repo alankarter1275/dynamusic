@@ -614,10 +614,12 @@ impl ClipboardPanel {
                 self.rebuild_grid();
                 self.refresh_from_disk();
             }
-            let ent = self.search_entry.clone();
-            glib::idle_add_local_once(move || {
-                ent.grab_focus();
-            });
+            if self.kind.get() == ClipKind::Text {
+                let ent = self.search_entry.clone();
+                glib::idle_add_local_once(move || {
+                    ent.grab_focus();
+                });
+            }
         } else {
             self.release_ephemeral_ui();
         }
@@ -648,10 +650,12 @@ impl ClipboardPanel {
         self.sync_chrome();
         self.rebuild_grid();
         self.refresh_from_disk();
-        let ent = self.search_entry.clone();
-        glib::idle_add_local_once(move || {
-            ent.grab_focus();
-        });
+        if next == ClipKind::Text {
+            let ent = self.search_entry.clone();
+            glib::idle_add_local_once(move || {
+                ent.grab_focus();
+            });
+        }
     }
 
     pub fn release_ephemeral_ui(&self) {
@@ -853,15 +857,9 @@ impl ClipboardPanel {
         let is_img = self.kind.get() == ClipKind::Image;
         self.title_label
             .set_label(if is_img { "Images" } else { "Text" });
-        // Keep the search slot visible in both modes so switching Text <-> Images
-        // with Shift+Tab keeps the grid, header, and dock locked in place.
-        self.search_entry.set_visible(true);
-        self.search_entry
-            .set_placeholder_text(Some(if is_img {
-                "Search images (size, format)…"
-            } else {
-                "Search text"
-            }));
+        // Hide the search box on Images (redundant); header & dock stay locked.
+        self.search_entry.set_visible(!is_img);
+        self.search_entry.set_placeholder_text(Some("Search text"));
         self.dock_ql_btn.set_visible(is_img);
         self.dock_ocr_btn.set_visible(is_img);
         self.suppress_toggles.set(true);
@@ -973,7 +971,7 @@ impl ClipboardPanel {
             return;
         }
         let adj = self.scroll.vadjustment();
-        let row_h = 148.0_f64; // 138px card + 10px spacing
+        let row_h = 174.0_f64; // 164px image card + 10px spacing
         let top = adj.value();
         let page = adj.page_size().max(350.0);
         let first_row = (top / row_h).floor().max(0.0) as usize;
@@ -1039,7 +1037,7 @@ impl ClipboardPanel {
         let card = Button::new();
         card.add_css_class("iv2-clip-card");
         card.set_can_focus(false);
-        card.set_size_request(-1, 138);
+        card.set_size_request(-1, if item.kind == ClipKind::Image { 164 } else { 138 });
 
         let overlay = Overlay::new();
         let body = GtkBox::new(Orientation::Vertical, 6);
@@ -1054,12 +1052,12 @@ impl ClipboardPanel {
             let pic_frame = GtkBox::new(Orientation::Vertical, 0);
             pic_frame.add_css_class("iv2-clip-thumb");
             pic_frame.set_overflow(Overflow::Hidden);
-            pic_frame.set_size_request(-1, 100);
+            pic_frame.set_size_request(-1, 124);
             pic_frame.set_vexpand(true);
             let pic = Picture::new();
-            pic.set_content_fit(ContentFit::Cover);
+            pic.set_content_fit(ContentFit::Contain);
             pic.set_can_shrink(true);
-            pic.set_size_request(-1, 100);
+            pic.set_size_request(-1, 124);
             pic_frame.append(&pic);
             body.append(&pic_frame);
 
@@ -1638,8 +1636,18 @@ impl DecodedImg {
 
 fn decode_pixbuf_send(bytes: &[u8], max_size: Option<(i32, i32)>) -> Option<DecodedImg> {
     let loader = PixbufLoader::new();
-    if let Some((w, h)) = max_size {
-        loader.set_size(w, h);
+    if let Some((max_w, max_h)) = max_size {
+        loader.connect_size_prepared(move |l, orig_w, orig_h| {
+            if orig_w <= 0 || orig_h <= 0 {
+                return;
+            }
+            let scale = (max_w as f64 / orig_w as f64)
+                .min(max_h as f64 / orig_h as f64)
+                .min(1.0);
+            let target_w = ((orig_w as f64 * scale).round() as i32).max(1);
+            let target_h = ((orig_h as f64 * scale).round() as i32).max(1);
+            l.set_size(target_w, target_h);
+        });
     }
     loader.write(bytes).ok()?;
     loader.close().ok()?;
