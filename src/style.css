@@ -57,13 +57,10 @@ entry:focus-visible {
     min-height: 44px;
     box-shadow: 0 6px 14px rgba(0, 0, 0, 0.32);
 
-    transition: min-width 180ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
-                min-height 180ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
-                border-radius 180ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
+    transition: border-radius 150ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
 }
 
 #morph_box.music-playing {
-    min-width: 44px;
     padding: 0px;
 }
 
@@ -81,143 +78,39 @@ entry:focus-visible {
 }
 
 #morph_box.expanded {
-    min-width: 530px;
-    min-height: 430px;
     border-radius: 36px;
     padding: 0px;
     box-shadow: 0 10px 22px rgba(0, 0, 0, 0.38);
 }
 
-#morph_box.expanded.floating-mode {
-    min-width: 430px;
-    min-height: 296px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.polkit-card-mode {
-    min-width: 430px;
-    min-height: 286px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.clipboard-mode {
-    min-width: 680px;
-    min-height: 492px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.compact-card-mode {
-    min-width: 430px;
-    min-height: 540px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.coffee-card-mode {
-    min-width: 430px;
-    min-height: 222px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.coffee-active-card-mode {
-    min-width: 430px;
-    min-height: 274px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.wifi-pw-card-mode {
-    min-width: 430px;
-    min-height: 230px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.peek-card-mode {
-    min-width: 430px;
-    min-height: 140px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.calendar-card-mode {
-    min-width: 430px;
-    min-height: 334px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.launcher-card-mode {
-    min-width: 430px;
-    min-height: 410px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.calc-card-mode {
-    min-width: 430px;
-    min-height: 216px;
+#morph_box.expanded.floating-mode,
+#morph_box.expanded.polkit-card-mode,
+#morph_box.expanded.clipboard-mode,
+#morph_box.expanded.compact-card-mode,
+#morph_box.expanded.coffee-card-mode,
+#morph_box.expanded.coffee-active-card-mode,
+#morph_box.expanded.wifi-pw-card-mode,
+#morph_box.expanded.peek-card-mode,
+#morph_box.expanded.calendar-card-mode,
+#morph_box.expanded.launcher-card-mode,
+#morph_box.expanded.calc-card-mode,
+#morph_box.expanded.convert-app-mode,
+#morph_box.expanded.theme-picker-mode,
+#morph_box.expanded.power-card-mode,
+#morph_box.expanded.power-confirm-mode,
+#morph_box.expanded.battery-card-mode,
+#morph_box.expanded.timer-card-mode,
+#morph_box.expanded.weather-card-mode,
+#morph_box.expanded.music-card-mode,
+#morph_box.expanded.music-card-mode.queue-open,
+#morph_box.expanded.music-card-mode.lyrics-open {
     border-radius: 36px;
 }
 #morph_box.expanded.calc-card-mode .iv2-panel {
     padding: 18px;
 }
-
-#morph_box.expanded.convert-app-mode {
-    min-width: 446px;
-    min-height: 353px;
-    border-radius: 36px;
-}
 #morph_box.expanded.convert-app-mode .iv2-panel {
     padding: 16px;
-}
-
-#morph_box.expanded.theme-picker-mode {
-    min-width: 920px;
-    min-height: 170px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.power-card-mode {
-    min-width: 468px;
-    min-height: 120px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.power-confirm-mode {
-    min-width: 430px;
-    min-height: 156px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.battery-card-mode {
-    min-width: 430px;
-    min-height: 188px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.timer-card-mode {
-    min-width: 430px;
-    min-height: 256px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.weather-card-mode {
-    min-width: 430px;
-    min-height: 346px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.music-card-mode {
-    min-width: 460px;
-    min-height: 188px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.music-card-mode.queue-open {
-    min-width: 460px;
-    min-height: 492px;
-    border-radius: 36px;
-}
-
-#morph_box.expanded.music-card-mode.lyrics-open {
-    min-width: 460px;
-    min-height: 520px;
-    border-radius: 36px;
 }
 
 /* --- STAGE 3: CONTROL CENTRE, CALENDAR, HOVER PEEK, MEDIA CARD --- */

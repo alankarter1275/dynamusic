@@ -22,6 +22,7 @@ pub struct AppWidgets {
     pub window: ApplicationWindow,
     pub bg_catcher: Box,
     pub morph_box: Box,
+    pub island_stack: Stack,
     pub main_container: Box,
     #[allow(dead_code)]
     pub room_tabs: Box,
@@ -192,10 +193,13 @@ pub fn build(app: &Application) -> AppWidgets {
     window.set_layer(Layer::Top);
     window.set_exclusive_zone(-1);
     window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::OnDemand);
+    // Keep layer-shell anchored to all 4 edges at all times so SwayFX never
+    // flashes at x=0 or vanishes for a frame when opening/closing cards.
+    // Click-through when collapsed is enforced via wl_surface input region.
     window.set_anchor(Edge::Top, true);
-    window.set_anchor(Edge::Bottom, false);
-    window.set_anchor(Edge::Left, false);
-    window.set_anchor(Edge::Right, false);
+    window.set_anchor(Edge::Bottom, true);
+    window.set_anchor(Edge::Left, true);
+    window.set_anchor(Edge::Right, true);
 
     // Keep layer-shell top margin at 0 so CSS `margin-top` on #morph_box controls spacing.
     window.set_margin(Edge::Top, 0);
@@ -291,7 +295,6 @@ pub fn build(app: &Application) -> AppWidgets {
     // --- CONTROL CENTER UI ---
     let main_container = Box::new(Orientation::Vertical, 0);
     main_container.set_widget_name("main_container");
-    main_container.add_css_class("ui-hide");
     main_container.set_can_target(false);
 
     let room_tabs = Box::new(Orientation::Horizontal, 4);
@@ -641,12 +644,16 @@ pub fn build(app: &Application) -> AppWidgets {
     pill_row.append(&rec_pill_box);
     pill_row.append(&drop_badge_btn);
 
-    let overlay = Overlay::new();
-    overlay.set_child(Some(&pill_row));
-    overlay.add_overlay(&main_container);
-    overlay.set_measure_overlay(&main_container, false);
+    let island_stack = Stack::new();
+    island_stack.set_transition_type(StackTransitionType::None);
+    island_stack.set_hhomogeneous(false);
+    island_stack.set_vhomogeneous(false);
+    island_stack.set_interpolate_size(false);
+    island_stack.add_named(&pill_row, Some("pill"));
+    island_stack.add_named(&main_container, Some("card"));
+    island_stack.set_visible_child_name("pill");
 
-    morph_box.append(&overlay);
+    morph_box.append(&island_stack);
     layout_box.append(&morph_box);
     bg_catcher.append(&layout_box);
     window.set_child(Some(&bg_catcher));
@@ -655,6 +662,7 @@ pub fn build(app: &Application) -> AppWidgets {
         window,
         bg_catcher,
         morph_box,
+        island_stack,
         main_container,
         room_tabs,
         music_tab_btn,

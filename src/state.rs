@@ -2,7 +2,7 @@ pub use crate::mpd_client::MpdState;
 
 use gtk4::prelude::*;
 use gtk4::{ApplicationWindow, GestureClick, Label, PropagationPhase, Stack};
-use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -13,10 +13,9 @@ const DEFAULT_VISUALIZER_ALPHA: f64 = 0.50;
 const DEFAULT_VOLUME: f64 = 50.0;
 const DEFAULT_CAIRO_TOTAL: f64 = 100.0;
 
-const CONTENT_REVEAL_DELAY: Duration = Duration::from_millis(16);
 const MINI_REVEAL_DELAY: Duration = Duration::from_millis(30);
-const OPEN_ANIM_DURATION: Duration = Duration::from_millis(200);
-const CLOSE_ANIM_DURATION: Duration = Duration::from_millis(170);
+const OPEN_ANIM_DURATION: Duration = Duration::from_millis(180);
+const CLOSE_ANIM_DURATION: Duration = Duration::from_millis(150);
 
 const MINI_PREP_CLASSES: [&str; 2] = ["show-mini-prep", "collapse-prep"];
 const ALL_MINI_CLASSES: [&str; 3] = ["hide-mini", "show-mini-prep", "collapse-prep"];
@@ -320,6 +319,46 @@ impl WindowController {
         self.state.transition.borrow().is_expanded()
     }
 
+    /// Update the Wayland input region so collapsed mode only intercepts events
+    /// on `#morph_box` itself while every other pixel clicks straight through.
+    pub fn sync_input_region(&self) {
+        let Some(surface) = self.window.surface() else {
+            return;
+        };
+        let expanded = self.is_expanded();
+        if expanded {
+            surface.set_input_region(None);
+            return;
+        }
+        if let Some(bounds) = self.morph_box.compute_bounds(&self.window) {
+            let x = bounds.x().floor() as i32;
+            let y = bounds.y().floor() as i32;
+            let w = bounds.width().ceil().max(1.0) as i32;
+            let h = bounds.height().ceil().max(1.0) as i32;
+            let pad = 2;
+            let rect = gtk4::cairo::RectangleInt::new(
+                (x - pad).max(0),
+                (y - pad).max(0),
+                w + pad * 2,
+                h + pad * 2,
+            );
+            let region = gtk4::cairo::Region::create_rectangle(&rect);
+            surface.set_input_region(Some(&region));
+        }
+    }
+
+    /// Sync input region now and once more after live-activity Revealer finishes.
+    pub fn schedule_input_region_sync(&self) {
+        let c1 = self.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            c1.sync_input_region();
+        });
+        let c2 = self.clone();
+        gtk4::glib::timeout_add_local_once(Duration::from_millis(280), move || {
+            c2.sync_input_region();
+        });
+    }
+
     pub fn open_room(&self, room: Room) {
         let target_mode = TransitionState::target_mode_for(room);
         let (prev_mode, was_visible, was_animating, token) = {
@@ -336,6 +375,7 @@ impl WindowController {
         self.set_bg_close_enabled(target_mode == WindowMode::Overlay);
         self.bg_catcher.set_visible(true);
         self.morph_box.remove_css_class("music-playing");
+        self.main_container.set_visible(true);
         self.main_container.set_can_target(true);
         if room == Room::DropTray {
             self.morph_box.add_css_class("floating-mode");
@@ -411,58 +451,30 @@ impl WindowController {
         {
             self.morph_box.add_css_class("expanded");
             self.main_container.remove_css_class("ui-hide");
-
-            self.window.set_visible(false);
-            apply_anchors(&self.window, target_mode);
-            let ctrl = self.clone();
-            gtk4::glib::idle_add_local_once(move || {
-                if ctrl.state.transition.borrow().anim_gen != token {
-                    return;
-                }
-                ctrl.window.queue_allocate();
-                ctrl.window.set_visible(true);
-                ctrl.window.present();
-                let finished = ctrl.state.transition.borrow_mut().finish_anim(token);
-                if finished {
-                    ctrl.notify_change();
-                }
-            });
+            self.sync_input_region();
+            self.window.present();
+            self.state.transition.borrow_mut().finish_anim(token);
             self.notify_change();
             return;
         }
 
-        // Unmap briefly before switching layer-shell anchors so SwayFX never flashes the
-        // previous centered buffer at x=0 (left edge of the screen) during re-anchor.
-        if was_visible {
-            self.window.set_visible(false);
+        // Layer-shell stays anchored to all 4 edges at all times, so opening never
+        // unmaps the window (no vanish frame, no x=0 SwayFX flash, no black circle!).
+        self.sync_input_region();
+        if !self.window.is_visible() {
+            self.window.set_visible(true);
         }
-        apply_anchors(&self.window, target_mode);
+        self.morph_box.add_css_class("expanded");
+        self.main_container.remove_css_class("ui-hide");
+        self.window.present();
 
-        let ctrl_idle = self.clone();
-        gtk4::glib::idle_add_local_once(move || {
-            if ctrl_idle.state.transition.borrow().anim_gen != token {
-                return;
+        let ctrl_done = self.clone();
+        gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
+            let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
+            if finished {
+                ctrl_done.sync_input_region();
+                ctrl_done.notify_change();
             }
-            ctrl_idle.window.queue_allocate();
-            ctrl_idle.window.set_visible(true);
-            ctrl_idle.morph_box.add_css_class("expanded");
-            ctrl_idle.window.present();
-
-            let ctrl_reveal = ctrl_idle.clone();
-            gtk4::glib::timeout_add_local_once(CONTENT_REVEAL_DELAY, move || {
-                if ctrl_reveal.state.transition.borrow().anim_gen != token {
-                    return;
-                }
-                ctrl_reveal.main_container.remove_css_class("ui-hide");
-            });
-
-            let ctrl_done = ctrl_idle.clone();
-            gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
-                let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
-                if finished {
-                    ctrl_done.notify_change();
-                }
-            });
         });
         self.notify_change();
     }
@@ -484,12 +496,9 @@ impl WindowController {
                     if let Some(target_vis) =
                         post_close_visibility_action(!visible, self.window.is_visible())
                     {
-                        if target_vis {
-                            apply_anchors(&self.window, WindowMode::Collapsed);
-                            self.window.queue_allocate();
-                        }
                         self.window.set_visible(target_vis);
                     }
+                    self.sync_input_region();
                 }
                 return;
             }
@@ -497,7 +506,6 @@ impl WindowController {
 
         self.prep_mini_views_for_reveal();
         self.morph_box.remove_css_class("expanded");
-        self.main_container.add_css_class("ui-hide");
         self.main_container.set_can_target(false);
         if self.state.current_mpd_state.get() != MpdState::Stopped {
             self.morph_box.add_css_class("music-playing");
@@ -521,7 +529,6 @@ impl WindowController {
             if !finished {
                 return;
             }
-            apply_anchors(&ctrl_done.window, WindowMode::Collapsed);
             ctrl_done.morph_box.remove_css_class("floating-mode");
             ctrl_done.main_container.remove_css_class("floating-mode");
             ctrl_done.morph_box.remove_css_class("clipboard-mode");
@@ -551,6 +558,7 @@ impl WindowController {
                 }
                 ctrl_done.window.set_visible(target_vis);
             }
+            ctrl_done.schedule_input_region_sync();
             ctrl_done.notify_change();
         });
         self.notify_change();
@@ -573,7 +581,6 @@ impl WindowController {
         self.window
             .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
         self.set_bg_close_enabled(false);
-        apply_anchors(&self.window, WindowMode::Collapsed);
 
         if !new_visible {
             self.morph_box.remove_css_class("expanded");
@@ -592,6 +599,7 @@ impl WindowController {
             self.bg_catcher.set_visible(true);
             self.window.set_visible(true);
             self.window.present();
+            self.schedule_input_region_sync();
         }
         self.notify_change();
     }
@@ -653,14 +661,6 @@ impl WindowController {
             cb();
         }
     }
-}
-
-fn apply_anchors(window: &ApplicationWindow, mode: WindowMode) {
-    let fill = matches!(mode, WindowMode::Overlay);
-    window.set_anchor(Edge::Top, true);
-    window.set_anchor(Edge::Bottom, fill);
-    window.set_anchor(Edge::Left, fill);
-    window.set_anchor(Edge::Right, fill);
 }
 
 fn post_close_visibility_action(should_hide: bool, is_currently_visible: bool) -> Option<bool> {

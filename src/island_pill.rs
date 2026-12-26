@@ -238,6 +238,7 @@ pub struct IslandPill {
     osd_gen: Rc<Cell<u64>>,
 
     on_switch_ws: Rc<RefCell<Option<Rc<dyn Fn(String)>>>>,
+    on_bounds_change: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl IslandPill {
@@ -895,6 +896,7 @@ impl IslandPill {
             osd_muted,
             osd_gen: Rc::new(Cell::new(0)),
             on_switch_ws,
+            on_bounds_change: Rc::new(RefCell::new(None)),
         };
 
         // Clicking an inactive slot smoothly shrinks the old one and expands it in place.
@@ -1034,20 +1036,39 @@ impl IslandPill {
         *self.on_switch_ws.borrow_mut() = Some(Rc::new(cb));
     }
 
+    pub fn set_on_bounds_change(&self, cb: impl Fn() + 'static) {
+        *self.on_bounds_change.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    fn notify_bounds_change(&self) {
+        if let Some(cb) = self.on_bounds_change.borrow().clone() {
+            cb();
+        }
+    }
+
     pub fn set_clock(&self, hh_mm: &str) {
         self.clock_label.set_label(hh_mm);
     }
 
     pub fn set_coffee_active(&self, active: bool) {
-        self.coffee_icon.set_visible(active);
+        if self.coffee_icon.is_visible() != active {
+            self.coffee_icon.set_visible(active);
+            self.notify_bounds_change();
+        }
     }
 
     pub fn set_dnd_active(&self, active: bool) {
-        self.dnd_icon.set_visible(active);
+        if self.dnd_icon.is_visible() != active {
+            self.dnd_icon.set_visible(active);
+            self.notify_bounds_change();
+        }
     }
 
     pub fn set_wifi_connected(&self, connected: bool) {
-        self.wifi_icon.set_visible(connected);
+        if self.wifi_icon.is_visible() != connected {
+            self.wifi_icon.set_visible(connected);
+            self.notify_bounds_change();
+        }
     }
 
     pub fn set_battery(&self, info: Option<BatteryInfo>) {
@@ -1239,6 +1260,13 @@ impl IslandPill {
         if active {
             let trimmed = title.trim();
             *self.music_title_txt.borrow_mut() = trimmed.to_string();
+            // Keep titles up to 16 chars un-ellipsized so GTK never squeezes
+            // them down when Recording or Timer opens alongside Music.
+            if trimmed.chars().count() <= 16 {
+                self.music_title.set_ellipsize(gtk4::pango::EllipsizeMode::None);
+            } else {
+                self.music_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            }
             self.music_title.set_label(trimmed);
         }
         self.activities.borrow_mut().set_active(LiveActivity::Music, active);
@@ -1478,6 +1506,7 @@ impl IslandPill {
             self.rec_time_label.set_visible(true);
         }
         self.timer_time_label.set_label(&self.timer_text.borrow());
+        self.notify_bounds_change();
     }
 
     pub fn show_osd(&self, kind: OsdKind, pct: u8, muted: bool, restore: impl Fn(&IslandPill) + 'static) {
@@ -1502,6 +1531,7 @@ impl IslandPill {
         });
         self.osd_bar.queue_draw();
         self.stack.set_visible_child_name("osd");
+        self.notify_bounds_change();
         self.schedule_restore(1600, restore);
     }
 
@@ -1529,6 +1559,7 @@ impl IslandPill {
             self.toast_extra.set_visible(false);
         }
         self.stack.set_visible_child_name("toast");
+        self.notify_bounds_change();
         self.schedule_restore(1800, restore);
     }
 

@@ -294,7 +294,13 @@ fn sync_room_tabs_and_badge(
     widgets.content_stack.set_visible(false);
     widgets.rec_pill_box.set_visible(false);
     widgets.drop_badge_btn.set_visible(false);
-    widgets.island_pill.stack.set_visible(!expanded);
+    // Switch cleanly between pill and card inside `island_stack` (crossfade +
+    // interpolate_size) so #morph_box never collapses to a 44x44 black dot and
+    // the pill never draws on top of a closing card.
+    widgets.island_pill.stack.set_visible(true);
+    widgets
+        .island_stack
+        .set_visible_child_name(if expanded { "card" } else { "pill" });
     widgets
         .island_pill
         .set_music(mpd_state == MpdState::Playing, &widgets.mini_title.text());
@@ -1982,6 +1988,18 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let _ = pill_data::switch_workspace(&name);
         });
     });
+    {
+        let wc_bounds = win_ctrl.clone();
+        widgets.island_pill.set_on_bounds_change(move || {
+            wc_bounds.schedule_input_region_sync();
+        });
+    }
+    {
+        let wc_map = win_ctrl.clone();
+        widgets.window.connect_map(move |_| {
+            wc_map.schedule_input_region_sync();
+        });
+    }
     {
         let ctx_stop = ctx.clone();
         widgets.rec_pill_stop_btn.connect_clicked(move |_| {
