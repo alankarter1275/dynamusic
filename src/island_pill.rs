@@ -18,7 +18,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerMotion,
     EventControllerScroll, EventControllerScrollFlags, GestureClick, Label, Orientation, Overlay,
-    Picture, Stack, StackTransitionType,
+    Picture, Revealer, RevealerTransitionType, Stack, StackTransitionType,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,9 +31,9 @@ const WS_DOT_GAP: f64 = 6.0;
 const WS_DOT_H: f64 = 8.0;
 const WS_DOT_EXTRA: f64 = WS_DOT_ACTIVE - WS_DOT_SMALL; // 10.0
 
-const SIDE_CHIP_SIZE: i32 = 34;
 const SWIPE_THRESHOLD: f64 = 18.0;
 const SWIPE_COOLDOWN_MS: u128 = 260;
+const STRIP_ANIM_MS: u32 = 190;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OsdKind {
@@ -169,6 +169,12 @@ struct WsDotState {
 }
 
 #[derive(Clone)]
+struct ActivitySlot {
+    root: GtkBox,
+    revealer: Revealer,
+}
+
+#[derive(Clone)]
 pub struct IslandPill {
     pub stack: Stack,
     pub ws_area: DrawingArea,
@@ -177,12 +183,14 @@ pub struct IslandPill {
     ws_hover_idx: Rc<Cell<Option<usize>>>,
     pub clock_label: Label,
 
-    // Live activities physical strip (middle slot)
+    // Persistent smooth-expanding live activity slots (zero destroy/recreate jitter!)
     live_strip: GtkBox,
-    side_btns: Rc<RefCell<Vec<Button>>>,
-    last_strip_sig: Rc<RefCell<(Vec<LiveActivity>, Option<LiveActivity>)>>,
-    front_chip: GtkBox,
-    front_stack: Stack,
+    slot_music: ActivitySlot,
+    slot_rec: ActivitySlot,
+    slot_timer: ActivitySlot,
+    slot_done: ActivitySlot,
+    slot_tray: ActivitySlot,
+    last_order: Rc<RefCell<Vec<LiveActivity>>>,
     pub music_chip: GtkBox,
     music_art_pic: Picture,
     music_art_fallback: Overlay,
@@ -397,35 +405,29 @@ impl IslandPill {
         clock_label.set_valign(Align::Center);
 
         // ------------------------------------------------------------------
-        // Live Activities physical strip (in-place accordion):
-        // Every activity stays in its own slot; swiping moves the expanded
-        // 176x36 capsule across the strip while others stay 34px circles.
+        // Live Activities persistent strip with smooth 190ms Revealer expand/shrink
         // ------------------------------------------------------------------
         let live_strip = GtkBox::new(Orientation::Horizontal, 6);
         live_strip.set_valign(Align::Center);
         live_strip.set_halign(Align::Center);
         live_strip.set_visible(false);
 
-        let front_chip = GtkBox::new(Orientation::Horizontal, 0);
-        front_chip.add_css_class("island-live-front");
-        front_chip.set_size_request(-1, 36);
-        front_chip.set_valign(Align::Center);
-        front_chip.set_halign(Align::Center);
+        let make_slot = |cls: &str| -> (GtkBox, Revealer) {
+            let root = GtkBox::new(Orientation::Horizontal, 0);
+            root.add_css_class("island-act-slot");
+            root.add_css_class(cls);
+            root.set_valign(Align::Center);
+            root.set_halign(Align::Center);
+            let rev = Revealer::new();
+            rev.set_transition_type(RevealerTransitionType::SlideRight);
+            rev.set_transition_duration(STRIP_ANIM_MS);
+            rev.set_valign(Align::Center);
+            rev.set_reveal_child(false);
+            (root, rev)
+        };
 
-        let front_stack = Stack::new();
-        front_stack.set_transition_type(StackTransitionType::Crossfade);
-        front_stack.set_transition_duration(120);
-        front_stack.set_hhomogeneous(false);
-        front_stack.set_vhomogeneous(false);
-        front_stack.set_halign(Align::Center);
-        front_stack.set_valign(Align::Center);
-
-        // Front page: Music (exact previous look: 30x30 round art flush with 3px border + title + EQ)
-        let music_chip = GtkBox::new(Orientation::Horizontal, 8);
-        music_chip.add_css_class("island-live-music-inner");
-        music_chip.set_halign(Align::Center);
-        music_chip.set_valign(Align::Center);
-
+        // Slot: Music (30x30 round art flush with 3px border + smoothly revealed title & EQ)
+        let (music_root, music_rev) = make_slot("is-music");
         let music_art_fallback = Overlay::new();
         music_art_fallback.add_css_class("island-music-art");
         music_art_fallback.set_size_request(30, 30);
@@ -435,7 +437,6 @@ impl IslandPill {
         let art_spacer = GtkBox::new(Orientation::Horizontal, 0);
         art_spacer.set_size_request(30, 30);
         music_art_fallback.set_child(Some(&art_spacer));
-
         let music_art_pic = Picture::new();
         music_art_pic.set_content_fit(ContentFit::Cover);
         music_art_pic.set_can_shrink(true);
@@ -444,12 +445,14 @@ impl IslandPill {
         music_art_pic.set_visible(false);
         music_art_fallback.add_overlay(&music_art_pic);
 
+        let music_rev_inner = GtkBox::new(Orientation::Horizontal, 8);
+        music_rev_inner.add_css_class("island-act-inner-music");
+        music_rev_inner.set_valign(Align::Center);
         let music_title = Label::new(Some(""));
         music_title.add_css_class("island-music-title");
         music_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         music_title.set_max_width_chars(16);
         music_title.set_valign(Align::Center);
-
         let eq_levels = Rc::new(RefCell::new([0.45_f64, 0.95_f64, 0.65_f64]));
         let music_eq = DrawingArea::new();
         music_eq.set_content_width(15);
@@ -458,7 +461,6 @@ impl IslandPill {
         {
             let lvls = eq_levels.clone();
             music_eq.set_draw_func(move |_area, cr, _w, h| {
-                // DESIGN.md warm token (#F2B8A0)
                 cr.set_source_rgb(0.949, 0.722, 0.627);
                 let arr = *lvls.borrow();
                 for (i, &lvl) in arr.iter().enumerate() {
@@ -470,52 +472,76 @@ impl IslandPill {
                 }
             });
         }
-        music_chip.append(&music_art_fallback);
-        music_chip.append(&music_title);
-        music_chip.append(&music_eq);
+        music_rev_inner.append(&music_title);
+        music_rev_inner.append(&music_eq);
+        music_rev.set_child(Some(&music_rev_inner));
+        music_root.append(&music_art_fallback);
+        music_root.append(&music_rev);
+        let music_chip = music_root.clone();
+        let slot_music = ActivitySlot { root: music_root, revealer: music_rev };
 
-        // Front page: Recording (hover -> crimson "Stop recording")
-        let rec_page = GtkBox::new(Orientation::Horizontal, 7);
-        rec_page.add_css_class("island-live-inner");
-        rec_page.set_halign(Align::Center);
-        rec_page.set_valign(Align::Center);
+        // Slot: Recording (red dot + smoothly revealed "Recording 00:42" / crimson hover)
+        let (rec_root, rec_rev) = make_slot("is-rec");
+        let rec_dot_wrap = GtkBox::new(Orientation::Horizontal, 0);
+        rec_dot_wrap.set_size_request(28, 30);
+        rec_dot_wrap.set_halign(Align::Center);
+        rec_dot_wrap.set_valign(Align::Center);
         let rec_dot = GtkBox::new(Orientation::Horizontal, 0);
         rec_dot.add_css_class("island-rec-dot");
-        rec_dot.set_size_request(9, 9);
+        rec_dot.set_size_request(10, 10);
+        rec_dot.set_halign(Align::Center);
         rec_dot.set_valign(Align::Center);
+        rec_dot.set_hexpand(true);
+        rec_dot_wrap.append(&rec_dot);
+        let rec_rev_inner = GtkBox::new(Orientation::Horizontal, 6);
+        rec_rev_inner.add_css_class("island-act-inner");
+        rec_rev_inner.set_valign(Align::Center);
         let rec_word_lbl = Label::new(Some("Recording"));
         rec_word_lbl.add_css_class("island-rec-word");
         rec_word_lbl.set_valign(Align::Center);
         let rec_time_label = Label::new(Some("00:00"));
         rec_time_label.add_css_class("island-rec-time");
         rec_time_label.set_valign(Align::Center);
-        rec_page.append(&rec_dot);
-        rec_page.append(&rec_word_lbl);
-        rec_page.append(&rec_time_label);
+        rec_rev_inner.append(&rec_word_lbl);
+        rec_rev_inner.append(&rec_time_label);
+        rec_rev.set_child(Some(&rec_rev_inner));
+        rec_root.append(&rec_dot_wrap);
+        rec_root.append(&rec_rev);
+        let slot_rec = ActivitySlot { root: rec_root, revealer: rec_rev };
 
-        // Front page: Timer
-        let timer_page = GtkBox::new(Orientation::Horizontal, 7);
-        timer_page.add_css_class("island-live-inner");
-        timer_page.set_halign(Align::Center);
-        timer_page.set_valign(Align::Center);
+        // Slot: Timer (clock icon + smoothly revealed "Timer 04:59")
+        let (timer_root, timer_rev) = make_slot("is-timer");
         let timer_ico = Label::new(Some("󰔛"));
-        timer_ico.add_css_class("island-timer-word");
+        timer_ico.add_css_class("island-act-ico-timer");
+        timer_ico.set_size_request(28, 30);
+        timer_ico.set_halign(Align::Center);
         timer_ico.set_valign(Align::Center);
+        let timer_rev_inner = GtkBox::new(Orientation::Horizontal, 6);
+        timer_rev_inner.add_css_class("island-act-inner");
+        timer_rev_inner.set_valign(Align::Center);
         let timer_lbl = Label::new(Some("Timer"));
         timer_lbl.add_css_class("island-timer-word");
         timer_lbl.set_valign(Align::Center);
         let timer_time_label = Label::new(Some("00:00"));
         timer_time_label.add_css_class("island-timer-time");
         timer_time_label.set_valign(Align::Center);
-        timer_page.append(&timer_ico);
-        timer_page.append(&timer_lbl);
-        timer_page.append(&timer_time_label);
+        timer_rev_inner.append(&timer_lbl);
+        timer_rev_inner.append(&timer_time_label);
+        timer_rev.set_child(Some(&timer_rev_inner));
+        timer_root.append(&timer_ico);
+        timer_root.append(&timer_rev);
+        let slot_timer = ActivitySlot { root: timer_root, revealer: timer_rev };
 
-        // Front page: Timer finished ("Time is up" + Dismiss pill button)
-        let done_page = GtkBox::new(Orientation::Horizontal, 10);
-        done_page.add_css_class("island-live-inner");
-        done_page.set_halign(Align::Center);
-        done_page.set_valign(Align::Center);
+        // Slot: Timer finished ("Time is up" + Dismiss pill button)
+        let (done_root, done_rev) = make_slot("is-done");
+        let done_ico = Label::new(Some("󰔛"));
+        done_ico.add_css_class("island-done-text");
+        done_ico.set_size_request(24, 30);
+        done_ico.set_halign(Align::Center);
+        done_ico.set_valign(Align::Center);
+        let done_rev_inner = GtkBox::new(Orientation::Horizontal, 8);
+        done_rev_inner.add_css_class("island-act-inner-done");
+        done_rev_inner.set_valign(Align::Center);
         let done_lbl = Label::new(Some("Time is up"));
         done_lbl.add_css_class("island-done-text");
         done_lbl.set_valign(Align::Center);
@@ -523,18 +549,20 @@ impl IslandPill {
         timer_dismiss_btn.add_css_class("island-done-dismiss-pill");
         timer_dismiss_btn.set_can_focus(false);
         timer_dismiss_btn.set_valign(Align::Center);
-        done_page.append(&done_lbl);
-        done_page.append(&timer_dismiss_btn);
+        done_rev_inner.append(&done_lbl);
+        done_rev_inner.append(&timer_dismiss_btn);
+        done_rev.set_child(Some(&done_rev_inner));
+        done_root.append(&done_ico);
+        done_root.append(&done_rev);
+        let slot_done = ActivitySlot { root: done_root, revealer: done_rev };
 
-        // Front page: Drop Tray (previous compact fanned mini-sheets + count!)
-        let tray_page = GtkBox::new(Orientation::Horizontal, 6);
-        tray_page.add_css_class("island-live-inner");
-        tray_page.set_halign(Align::Center);
-        tray_page.set_valign(Align::Center);
+        // Slot: Drop Tray (compact fanned mini-sheets + smoothly revealed count inside a pill!)
+        let (tray_root, tray_rev) = make_slot("is-tray");
         let stack_ico = DrawingArea::new();
         stack_ico.set_content_width(28);
         stack_ico.set_content_height(18);
         stack_ico.set_valign(Align::Center);
+        stack_ico.set_halign(Align::Center);
         stack_ico.set_draw_func(|_, cr, _, _| {
             let sheets: [(f64, (f64, f64, f64)); 3] = [
                 (1.0, (1.0, 0.835, 0.604)),   // #FFD59A amber
@@ -550,18 +578,17 @@ impl IslandPill {
                 let _ = cr.stroke();
             }
         });
+        let tray_rev_inner = GtkBox::new(Orientation::Horizontal, 0);
+        tray_rev_inner.add_css_class("island-act-inner-tray");
+        tray_rev_inner.set_valign(Align::Center);
         let tray_label = Label::new(Some("0"));
         tray_label.add_css_class("island-drop-count");
         tray_label.set_valign(Align::Center);
-        tray_page.append(&stack_ico);
-        tray_page.append(&tray_label);
-
-        front_stack.add_named(&music_chip, Some("music"));
-        front_stack.add_named(&rec_page, Some("recording"));
-        front_stack.add_named(&timer_page, Some("timer"));
-        front_stack.add_named(&done_page, Some("timer_done"));
-        front_stack.add_named(&tray_page, Some("tray"));
-        front_chip.append(&front_stack);
+        tray_rev_inner.append(&tray_label);
+        tray_rev.set_child(Some(&tray_rev_inner));
+        tray_root.append(&stack_ico);
+        tray_root.append(&tray_rev);
+        let slot_tray = ActivitySlot { root: tray_root, revealer: tray_rev };
 
         // Hidden dummy button preserved for legacy `on_drop_click` bindings if any.
         let on_drop_click = Button::new();
@@ -757,10 +784,12 @@ impl IslandPill {
             ws_hover_idx,
             clock_label,
             live_strip,
-            side_btns: Rc::new(RefCell::new(Vec::new())),
-            last_strip_sig: Rc::new(RefCell::new((Vec::new(), None))),
-            front_chip,
-            front_stack,
+            slot_music,
+            slot_rec,
+            slot_timer,
+            slot_done,
+            slot_tray,
+            last_order: Rc::new(RefCell::new(Vec::new())),
             music_chip,
             music_art_pic,
             music_art_fallback,
@@ -804,7 +833,27 @@ impl IslandPill {
             on_switch_ws,
         };
 
-        // Hovering Recording front capsule turns it crimson "■ Stop recording".
+        // Clicking an inactive slot smoothly shrinks the old one and expands it in place.
+        for (act, root) in [
+            (LiveActivity::Music, pill.slot_music.root.clone()),
+            (LiveActivity::Recording, pill.slot_rec.root.clone()),
+            (LiveActivity::Timer, pill.slot_timer.root.clone()),
+            (LiveActivity::TimerDone, pill.slot_done.root.clone()),
+            (LiveActivity::Tray, pill.slot_tray.root.clone()),
+        ] {
+            let click = GestureClick::new();
+            click.set_button(1);
+            let p = pill.clone();
+            click.connect_pressed(move |gesture, _, _, _| {
+                if p.activities.borrow().front() != Some(act) {
+                    gesture.set_state(gtk4::EventSequenceState::Claimed);
+                    p.select_activity(act);
+                }
+            });
+            root.add_controller(click);
+        }
+
+        // Hovering Recording turns it crimson "■ Stop recording".
         {
             let motion = EventControllerMotion::new();
             let p_enter = pill.clone();
@@ -817,7 +866,7 @@ impl IslandPill {
                 p_leave.rec_hovered.set(false);
                 p_leave.refresh_live_ui();
             });
-            pill.front_chip.add_controller(motion);
+            pill.slot_rec.root.add_controller(motion);
         }
 
         // Two-finger horizontal swipe / scroll wheel shifts the expanded pill left/right
@@ -867,16 +916,42 @@ impl IslandPill {
         self.activities.borrow().front()
     }
 
+    fn slot_for(&self, act: LiveActivity) -> &ActivitySlot {
+        match act {
+            LiveActivity::Music => &self.slot_music,
+            LiveActivity::Recording => &self.slot_rec,
+            LiveActivity::Timer => &self.slot_timer,
+            LiveActivity::TimerDone => &self.slot_done,
+            LiveActivity::Tray => &self.slot_tray,
+        }
+    }
+
     pub fn is_front_chip(&self, w: &gtk4::Widget) -> bool {
-        *w == *self.front_chip.upcast_ref::<gtk4::Widget>()
-            || w.is_ancestor(&self.front_chip)
+        let Some(front) = self.activities.borrow().front() else {
+            return false;
+        };
+        let root = &self.slot_for(front).root;
+        *w == *root.upcast_ref::<gtk4::Widget>() || w.is_ancestor(root)
     }
 
     pub fn is_side_chip(&self, w: &gtk4::Widget) -> bool {
-        self.side_btns
-            .borrow()
-            .iter()
-            .any(|b| *w == *b.upcast_ref::<gtk4::Widget>() || w.is_ancestor(b))
+        let front = self.activities.borrow().front();
+        for act in [
+            LiveActivity::Music,
+            LiveActivity::Recording,
+            LiveActivity::Timer,
+            LiveActivity::TimerDone,
+            LiveActivity::Tray,
+        ] {
+            if Some(act) == front {
+                continue;
+            }
+            let root = &self.slot_for(act).root;
+            if root.is_visible() && (*w == *root.upcast_ref::<gtk4::Widget>() || w.is_ancestor(root)) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn select_activity(&self, act: LiveActivity) {
@@ -1198,85 +1273,60 @@ impl IslandPill {
             let ao = self.activities.borrow();
             (ao.items().to_vec(), ao.front())
         };
-        let Some(act) = front_opt else {
+        let Some(front) = front_opt else {
             self.live_strip.set_visible(false);
-            *self.last_strip_sig.borrow_mut() = (Vec::new(), None);
+            self.last_order.borrow_mut().clear();
             return;
         };
         self.live_strip.set_visible(true);
 
-        // Rebuild physical strip order only when membership or active slot changes
-        // (keeps hover state & recording ticks buttery smooth with zero relayout churn).
-        let sig = (items.clone(), Some(act));
-        if *self.last_strip_sig.borrow() != sig {
-            *self.last_strip_sig.borrow_mut() = sig;
+        // Reorder persistent slots ONLY when membership/order actually changes,
+        // so GTK Revealer expands/shrinks smoothly at 60Hz with zero teleporting!
+        if *self.last_order.borrow() != items {
+            *self.last_order.borrow_mut() = items.clone();
             while let Some(child) = self.live_strip.first_child() {
                 self.live_strip.remove(&child);
             }
-            let mut btns = self.side_btns.borrow_mut();
-            btns.clear();
-            for item in items {
-                if item == act {
-                    self.live_strip.append(&self.front_chip);
-                } else {
-                    let btn = Button::new();
-                    btn.add_css_class("island-live-side");
-                    btn.set_size_request(SIDE_CHIP_SIZE, SIDE_CHIP_SIZE);
-                    btn.set_halign(Align::Center);
-                    btn.set_valign(Align::Center);
-                    btn.set_can_focus(false);
-                    let ico = Label::new(Some(""));
-                    ico.add_css_class("island-live-side-ico");
-                    btn.set_child(Some(&ico));
-                    apply_side_chip(&btn, &ico, item);
-                    let p = self.clone();
-                    btn.connect_clicked(move |_| {
-                        p.select_activity(item);
-                    });
-                    self.live_strip.append(&btn);
-                    btns.push(btn);
-                }
+            for &act in &items {
+                self.live_strip.append(&self.slot_for(act).root);
             }
         }
 
-        // Front capsule state & tint
-        for cls in ["is-music", "is-rec", "is-rec-hover", "is-timer", "is-done", "is-tray"] {
-            self.front_chip.remove_css_class(cls);
-        }
-        match act {
-            LiveActivity::Music => {
-                self.front_chip.add_css_class("is-music");
-                self.front_stack.set_visible_child_name("music");
-            }
-            LiveActivity::Recording => {
-                let hovered = self.rec_hovered.get();
-                self.front_chip.add_css_class(if hovered { "is-rec-hover" } else { "is-rec" });
-                if hovered {
-                    self.rec_dot.add_css_class("stop-square");
-                    self.rec_word_lbl.set_label("Stop recording");
-                    self.rec_time_label.set_visible(false);
-                } else {
-                    self.rec_dot.remove_css_class("stop-square");
-                    self.rec_word_lbl.set_label("Recording");
-                    self.rec_time_label.set_label(&self.rec_text.borrow());
-                    self.rec_time_label.set_visible(true);
-                }
-                self.front_stack.set_visible_child_name("recording");
-            }
-            LiveActivity::Timer => {
-                self.front_chip.add_css_class("is-timer");
-                self.timer_time_label.set_label(&self.timer_text.borrow());
-                self.front_stack.set_visible_child_name("timer");
-            }
-            LiveActivity::TimerDone => {
-                self.front_chip.add_css_class("is-done");
-                self.front_stack.set_visible_child_name("timer_done");
-            }
-            LiveActivity::Tray => {
-                self.front_chip.add_css_class("is-tray");
-                self.front_stack.set_visible_child_name("tray");
+        for act in [
+            LiveActivity::Music,
+            LiveActivity::Recording,
+            LiveActivity::Timer,
+            LiveActivity::TimerDone,
+            LiveActivity::Tray,
+        ] {
+            let slot = self.slot_for(act);
+            let is_active = items.contains(&act);
+            let is_front = act == front;
+            slot.root.set_visible(is_active);
+            if is_front {
+                slot.root.add_css_class("expanded");
+                slot.revealer.set_reveal_child(true);
+            } else {
+                slot.root.remove_css_class("expanded");
+                slot.revealer.set_reveal_child(false);
             }
         }
+
+        // Update live text & recording crimson hover state
+        let rec_hov = self.rec_hovered.get() && front == LiveActivity::Recording;
+        if rec_hov {
+            self.slot_rec.root.add_css_class("is-rec-hover");
+            self.rec_dot.add_css_class("stop-square");
+            self.rec_word_lbl.set_label("Stop recording");
+            self.rec_time_label.set_visible(false);
+        } else {
+            self.slot_rec.root.remove_css_class("is-rec-hover");
+            self.rec_dot.remove_css_class("stop-square");
+            self.rec_word_lbl.set_label("Recording");
+            self.rec_time_label.set_label(&self.rec_text.borrow());
+            self.rec_time_label.set_visible(true);
+        }
+        self.timer_time_label.set_label(&self.timer_text.borrow());
     }
 
     pub fn show_osd(&self, kind: OsdKind, pct: u8, muted: bool, restore: impl Fn(&IslandPill) + 'static) {
@@ -1341,34 +1391,6 @@ impl IslandPill {
             }
             restore(&this);
         });
-    }
-}
-
-fn apply_side_chip(btn: &Button, ico: &Label, act: LiveActivity) {
-    for cls in ["is-music", "is-rec", "is-timer", "is-done", "is-tray"] {
-        btn.remove_css_class(cls);
-    }
-    match act {
-        LiveActivity::Music => {
-            btn.add_css_class("is-music");
-            ico.set_label("󰝚");
-        }
-        LiveActivity::Recording => {
-            btn.add_css_class("is-rec");
-            ico.set_label("●");
-        }
-        LiveActivity::Timer => {
-            btn.add_css_class("is-timer");
-            ico.set_label("󰔛");
-        }
-        LiveActivity::TimerDone => {
-            btn.add_css_class("is-done");
-            ico.set_label("󰔛");
-        }
-        LiveActivity::Tray => {
-            btn.add_css_class("is-tray");
-            ico.set_label("󰇚");
-        }
     }
 }
 

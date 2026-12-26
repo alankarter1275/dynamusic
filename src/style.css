@@ -216,7 +216,7 @@ entry:focus-visible {
 
 #morph_box.expanded.music-card-mode.lyrics-open {
     min-width: 460px;
-    min-height: 410px;
+    min-height: 520px;
     border-radius: 36px;
 }
 
@@ -372,16 +372,70 @@ button.iv2-peek-date-btn:hover {
 }
 
 .iv2-lyrics-panel {
-    padding: 18px 22px 14px 22px;
+    padding: 18px 20px 16px 20px;
+    border-radius: 36px;
 }
 
-.iv2-lyrics-badge {
-    background-color: @surface_high;
-    color: @text_faint;
-    border-radius: 10px;
-    padding: 3px 8px;
-    font-size: 10px;
+.iv2-lyrics-capsule {
+    border-radius: 22px;
+    padding: 5px 14px 5px 6px;
+    min-height: 44px;
+}
+
+.iv2-lyrics-cover {
+    background-color: @warm;
+    border-radius: 17px;
+    min-width: 34px;
+    min-height: 34px;
+}
+
+.iv2-lyrics-title {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 14px;
     font-weight: 700;
+}
+
+.iv2-lyrics-artist {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+}
+
+.iv2-lyrics-skel {
+    background-color: alpha(@fg_main, 0.08);
+    border-radius: 11px;
+}
+
+.iv2-lyrics-empty-title {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.iv2-lyrics-empty-sub {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+}
+
+button.iv2-lyrics-retry {
+    background: none;
+    background-image: none;
+    background-color: @control;
+    color: @text;
+    border: none;
+    box-shadow: none;
+    border-radius: 20px;
+    min-height: 38px;
+    padding: 0px 20px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+}
+button.iv2-lyrics-retry:hover {
+    background-color: #3B4441;
 }
 
 button.iv2-lyric-line {
@@ -390,30 +444,115 @@ button.iv2-lyric-line {
     background-image: none;
     border: none;
     box-shadow: none;
-    border-radius: 0px;
-    padding: 5px 2px;
-    margin: 2px 0px;
-    color: alpha(@text, 0.36);
+    border-radius: 14px;
+    padding: 6px 10px;
+    margin: 1px 0px;
+    transition: background-color 140ms ease;
+}
+button.iv2-lyric-line label.iv2-lyric-text {
+    color: alpha(@text, 0.30);
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 16px;
-    font-weight: 600;
-    transition: color 180ms ease;
+    font-size: 18px;
+    font-weight: 700;
+    transition: color 160ms ease;
+}
+button.iv2-lyric-line.dist-1 label.iv2-lyric-text {
+    color: alpha(@text, 0.56);
+}
+button.iv2-lyric-line.dist-2 label.iv2-lyric-text {
+    color: alpha(@text, 0.38);
+}
+button.iv2-lyric-line.dist-3 label.iv2-lyric-text {
+    color: alpha(@text, 0.24);
+}
+button.iv2-lyric-line.is-plain label.iv2-lyric-text {
+    color: alpha(@text, 0.80);
+    font-size: 18px;
+    font-weight: 700;
+}
+button.iv2-lyric-line label.iv2-lyric-ts {
+    color: @text_dim;
+    font-family: 'JetBrainsMono Nerd Font Propo', monospace;
+    font-size: 11px;
+    opacity: 0.0;
+    transition: opacity 140ms ease;
 }
 button.iv2-lyric-line:hover {
-    background: none;
-    background-color: transparent;
-    background-image: none;
-    color: alpha(@text, 0.65);
+    background-color: alpha(@fg_main, 0.07);
+}
+button.iv2-lyric-line:hover label.iv2-lyric-text {
+    color: alpha(@text, 0.90);
+}
+button.iv2-lyric-line:hover label.iv2-lyric-ts {
+    opacity: 0.9;
+}
+button.iv2-lyric-line.active label.iv2-lyric-text {
+    font-size: 27px;
+    font-weight: 800;
 }
 button.iv2-lyric-line.active {
-    background: none;
-    background-color: transparent;
+    padding: 8px 10px;
+}
+
+button.iv2-lyrics-back-pill {
+    color: @on_accent;
+    border: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+    border-radius: 18px;
+    min-height: 34px;
+    padding: 0px 16px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+button.iv2-lyrics-play {
     background-image: none;
-    color: @text;
-    font-size: 24px;
-    font-weight: 800;
-    padding: 8px 2px;
-    margin: 4px 0px;
+    color: #1A1412;
+    border: none;
+    box-shadow: none;
+    border-radius: 14px;
+    min-width: 48px;
+    min-height: 44px;
+    font-size: 16px;
+    padding: 0px;
+}
+
+.iv2-lyrics-time {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+}
+
+.iv2-lyrics-seg {
+    background-color: alpha(@island, 0.65);
+    border-radius: 18px;
+    padding: 3px;
+}
+button.iv2-lyrics-seg-btn {
+    background-image: none;
+    background-color: transparent;
+    color: @text_dim;
+    border: none;
+    box-shadow: none;
+    border-radius: 15px;
+    min-height: 28px;
+    padding: 0px 14px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+}
+button.iv2-lyrics-seg-btn.active {
+    color: #1A1412;
+}
+button.iv2-lyrics-seg-btn:disabled {
+    opacity: 0.38;
+}
+
+.iv2-lyrics-source {
+    color: @text_faint;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
 }
 
 button.iv2-queue-now-card {
@@ -581,39 +720,66 @@ button.island-ws-dot.urgent {
     color: @accent_text;
 }
 
-/* Live Activities strip — variable natural width per activity */
-.island-live-front {
+/* Persistent smooth-expanding Live Activity pill slots */
+.island-act-slot {
     min-height: 36px;
+    min-width: 36px;
     border-radius: 18px;
-    padding: 0px 12px;
+    padding: 3px;
     background-color: @surface;
     transition: background-color 140ms ease;
 }
-.island-live-front.is-music {
+.island-act-slot.is-music {
     background-color: @surface;
-    padding: 0px 12px 0px 3px;
 }
-.island-live-front.is-rec {
+.island-act-slot.is-music.expanded {
+    padding: 3px 12px 3px 3px;
+}
+.island-act-slot.is-rec {
     background-color: #36201D;
 }
-.island-live-front.is-rec-hover {
+.island-act-slot.is-rec.expanded {
+    padding: 3px 12px 3px 6px;
+}
+.island-act-slot.is-rec-hover {
     background-color: @danger_bg;
 }
-.island-live-front.is-timer {
+.island-act-slot.is-timer {
     background-color: @surface_high;
 }
-.island-live-front.is-done {
-    background-color: @accent;
-    padding: 0px 6px 0px 14px;
+.island-act-slot.is-timer.expanded {
+    padding: 3px 12px 3px 6px;
 }
-.island-live-front.is-tray {
-    background-color: transparent;
-    padding: 0px 6px;
+.island-act-slot.is-done {
+    background-color: @accent;
+}
+.island-act-slot.is-done.expanded {
+    padding: 3px 6px 3px 8px;
+}
+.island-act-slot.is-tray {
+    background-color: @selected;
+    padding: 3px 8px;
+}
+.island-act-slot.is-tray.expanded {
+    padding: 3px 10px 3px 8px;
 }
 
-.island-live-inner,
-.island-live-music-inner {
-    padding: 0px;
+.island-act-inner-music {
+    padding-left: 8px;
+}
+.island-act-inner {
+    padding-left: 2px;
+}
+.island-act-inner-done {
+    padding-left: 2px;
+}
+.island-act-inner-tray {
+    padding-left: 6px;
+}
+.island-act-ico-timer {
+    color: @accent;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 14px;
 }
 
 button.island-live-side {
@@ -1140,7 +1306,7 @@ button.island-drop-badge:hover {
 #main_container.weather-card-mode { min-width: 430px; min-height: 346px; }
 #main_container.music-card-mode { min-width: 460px; min-height: 188px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 492px; }
-#main_container.music-card-mode.lyrics-open { min-width: 460px; min-height: 410px; }
+#main_container.music-card-mode.lyrics-open { min-width: 460px; min-height: 520px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 100ms ease-in; }
 
 /* --- ROOM TABS --- */

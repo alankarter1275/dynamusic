@@ -1637,8 +1637,13 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     {
         let lp = lyrics_panel.clone();
         let vs = widgets.view_stack.clone();
+        let st_lp = state.clone();
         player.set_on_elapsed(move |elapsed| {
             if vs.visible_child_name().as_deref() == Some("lyrics_page") {
+                lp.set_playback_state(
+                    st_lp.current_mpd_state.get() == MpdState::Playing,
+                    st_lp.cairo_anim_phase.get(),
+                );
                 lp.update_elapsed(elapsed);
             }
         });
@@ -2038,6 +2043,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             if let Some(snap) = snap_ref.borrow().as_ref() {
                 let audio_path = mdir.as_ref().map(|d| d.join(&snap.file));
                 lp.load_for_track(audio_path, &snap.artist, &snap.title, snap.duration);
+                lp.set_playback_state(snap.state == MpdState::Playing, 0.0);
                 lp.update_elapsed(snap.elapsed);
             } else {
                 lp.load_for_track(None, "", "", 0.0);
@@ -2521,6 +2527,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     {
         let toast = widgets.toast.clone();
         let pl = player.clone();
+        let lp_art = lyrics_panel.clone();
         let pill_art = widgets.island_pill.clone();
         let gen_ref = track_generation.clone();
         glib::spawn_future_local(async move {
@@ -2535,6 +2542,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     } => {
                         if generation == gen_ref.load(Ordering::SeqCst) {
                             pl.set_album_art(texture.as_ref());
+                            lp_art.set_cover_art(texture.as_ref());
                             let paintable = texture
                                 .as_ref()
                                 .map(|t| t.upcast_ref::<gtk4::gdk::Paintable>());
