@@ -55,13 +55,11 @@ entry:focus-visible {
     margin-top: 8px;
     min-width: 44px;
     min-height: 44px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.32);
 
-    transition: min-width 260ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
-                min-height 260ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
-                border-radius 260ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
-                padding-left 260ms cubic-bezier(0.16, 1.0, 0.3, 1.0),
-                padding-right 260ms cubic-bezier(0.16, 1.0, 0.3, 1.0);
+    transition: min-width 180ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
+                min-height 180ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
+                border-radius 180ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
 }
 
 #morph_box.music-playing {
@@ -87,7 +85,7 @@ entry:focus-visible {
     min-height: 430px;
     border-radius: 36px;
     padding: 0px;
-    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.38);
 }
 
 #morph_box.expanded.floating-mode {
@@ -440,7 +438,6 @@ button.iv2-queue-now-card:hover {
     border-radius: 12px;
     min-width: 40px;
     min-height: 40px;
-    overflow: hidden;
 }
 
 .iv2-med-card .time-label {
@@ -521,9 +518,7 @@ button.island-ws-dot {
     min-height: 8px;
     padding: 0px;
     margin: 0px;
-    transition: min-width 150ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
-                background-color 150ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
-                opacity 150ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
+    transition: background-color 120ms ease, opacity 120ms ease;
 }
 button.island-ws-dot:hover {
     background-color: @text_dim;
@@ -991,7 +986,7 @@ button.island-drop-badge:hover {
 
 /* ------------------------------------ */
 
-#main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 220ms cubic-bezier(0.16, 1.0, 0.3, 1.0); padding: 0px; margin: 0px; }
+#main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 140ms ease-out; padding: 0px; margin: 0px; }
 #main_container.floating-mode { min-width: 430px; min-height: 296px; }
 #main_container.polkit-card-mode { min-width: 430px; min-height: 286px; }
 #main_container.clipboard-mode { min-width: 680px; min-height: 492px; }
@@ -1013,7 +1008,7 @@ button.island-drop-badge:hover {
 #main_container.music-card-mode { min-width: 460px; min-height: 188px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 492px; }
 #main_container.music-card-mode.lyrics-open { min-width: 460px; min-height: 410px; }
-#main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
+#main_container.ui-hide { opacity: 0.0; transition: opacity 100ms ease-in; }
 
 /* --- ROOM TABS --- */
 
@@ -1033,7 +1028,7 @@ button.island-drop-badge:hover {
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 12px;
     font-weight: bold;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .room-tab-btn:hover {
     background: alpha(@fg_main, 0.08);
@@ -1077,7 +1072,7 @@ button.island-drop-badge:hover {
     border: none;
     box-shadow: none;
     border-radius: 50%;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .btn-play:hover { background: alpha(@fg_main, 0.1); }
 .btn-play:active { background: alpha(@fg_main, 0.2); transform: scale(0.85); }
@@ -1092,7 +1087,7 @@ button.island-drop-badge:hover {
     border: none;
     box-shadow: none;
     border-radius: 26px;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .btn-skip:hover { background: alpha(@fg_main, 0.1); }
 .btn-skip:active { background: alpha(@fg_main, 0.2); transform: scale(0.85); }
@@ -1108,7 +1103,7 @@ button.island-drop-badge:hover {
     border: none;
     box-shadow: none;
     border-radius: 50%;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .btn-toggle:hover { color: @fg_main; background: alpha(@fg_main, 0.1); }
 .btn-toggle:active { background: alpha(@fg_main, 0.2); transform: scale(0.85); }
@@ -1136,7 +1131,7 @@ button.island-drop-badge:hover {
     font-size: 13px;
     border: none;
     box-shadow: none;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .queue-btn:hover { background: alpha(@fg_main, 0.1); color: @fg_main; }
 .queue-btn:active { background: alpha(@fg_main, 0.15); transform: scale(0.92); }
@@ -1249,7 +1244,7 @@ entry.queue-search-input:focus {
     font-weight: bold;
     border: none;
     box-shadow: none;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .queue-scope-pill:hover {
     background: alpha(@danger, 0.2);
@@ -1265,7 +1260,7 @@ entry.queue-search-input:focus {
     padding: 12px 24px;
     border: 1px solid alpha(@fg_main, 0.05);
     min-width: 140px;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .inline-filter-btn:hover {
     background: alpha(@fg_main, 0.08);
@@ -1368,7 +1363,7 @@ scrollbar, scrollbar contents, scrollbar slider {
     background: transparent; border: none; box-shadow: none; color: @fg_muted;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif; font-size: 18px;
     padding: 0; min-width: 32px;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .row-action-btn:hover { color: @accent; }
 .row-action-btn:active { transform: scale(0.85); }
@@ -1385,7 +1380,7 @@ scrollbar, scrollbar contents, scrollbar slider {
     border: none;
     box-shadow: none;
     border-radius: 50%;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .queue-circle-btn:hover { background: alpha(@fg_main, 0.1); color: @fg_main; }
 .queue-circle-btn:active { background: alpha(@fg_main, 0.15); transform: scale(0.85); }
@@ -2198,7 +2193,7 @@ entry.save-entry:focus {
     min-height: 32px;
     border: none;
     box-shadow: none;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .save-action-btn.confirm {
     background: @accent;
@@ -2275,7 +2270,7 @@ button.drop-badge.drop-warn {
     font-family: 'Adwaita Sans', sans-serif;
     font-size: 11px;
     font-weight: bold;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .drop-chip-btn:hover {
     background: alpha(@fg_main, 0.12);
@@ -2320,7 +2315,7 @@ button.drop-badge.drop-warn {
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 13px;
     font-weight: bold;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .drop-drag-all-btn:hover {
     background: alpha(@accent, 0.24);
@@ -2509,7 +2504,7 @@ scale.ac-scale slider {
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 12px;
     font-weight: bold;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .ac-tile-btn:hover {
     background: alpha(@fg_main, 0.1);
@@ -2583,7 +2578,7 @@ button.ac-coffee-chip.active {
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 12px;
     font-weight: bold;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .ac-seg-btn:hover {
     background: alpha(@fg_main, 0.11);
@@ -2622,7 +2617,7 @@ button.ac-coffee-chip.active {
     font-family: 'Adwaita Sans', 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 12px;
     font-weight: bold;
-    transition: all 0.15s cubic-bezier(0.25, 1.0, 0.5, 1.0);
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 .ac-power-btn:hover {
     background: alpha(@fg_main, 0.12);

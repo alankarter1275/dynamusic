@@ -13,11 +13,10 @@ const DEFAULT_VISUALIZER_ALPHA: f64 = 0.50;
 const DEFAULT_VOLUME: f64 = 50.0;
 const DEFAULT_CAIRO_TOTAL: f64 = 100.0;
 
-const REANCHOR_DELAY: Duration = Duration::from_millis(16);
-const CONTENT_REVEAL_DELAY: Duration = Duration::from_millis(50);
-const MINI_REVEAL_DELAY: Duration = Duration::from_millis(70);
-const OPEN_ANIM_DURATION: Duration = Duration::from_millis(300);
-const CLOSE_ANIM_DURATION: Duration = Duration::from_millis(260);
+const CONTENT_REVEAL_DELAY: Duration = Duration::from_millis(16);
+const MINI_REVEAL_DELAY: Duration = Duration::from_millis(30);
+const OPEN_ANIM_DURATION: Duration = Duration::from_millis(200);
+const CLOSE_ANIM_DURATION: Duration = Duration::from_millis(170);
 
 const MINI_PREP_CLASSES: [&str; 2] = ["show-mini-prep", "collapse-prep"];
 const ALL_MINI_CLASSES: [&str; 3] = ["hide-mini", "show-mini-prep", "collapse-prep"];
@@ -432,44 +431,29 @@ impl WindowController {
             return;
         }
 
-        if was_visible {
-            self.window.present();
+        // Re-anchor in place without unmapping the Wayland surface (prevents open blink/stall).
+        apply_anchors(&self.window, target_mode);
+        self.window.queue_allocate();
+        self.morph_box.add_css_class("expanded");
+        if !self.window.is_visible() {
+            self.window.set_visible(true);
         }
+        self.window.present();
 
-        let ctrl = self.clone();
-        gtk4::glib::timeout_add_local_once(REANCHOR_DELAY, move || {
-            if ctrl.state.transition.borrow().anim_gen != token {
+        let ctrl_reveal = self.clone();
+        gtk4::glib::timeout_add_local_once(CONTENT_REVEAL_DELAY, move || {
+            if ctrl_reveal.state.transition.borrow().anim_gen != token {
                 return;
             }
-            ctrl.window.set_visible(false);
-            apply_anchors(&ctrl.window, target_mode);
+            ctrl_reveal.main_container.remove_css_class("ui-hide");
+        });
 
-            let ctrl_idle = ctrl.clone();
-            gtk4::glib::idle_add_local_once(move || {
-                if ctrl_idle.state.transition.borrow().anim_gen != token {
-                    return;
-                }
-                ctrl_idle.window.queue_allocate();
-                ctrl_idle.window.set_visible(true);
-                ctrl_idle.morph_box.add_css_class("expanded");
-                ctrl_idle.window.present();
-
-                let ctrl_reveal = ctrl_idle.clone();
-                gtk4::glib::timeout_add_local_once(CONTENT_REVEAL_DELAY, move || {
-                    if ctrl_reveal.state.transition.borrow().anim_gen != token {
-                        return;
-                    }
-                    ctrl_reveal.main_container.remove_css_class("ui-hide");
-                });
-
-                let ctrl_done = ctrl_idle.clone();
-                gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
-                    let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
-                    if finished {
-                        ctrl_done.notify_change();
-                    }
-                });
-            });
+        let ctrl_done = self.clone();
+        gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
+            let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
+            if finished {
+                ctrl_done.notify_change();
+            }
         });
         self.notify_change();
     }

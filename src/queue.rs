@@ -699,7 +699,7 @@ impl QueuePanel {
         // --- MAIN BODY STACK (Crossfade Integration) ---
         let body_stack = Stack::new();
         body_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
-        body_stack.set_transition_duration(150);
+        body_stack.set_transition_duration(110);
 
         // --- INLINE FILTER GRID (COMMAND PALETTE) ---
         let filter_wrapper = Box::new(Orientation::Vertical, 0);

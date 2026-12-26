@@ -135,7 +135,7 @@ impl CalendarPanel {
 
         let stack = Stack::new();
         stack.set_transition_type(StackTransitionType::Crossfade);
-        stack.set_transition_duration(180);
+        stack.set_transition_duration(120);
         stack.set_hhomogeneous(true);
         stack.set_vhomogeneous(false);
         container.append(&stack);

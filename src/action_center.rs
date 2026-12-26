@@ -209,8 +209,8 @@ impl ActionCenterPanel {
         container.set_vexpand(true);
 
         let stack = Stack::new();
-        stack.set_transition_type(StackTransitionType::SlideLeftRight);
-        stack.set_transition_duration(180);
+        stack.set_transition_type(StackTransitionType::Crossfade);
+        stack.set_transition_duration(130);
         stack.set_hhomogeneous(true);
         stack.set_vhomogeneous(false);
         container.append(&stack);

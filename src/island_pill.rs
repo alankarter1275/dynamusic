@@ -754,31 +754,30 @@ impl IslandPill {
             return;
         }
 
-        // Smooth 200ms ease-in-out morph + smooth width expansion when a new workspace opens.
+        // VSync-locked 200ms ease-in-out morph (synced to Sway's 60Hz frame clock).
         let token = self.ws_anim_gen.get().wrapping_add(1);
         self.ws_anim_gen.set(token);
-        self.ws_anim_start.set(Some(Instant::now()));
+        let start_us_cell = Rc::new(Cell::new(None::<i64>));
 
         let gen_r = self.ws_anim_gen.clone();
-        let start_r = self.ws_anim_start.clone();
         let dots_r = self.ws_dots.clone();
-        let area_r = self.ws_area.clone();
 
-        glib::timeout_add_local(Duration::from_millis(16), move || {
+        self.ws_area.add_tick_callback(move |area_r, clock| {
             if gen_r.get() != token {
                 return glib::ControlFlow::Break;
             }
-            let elapsed_ms = start_r
-                .get()
-                .map(|t| t.elapsed().as_secs_f64() * 1000.0)
-                .unwrap_or(WS_ANIM_MS);
-            let raw_t = (elapsed_ms / WS_ANIM_MS).clamp(0.0, 1.0);
-            // Smooth ease-in-out (cubic)
-            let eased = if raw_t < 0.5 {
-                4.0 * raw_t * raw_t * raw_t
-            } else {
-                1.0 - (-2.0 * raw_t + 2.0).powi(3) / 2.0
+            let now_us = clock.frame_time();
+            let start_us = match start_us_cell.get() {
+                Some(s) => s,
+                None => {
+                    start_us_cell.set(Some(now_us));
+                    now_us
+                }
             };
+            let elapsed_ms = ((now_us - start_us) as f64 / 1000.0).max(0.0);
+            let raw_t = (elapsed_ms / WS_ANIM_MS).clamp(0.0, 1.0);
+            // Smooth ease-out-cubic (snappier start, silky settle)
+            let eased = 1.0 - (1.0 - raw_t).powi(3);
 
             let mut dots = dots_r.borrow_mut();
             let mut total_w = 0.0_f64;
