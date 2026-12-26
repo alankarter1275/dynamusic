@@ -8,10 +8,10 @@ use gtk4::{
     Button, EventControllerScroll, EventControllerScrollFlags, GestureClick, GestureDrag, Label,
     Picture, Stack, Widget,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub const THUMB_RADIUS: f64 = 7.0;
 pub const PROGRESS_PADDING: f64 = THUMB_RADIUS + 2.0;
@@ -236,9 +236,13 @@ pub struct PlayerHandles {
     btn_repeat: Button,
     repeat_stack: Stack,
     repeat_mode: Rc<Cell<RepeatMode>>,
+    on_elapsed: Rc<RefCell<Option<Rc<dyn Fn(f64)>>>>,
 }
 
 impl PlayerHandles {
+    pub fn set_on_elapsed(&self, cb: impl Fn(f64) + 'static) {
+        *self.on_elapsed.borrow_mut() = Some(Rc::new(cb));
+    }
     pub fn set_album_art(&self, texture: Option<&Texture>) {
         match texture {
             Some(tex) => {
@@ -327,24 +331,25 @@ fn draw_progress(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &App
     let left_width = right_width + transition_pct * (left_playing_width - right_width);
     let stretch_val = state.cairo_pill_stretch.get();
 
-    let right_start = current_pos + right_gap_offset;
+    // Remainder flat line (02-media.png: thin clean flat track)
+    let right_start = current_pos + 6.0;
     if right_start < width - PROGRESS_PADDING {
         cr.move_to(right_start, center_y);
         cr.line_to(width - PROGRESS_PADDING, center_y);
-        cr.set_source_rgb(0.24, 0.26, 0.31);
-        cr.set_line_width(right_width);
+        let pal = crate::theme::active_palette();
+        cr.set_source_rgb(pal.control.0, pal.control.1, pal.control.2);
+        cr.set_line_width(3.5);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         let _ = cr.stroke();
     }
 
-    let bleed_compensation = stretch_val * 4.0;
-    let left_track_end = (current_pos - bleed_compensation).max(PROGRESS_PADDING);
-
+    // Wavy played portion with rounded end cap (no chunky thumb dot)
+    let left_track_end = current_pos.max(PROGRESS_PADDING);
     if left_track_end > PROGRESS_PADDING + 1.0 {
         cr.new_path();
         cr.move_to(PROGRESS_PADDING, center_y);
-        let start_ramp_px = 12.0;
-        let thumb_ramp_px = 25.0;
+        let start_ramp_px = 10.0;
+        let end_ramp_px = 14.0;
         for x in (PROGRESS_PADDING.floor() as i32)..=(left_track_end.floor() as i32) {
             let x_f = x as f64;
             let wave_x = x_f - PROGRESS_PADDING;
@@ -352,9 +357,9 @@ fn draw_progress(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &App
             if wave_x < start_ramp_px {
                 amplitude *= wave_x / start_ramp_px;
             }
-            if x_f > current_pos - thumb_ramp_px {
-                let dist_from_thumb = current_pos - x_f;
-                amplitude *= (dist_from_thumb / thumb_ramp_px).clamp(0.0, 1.0);
+            if x_f > left_track_end - end_ramp_px {
+                let dist = left_track_end - x_f;
+                amplitude *= (dist / end_ramp_px).clamp(0.0, 1.0);
             }
             let wave_y = center_y + amplitude * (wave_x * WAVE_FREQUENCY + phase).sin();
             cr.line_to(x_f, wave_y);
@@ -362,25 +367,11 @@ fn draw_progress(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &App
         cr.line_to(left_track_end, center_y);
         let pal = crate::theme::active_palette();
         cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
-        cr.set_line_width(left_width);
+        cr.set_line_width(3.5);
         cr.set_line_cap(gtk4::cairo::LineCap::Round);
         let _ = cr.stroke();
     }
-
-    let max_vertical_stretch = 10.5;
-    let current_stretch = stretch_val * max_vertical_stretch;
-    let base_width = THUMB_RADIUS * 2.0;
-    let thin_width = 4.0;
-    let current_width = base_width - (stretch_val * (base_width - thin_width));
-
-    cr.new_path();
-    cr.move_to(current_pos, center_y - current_stretch);
-    cr.line_to(current_pos, center_y + current_stretch);
-    let pal = crate::theme::active_palette();
-    cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
-    cr.set_line_width(current_width);
-    cr.set_line_cap(gtk4::cairo::LineCap::Round);
-    let _ = cr.stroke();
+    let _ = (right_gap_offset, right_width, left_playing_width, left_width, stretch_val);
 }
 
 pub fn attach(
@@ -388,7 +379,6 @@ pub fn attach(
     state: &Rc<AppState>,
     cfg: &Config,
     cmd_tx: async_channel::Sender<BackendCommand>,
-    bar_targets: Arc<Mutex<Vec<f64>>>,
 ) -> PlayerHandles {
     let num_bars = cfg.visualizer.num_bars.max(1);
     if state.visualizer_current.borrow().len() != num_bars {
@@ -403,6 +393,7 @@ pub fn attach(
     start_volume_worker(latest_vol.clone(), vol_notify_rx, cmd_tx.clone());
 
     let repeat_mode = Rc::new(Cell::new(RepeatMode::Off));
+    let on_elapsed: Rc<RefCell<Option<Rc<dyn Fn(f64)>>>> = Rc::new(RefCell::new(None));
     update_repeat_ui(&widgets.btn_repeat, &widgets.repeat_stack, RepeatMode::Off);
 
     // --- DRAWING FUNCTIONS ---
@@ -443,7 +434,7 @@ pub fn attach(
     let island_pill_eq = widgets.island_pill.clone();
     let volume_ring_area = widgets.volume_ring_area.clone();
     let last_sec = Rc::new(Cell::new(-1_i64));
-    let targets_scratch = Rc::new(std::cell::RefCell::new(vec![RESTING_DOT_PX; num_bars]));
+    let on_elapsed_tick = on_elapsed.clone();
 
     let tick = TickScheduler::new(widgets.window.clone().upcast::<Widget>(), move |_, dt| {
         let (visible, expanded) = {
@@ -469,21 +460,13 @@ pub fn attach(
         let mut bars_settled = true;
         {
             let mut current_bars = s_clock.visualizer_current.borrow_mut();
-            let mut targets = targets_scratch.borrow_mut();
-            if targets.len() != current_bars.len() {
-                targets.resize(current_bars.len(), RESTING_DOT_PX);
-            }
-            {
-                let guard = bar_targets.lock().unwrap_or_else(|e| e.into_inner());
-                for (i, dst) in targets.iter_mut().enumerate() {
-                    *dst = guard.get(i).copied().unwrap_or(RESTING_DOT_PX);
-                }
-            }
-
+            let ph = s_clock.cairo_anim_phase.get();
             let smooth_speed = (dt * 22.0).clamp(0.0, 1.0);
-            for (cur, &raw_target) in current_bars.iter_mut().zip(targets.iter()) {
+            for (i, cur) in current_bars.iter_mut().enumerate() {
                 let target = if is_playing {
-                    raw_target
+                    let freq = 1.45 + (i as f64) * 0.27;
+                    let phase_off = (i as f64) * 0.85;
+                    RESTING_DOT_PX + (MAX_BAR_HEIGHT_PX - RESTING_DOT_PX) * (ph * freq + phase_off).sin().abs() * 0.78
                 } else {
                     RESTING_DOT_PX
                 };
@@ -521,13 +504,12 @@ pub fn attach(
 
         if mpd_state == MpdState::Playing {
             playing_vis_area.queue_draw();
-            let norm: Vec<f64> = s_clock
-                .visualizer_current
-                .borrow()
-                .iter()
-                .map(|&v| ((v - RESTING_DOT_PX) / 16.0).clamp(0.2, 1.0))
-                .collect();
-            island_pill_eq.set_eq_bars(&norm);
+            // Lightweight 3-bar sine bounce (replaces live FFT subprocess / rustfft).
+            let ph = s_clock.cairo_anim_phase.get();
+            let b0 = 0.35 + 0.55 * (ph * 1.45).sin().abs();
+            let b1 = 0.45 + 0.55 * (ph * 1.95 + 1.1).sin().abs();
+            let b2 = 0.30 + 0.55 * (ph * 1.65 + 2.3).sin().abs();
+            island_pill_eq.set_eq_bars(&[b0, b1, b2]);
         } else if mpd_state == MpdState::Paused && bars_changed {
             paused_vis_area.queue_draw();
         }
@@ -645,6 +627,9 @@ pub fn attach(
         }
 
         let vis_curr = s_clock.cairo_visual_curr.get();
+        if let Some(cb) = on_elapsed_tick.borrow().clone() {
+            cb(vis_curr);
+        }
         let current_sec = vis_curr.max(0.0).floor() as i64;
         if current_sec != last_sec.get() {
             last_sec.set(current_sec);
@@ -882,6 +867,7 @@ pub fn attach(
         btn_repeat: widgets.btn_repeat.clone(),
         repeat_stack: widgets.repeat_stack.clone(),
         repeat_mode,
+        on_elapsed,
     }
 }
 

@@ -60,6 +60,7 @@ pub struct AppWidgets {
 
     pub title_label: Label,
     pub artist_label: Label,
+    pub album_label: Label,
     pub time_elapsed: Label,
     pub time_total: Label,
     pub progress_area: DrawingArea,
@@ -73,6 +74,8 @@ pub struct AppWidgets {
     pub repeat_stack: Stack,
 
     pub queue_btn: Button,
+    pub lyrics_btn: Button,
+    pub med_card: Box,
 }
 
 pub fn load_css_with_watch(style_path: &Path) -> (CssProvider, Option<gio::FileMonitor>) {
@@ -339,12 +342,22 @@ pub fn build(app: &Application) -> AppWidgets {
         let mb = morph_box.clone();
         let mc = main_container.clone();
         view_stack.connect_visible_child_name_notify(move |vs| {
-            if vs.visible_child_name().as_deref() == Some("queue_page") {
+            let name = vs.visible_child_name();
+            if name.as_deref() == Some("queue_page") {
                 mb.add_css_class("queue-open");
                 mc.add_css_class("queue-open");
+                mb.remove_css_class("lyrics-open");
+                mc.remove_css_class("lyrics-open");
+            } else if name.as_deref() == Some("lyrics_page") {
+                mb.remove_css_class("queue-open");
+                mc.remove_css_class("queue-open");
+                mb.add_css_class("lyrics-open");
+                mc.add_css_class("lyrics-open");
             } else {
                 mb.remove_css_class("queue-open");
                 mc.remove_css_class("queue-open");
+                mb.remove_css_class("lyrics-open");
+                mc.remove_css_class("lyrics-open");
             }
         });
     }
@@ -412,11 +425,18 @@ pub fn build(app: &Application) -> AppWidgets {
     artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     artist_label.set_max_width_chars(22);
 
-    let text_box = Box::new(Orientation::Vertical, 2);
+    let album_label = Label::new(Some("MPD"));
+    album_label.add_css_class("song-album");
+    album_label.set_halign(Align::Start);
+    album_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    album_label.set_max_width_chars(26);
+
+    let text_box = Box::new(Orientation::Vertical, 1);
     text_box.set_halign(Align::Start);
     text_box.set_hexpand(true);
     text_box.append(&title_label);
     text_box.append(&artist_label);
+    text_box.append(&album_label);
 
     let time_elapsed = Label::new(Some("0:00"));
     time_elapsed.add_css_class("time-label");
@@ -506,15 +526,23 @@ pub fn build(app: &Application) -> AppWidgets {
 
     // Exact DESIGN.md horizontal Media card (02-media.png):
     // 136px cover left + info/queue-btn/wavy-progress/controls right
+    let lyrics_btn = Button::with_label("󰎄");
+    lyrics_btn.set_css_classes(&["queue-circle-btn"]);
+    lyrics_btn.set_can_focus(false);
+    lyrics_btn.set_valign(Align::Start);
+    lyrics_btn.set_size_request(36, 36);
+    lyrics_btn.set_tooltip_text(Some("Lyrics"));
+
     let queue_btn = Button::with_label("\u{f03a}");
     queue_btn.set_css_classes(&["queue-circle-btn"]);
     queue_btn.set_can_focus(false);
     queue_btn.set_valign(Align::Start);
-    queue_btn.set_size_request(40, 40);
+    queue_btn.set_size_request(36, 36);
     queue_btn.set_tooltip_text(Some("Open Queue & Search"));
 
-    let top_meta_row = Box::new(Orientation::Horizontal, 8);
+    let top_meta_row = Box::new(Orientation::Horizontal, 6);
     top_meta_row.append(&text_box);
+    top_meta_row.append(&lyrics_btn);
     top_meta_row.append(&queue_btn);
 
     let right_col = Box::new(Orientation::Vertical, 4);
@@ -657,6 +685,7 @@ pub fn build(app: &Application) -> AppWidgets {
         volume_ring_area,
         title_label,
         artist_label,
+        album_label,
         time_elapsed,
         time_total,
         progress_area,
@@ -668,5 +697,7 @@ pub fn build(app: &Application) -> AppWidgets {
         shuffle_stack,
         repeat_stack,
         queue_btn,
+        lyrics_btn,
+        med_card,
     }
 }

@@ -212,7 +212,13 @@ entry:focus-visible {
 
 #morph_box.expanded.music-card-mode.queue-open {
     min-width: 460px;
-    min-height: 448px;
+    min-height: 492px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.music-card-mode.lyrics-open {
+    min-width: 460px;
+    min-height: 410px;
     border-radius: 36px;
 }
 
@@ -359,6 +365,76 @@ button.iv2-peek-date-btn:hover {
     color: @text_dim;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
     font-size: 13px;
+}
+
+.iv2-med-card .song-album {
+    color: @text_faint;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+}
+
+.iv2-lyrics-panel {
+    padding: 18px;
+}
+
+.iv2-lyrics-badge {
+    background-color: @surface_high;
+    color: @accent_text;
+    border-radius: 10px;
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+button.iv2-lyric-line {
+    background: none;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 12px;
+    padding: 5px 10px;
+    margin: 0px;
+    color: @text_faint;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    transition: color 140ms ease, background-color 140ms ease;
+}
+button.iv2-lyric-line:hover {
+    color: @text_dim;
+    background-color: alpha(@fg_main, 0.05);
+}
+button.iv2-lyric-line.active {
+    color: @accent_text;
+    font-size: 16px;
+    font-weight: 800;
+    background-color: alpha(@accent, 0.12);
+}
+
+button.iv2-queue-now-card {
+    background: none;
+    background-color: @selected;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 20px;
+    padding: 8px 12px;
+    transition: background-color 140ms ease;
+}
+button.iv2-queue-now-card:hover {
+    background-color: alpha(@accent, 0.22);
+}
+
+.iv2-queue-now-wrap {
+    padding: 0px;
+}
+
+.iv2-queue-thumb-frame {
+    border-radius: 12px;
+    min-width: 40px;
+    min-height: 40px;
+    overflow: hidden;
 }
 
 .iv2-med-card .time-label {
@@ -929,7 +1005,8 @@ button.island-drop-badge:hover {
 #main_container.timer-card-mode { min-width: 430px; min-height: 256px; }
 #main_container.weather-card-mode { min-width: 430px; min-height: 346px; }
 #main_container.music-card-mode { min-width: 460px; min-height: 184px; }
-#main_container.music-card-mode.queue-open { min-width: 460px; min-height: 448px; }
+#main_container.music-card-mode.queue-open { min-width: 460px; min-height: 492px; }
+#main_container.music-card-mode.lyrics-open { min-width: 460px; min-height: 410px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
 
 /* --- ROOM TABS --- */
@@ -1084,6 +1161,16 @@ button.iv2-queue-clear-btn {
     min-height: 30px;
     padding: 0px 14px;
     border-radius: 15px;
+}
+
+button.iv2-queue-save-btn {
+    color: @text_dim;
+    min-height: 30px;
+    padding: 0px 12px;
+    border-radius: 15px;
+}
+button.iv2-queue-save-btn:hover {
+    color: @text;
 }
 
 .iv2-queue-swatch {
@@ -1356,13 +1443,13 @@ scrollbar, scrollbar contents, scrollbar slider {
     background-color: @control;
     color: @text;
     border: none;
-    border-radius: 20px;
-    min-width: 40px;
-    min-height: 40px;
+    border-radius: 18px;
+    min-width: 36px;
+    min-height: 36px;
     padding: 0px;
     margin: 0px;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
-    font-size: 15px;
+    font-size: 14px;
     box-shadow: none;
 }
 

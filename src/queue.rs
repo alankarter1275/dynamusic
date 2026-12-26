@@ -1,14 +1,21 @@
-use crate::mpd_client::BackendCommand;
+use crate::island_widgets::SmoothScroll;
+use crate::mpd_client::{self, BackendCommand, MpdEndpoint};
 use crate::search::SearchScope;
+use gtk4::gdk::Texture;
+use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box, Button, Entry, Label, ListBox, ListBoxRow, Orientation, Overlay, ScrolledWindow,
-    SelectionMode, Stack,
+    Align, Box, Button, ContentFit, DrawingArea, Entry, Label, ListBox, ListBoxRow, Orientation,
+    Overlay, Picture, ScrolledWindow, SelectionMode, Stack,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+
+const MAX_CONCURRENT_THUMBS: usize = 2;
 
 const DEFAULT_ROW_HEIGHT: f64 = 42.0;
 
@@ -267,6 +274,202 @@ fn swatch_color_class(seed: &str) -> &'static str {
     }
 }
 
+#[derive(Clone)]
+struct ThumbSlot {
+    file_uri: String,
+    overlay: Overlay,
+    pic: Picture,
+    icon: Label,
+    requested: Rc<Cell<bool>>,
+}
+
+#[derive(Clone)]
+struct ThumbLoader {
+    cfg: Rc<RefCell<Option<(MpdEndpoint, Option<PathBuf>)>>>,
+    queue: Rc<RefCell<VecDeque<(u64, ThumbSlot)>>>,
+    in_flight: Rc<Cell<usize>>,
+    gen: Rc<Cell<u64>>,
+}
+
+impl ThumbLoader {
+    fn new() -> Self {
+        Self {
+            cfg: Rc::new(RefCell::new(None)),
+            queue: Rc::new(RefCell::new(VecDeque::new())),
+            in_flight: Rc::new(Cell::new(0)),
+            gen: Rc::new(Cell::new(0)),
+        }
+    }
+
+    fn set_cfg(&self, ep: MpdEndpoint, music_dir: Option<PathBuf>) {
+        *self.cfg.borrow_mut() = Some((ep, music_dir));
+    }
+
+    fn bump_gen(&self) -> u64 {
+        let next = self.gen.get().wrapping_add(1);
+        self.gen.set(next);
+        self.queue.borrow_mut().clear();
+        next
+    }
+
+    fn enqueue(&self, slot: ThumbSlot) {
+        if slot.file_uri.is_empty() || slot.requested.replace(true) {
+            return;
+        }
+        let g = self.gen.get();
+        self.queue.borrow_mut().push_back((g, slot));
+        self.pump();
+    }
+
+    fn enqueue_pinned(&self, slot: ThumbSlot, pin_gen: u64) {
+        if slot.file_uri.is_empty() {
+            return;
+        }
+        let Some((ep, music_dir)) = self.cfg.borrow().clone() else {
+            return;
+        };
+        let uri = slot.file_uri.clone();
+        let (tx, rx) = async_channel::bounded::<Option<PathBuf>>(1);
+        std::thread::Builder::new()
+            .name("dynamusic-qthumb-pin".to_string())
+            .spawn(move || {
+                let res = mpd_client::load_or_cache_thumb_40(&ep, music_dir.as_deref(), &uri);
+                let _ = tx.send_blocking(res);
+            })
+            .ok();
+        let loader_gen = self.gen.clone();
+        let _ = loader_gen;
+        let current_uri = slot.file_uri.clone();
+        glib::spawn_future_local(async move {
+            if let Ok(Some(path)) = rx.recv().await {
+                let _ = pin_gen;
+                if slot.file_uri != current_uri {
+                    return;
+                }
+                if let Ok(tex) = Texture::from_filename(&path) {
+                    slot.pic.set_paintable(Some(&tex));
+                    slot.pic.set_visible(true);
+                    slot.icon.set_visible(false);
+                }
+            }
+        });
+    }
+
+    fn pump(&self) {
+        while self.in_flight.get() < MAX_CONCURRENT_THUMBS {
+            let next_item = {
+                let mut q = self.queue.borrow_mut();
+                q.pop_front()
+            };
+            let Some((job_gen, slot)) = next_item else {
+                break;
+            };
+            if job_gen != self.gen.get() {
+                continue;
+            }
+            let Some((ep, music_dir)) = self.cfg.borrow().clone() else {
+                break;
+            };
+            self.in_flight.set(self.in_flight.get() + 1);
+            let uri = slot.file_uri.clone();
+            let (tx, rx) = async_channel::bounded::<Option<PathBuf>>(1);
+            let spawn_ok = std::thread::Builder::new()
+                .name("dynamusic-qthumb".to_string())
+                .spawn(move || {
+                    let res = mpd_client::load_or_cache_thumb_40(&ep, music_dir.as_deref(), &uri);
+                    let _ = tx.send_blocking(res);
+                })
+                .is_ok();
+            if !spawn_ok {
+                self.in_flight.set(self.in_flight.get().saturating_sub(1));
+                continue;
+            }
+            let this = self.clone();
+            glib::spawn_future_local(async move {
+                let res = rx.recv().await.ok().flatten();
+                this.in_flight.set(this.in_flight.get().saturating_sub(1));
+                if job_gen == this.gen.get() {
+                    if let Some(path) = res {
+                        if let Ok(tex) = Texture::from_filename(&path) {
+                            slot.pic.set_paintable(Some(&tex));
+                            slot.pic.set_visible(true);
+                            slot.icon.set_visible(false);
+                        }
+                    }
+                }
+                this.pump();
+            });
+        }
+    }
+}
+
+fn build_thumb_widget(seed: &str, fallback_icon: &str, file_uri: &str) -> (Overlay, ThumbSlot) {
+    let overlay = Overlay::new();
+    overlay.set_valign(Align::Center);
+    overlay.set_halign(Align::Center);
+    overlay.set_size_request(40, 40);
+
+    let swatch = Box::new(Orientation::Vertical, 0);
+    swatch.add_css_class("iv2-queue-swatch");
+    swatch.add_css_class(swatch_color_class(seed));
+    swatch.set_size_request(40, 40);
+    swatch.set_valign(Align::Center);
+    let sw_ico = Label::new(Some(fallback_icon));
+    sw_ico.add_css_class("iv2-queue-swatch-ico");
+    sw_ico.set_valign(Align::Center);
+    sw_ico.set_halign(Align::Center);
+    sw_ico.set_vexpand(true);
+    swatch.append(&sw_ico);
+    overlay.set_child(Some(&swatch));
+
+    let pic_frame = Box::new(Orientation::Vertical, 0);
+    pic_frame.add_css_class("iv2-queue-thumb-frame");
+    pic_frame.set_overflow(gtk4::Overflow::Hidden);
+    pic_frame.set_size_request(40, 40);
+    pic_frame.set_halign(Align::Center);
+    pic_frame.set_valign(Align::Center);
+    let pic = Picture::new();
+    pic.set_content_fit(ContentFit::Cover);
+    pic.set_can_shrink(true);
+    pic.set_size_request(40, 40);
+    pic.set_visible(false);
+    pic_frame.append(&pic);
+    overlay.add_overlay(&pic_frame);
+
+    let slot = ThumbSlot {
+        file_uri: file_uri.to_string(),
+        overlay: overlay.clone(),
+        pic,
+        icon: sw_ico,
+        requested: Rc::new(Cell::new(false)),
+    };
+    (overlay, slot)
+}
+
+fn build_eq_bars_widget() -> DrawingArea {
+    let da = DrawingArea::new();
+    da.set_size_request(18, 16);
+    da.set_valign(Align::Center);
+    da.set_margin_start(6);
+    da.set_draw_func(|_, cr, _w, h| {
+        let pal = crate::theme::active_palette();
+        cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
+        cr.set_line_width(3.0);
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        let hf = h as f64;
+        for (i, frac) in [0.55_f64, 0.90, 0.65].iter().enumerate() {
+            let x = 2.5 + (i as f64) * 5.8;
+            let bar_h = (hf - 4.0) * frac;
+            let y1 = hf - 2.0;
+            let y0 = y1 - bar_h;
+            cr.move_to(x, y0);
+            cr.line_to(x, y1);
+            let _ = cr.stroke();
+        }
+    });
+    da
+}
+
 pub struct QueuePanel {
     pub container: Overlay,
     pub scrolled_window: ScrolledWindow,
@@ -282,12 +485,23 @@ pub struct QueuePanel {
     pub save_entry: Entry,
     pub suppress_change: Rc<Cell<bool>>,
     scope_pill: Button,
+    now_playing_box: Box,
+    now_title_lbl: Label,
+    now_artist_lbl: Label,
+    now_dur_lbl: Label,
+    now_thumb_slot: ThumbSlot,
+    now_swatch: Box,
+    now_file_uri: RefCell<String>,
+    now_pin_gen: Cell<u64>,
     clear_row: Box,
     filter_chips_row: Box,
     filter_chip_btns: Vec<(SearchScope, Button)>,
     empty_box: Box,
     empty_title: Label,
     empty_sub: Label,
+    smooth_scroll: SmoothScroll,
+    thumb_loader: ThumbLoader,
+    thumb_slots: Rc<RefCell<Vec<ThumbSlot>>>,
     cmd_tx: async_channel::Sender<BackendCommand>,
     on_search: Rc<RefCell<Option<SearchCallback>>>,
     is_search_view: Rc<Cell<bool>>,
@@ -312,6 +526,8 @@ impl QueuePanel {
         let on_search: Rc<RefCell<Option<SearchCallback>>> = Rc::new(RefCell::new(None));
         let is_search_view = Rc::new(Cell::new(false));
         let row_entries: Rc<RefCell<Vec<RowEntry>>> = Rc::new(RefCell::new(Vec::new()));
+        let thumb_loader = ThumbLoader::new();
+        let thumb_slots: Rc<RefCell<Vec<ThumbSlot>>> = Rc::new(RefCell::new(Vec::new()));
 
         // --- HEADER (13-music-queue-and-search.png) ---
         let header = Box::new(Orientation::Horizontal, 10);
@@ -364,6 +580,63 @@ impl QueuePanel {
         header.append(&btn_back);
         header.append(&search_overlay);
 
+        // Pinned "Now playing" section (13-music-queue-and-search.png)
+        let now_playing_box = Box::new(Orientation::Vertical, 6);
+        now_playing_box.add_css_class("iv2-queue-now-wrap");
+        now_playing_box.set_visible(false);
+
+        let now_cap = Label::new(Some("Now playing"));
+        now_cap.add_css_class("iv2-meta");
+        now_cap.set_halign(Align::Start);
+
+        let now_card_btn = Button::new();
+        now_card_btn.add_css_class("iv2-queue-now-card");
+        now_card_btn.set_can_focus(false);
+        now_card_btn.set_tooltip_text(Some("Back to Player"));
+        {
+            let vs_now = view_stack.clone();
+            now_card_btn.connect_clicked(move |_| {
+                vs_now.set_visible_child_name("player_page");
+            });
+        }
+
+        let now_hbox = Box::new(Orientation::Horizontal, 12);
+        now_hbox.set_valign(Align::Center);
+        let (now_thumb_overlay, now_thumb_slot) = build_thumb_widget("now", "󰝚", "");
+        let now_swatch = now_thumb_overlay
+            .child()
+            .and_then(|c| c.downcast::<Box>().ok())
+            .expect("swatch box");
+
+        let now_meta = Box::new(Orientation::Vertical, 1);
+        now_meta.set_hexpand(true);
+        now_meta.set_valign(Align::Center);
+        let now_title_lbl = Label::new(Some(""));
+        now_title_lbl.add_css_class("queue-title");
+        now_title_lbl.set_halign(Align::Start);
+        now_title_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        let now_artist_lbl = Label::new(Some(""));
+        now_artist_lbl.add_css_class("queue-artist");
+        now_artist_lbl.set_halign(Align::Start);
+        now_artist_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        now_meta.append(&now_title_lbl);
+        now_meta.append(&now_artist_lbl);
+
+        let now_dur_lbl = Label::new(Some(""));
+        now_dur_lbl.add_css_class("queue-duration");
+        now_dur_lbl.set_valign(Align::Center);
+
+        let now_eq = build_eq_bars_widget();
+
+        now_hbox.append(&now_thumb_overlay);
+        now_hbox.append(&now_meta);
+        now_hbox.append(&now_dur_lbl);
+        now_hbox.append(&now_eq);
+        now_card_btn.set_child(Some(&now_hbox));
+
+        now_playing_box.append(&now_cap);
+        now_playing_box.append(&now_card_btn);
+
         // Inline rounded filter chips (Songs, Albums, Artists, Playlists) while searching
         let filter_chips_row = Box::new(Orientation::Horizontal, 6);
         filter_chips_row.set_visible(false);
@@ -382,13 +655,19 @@ impl QueuePanel {
             filter_chip_btns.push((scope, chip));
         }
 
-        // Section bar above Up next rows: "Up next" ... [rmpc] [Clear]
-        let clear_row = Box::new(Orientation::Horizontal, 8);
+        // Section bar above Up next rows: "Up next" ... [rmpc] [Save] [Clear]
+        let clear_row = Box::new(Orientation::Horizontal, 6);
         clear_row.set_valign(Align::Center);
+        clear_row.set_margin_top(4);
         let up_next_lbl = Label::new(Some("Up next"));
         up_next_lbl.add_css_class("iv2-meta");
         up_next_lbl.set_halign(Align::Start);
         up_next_lbl.set_hexpand(true);
+        let btn_save = Button::with_label("Save");
+        btn_save.add_css_class("iv2-chip");
+        btn_save.add_css_class("iv2-queue-save-btn");
+        btn_save.set_can_focus(false);
+        btn_save.set_tooltip_text(Some("Save queue as playlist"));
         let btn_clear = Button::with_label("Clear");
         btn_clear.add_css_class("iv2-chip");
         btn_clear.add_css_class("iv2-queue-clear-btn");
@@ -401,6 +680,7 @@ impl QueuePanel {
         }
         clear_row.append(&up_next_lbl);
         clear_row.append(&btn_rmpc);
+        clear_row.append(&btn_save);
         clear_row.append(&btn_clear);
 
         // Empty state (40-empty-queue.png & 41-empty-search.png)
@@ -496,6 +776,24 @@ impl QueuePanel {
         list_box.set_activate_on_single_click(true);
         list_box.add_css_class("queue-list");
         scrolled_window.set_child(Some(&list_box));
+        if let Some(vp) = scrolled_window
+            .child()
+            .and_then(|c| c.downcast::<gtk4::Viewport>().ok())
+        {
+            vp.set_scroll_to_focus(false);
+        }
+        let smooth_scroll = SmoothScroll::new(&scrolled_window, scrolled_window.vadjustment());
+
+        // Wire lazy thumbnail loading when scrolling through the queue
+        {
+            let tl = thumb_loader.clone();
+            let slots_ref = thumb_slots.clone();
+            let lb_sc = list_box.clone();
+            let sw_sc = scrolled_window.clone();
+            scrolled_window.vadjustment().connect_value_changed(move |_| {
+                schedule_visible_in(&sw_sc, &lb_sc, &slots_ref, &tl);
+            });
+        }
 
         let activate_row = {
             let entries_ref = row_entries.clone();
@@ -655,6 +953,7 @@ impl QueuePanel {
         let bs_changed = body_stack.clone();
         let eb_changed = empty_box.clone();
         let lb_changed = list_box.clone();
+        let np_changed = now_playing_box.clone();
         let fcr_changed = filter_chips_row.clone();
         let suppress_changed = suppress_change.clone();
         let scope_changed = current_scope.clone();
@@ -664,21 +963,15 @@ impl QueuePanel {
                 return;
             }
             let text = entry.text().to_string();
-            if text.starts_with('/') {
-                eb_changed.set_visible(false);
+            bs_changed.set_visible_child_name("queue");
+            if text.is_empty() {
+                let has_rows = lb_changed.first_child().is_some();
+                eb_changed.set_visible(!has_rows && !np_changed.is_visible());
+                bs_changed.set_visible(has_rows);
                 fcr_changed.set_visible(false);
-                bs_changed.set_visible(true);
-                bs_changed.set_visible_child_name("filters");
-            } else {
-                bs_changed.set_visible_child_name("queue");
-                if text.is_empty() {
-                    let has_rows = lb_changed.first_child().is_some();
-                    eb_changed.set_visible(!has_rows);
-                    bs_changed.set_visible(has_rows);
-                }
-                let scope = SearchScope::from_tag(&scope_changed.borrow());
-                emit_search(&on_search_changed, true, scope, text);
             }
+            let scope = SearchScope::from_tag(&scope_changed.borrow());
+            emit_search(&on_search_changed, true, scope, text);
         });
 
         let scope_act = current_scope.clone();
@@ -841,8 +1134,31 @@ impl QueuePanel {
             });
         }
 
+        // Wire Save button to inline Save Playlist form
+        {
+            let bs_s = body_stack.clone();
+            let eb_s = empty_box.clone();
+            let se_s = save_entry.clone();
+            let sc_s = save_count_lbl.clone();
+            let tql = total_queue_len.clone();
+            btn_save.connect_clicked(move |_| {
+                se_s.set_text("");
+                let count = tql.get();
+                sc_s.set_label(&format!(
+                    "Saving {} track{}",
+                    count,
+                    if count == 1 { "" } else { "s" }
+                ));
+                eb_s.set_visible(false);
+                bs_s.set_visible(true);
+                bs_s.set_visible_child_name("save");
+                se_s.grab_focus();
+            });
+        }
+
         main_vbox.append(&header);
         main_vbox.append(&filter_chips_row);
+        main_vbox.append(&now_playing_box);
         main_vbox.append(&clear_row);
         main_vbox.append(&empty_box);
         main_vbox.append(&body_stack);
@@ -863,12 +1179,23 @@ impl QueuePanel {
             save_entry,
             suppress_change,
             scope_pill,
+            now_playing_box,
+            now_title_lbl,
+            now_artist_lbl,
+            now_dur_lbl,
+            now_thumb_slot,
+            now_swatch,
+            now_file_uri: RefCell::new(String::new()),
+            now_pin_gen: Cell::new(0),
             clear_row,
             filter_chips_row,
             filter_chip_btns,
             empty_box,
             empty_title,
             empty_sub,
+            smooth_scroll,
+            thumb_loader,
+            thumb_slots,
             cmd_tx,
             on_search,
             is_search_view,
@@ -878,6 +1205,20 @@ impl QueuePanel {
             last_keys: RefCell::new(Vec::new()),
             row_entries,
         }
+    }
+
+    pub fn set_art_config(&self, ep: MpdEndpoint, music_dir: Option<PathBuf>) {
+        self.thumb_loader.set_cfg(ep, music_dir);
+    }
+
+    pub fn schedule_visible_thumbs(&self) {
+        let sw = self.scrolled_window.clone();
+        let lb = self.list_box.clone();
+        let slots = self.thumb_slots.clone();
+        let tl = self.thumb_loader.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+            schedule_visible_in(&sw, &lb, &slots, &tl);
+        });
     }
 
     pub fn set_on_search(&self, cb: impl Fn(SearchScope, String) + 'static) {
@@ -910,6 +1251,8 @@ impl QueuePanel {
         if !self.is_search_view.get() {
             return;
         }
+        self.thumb_loader.bump_gen();
+        self.thumb_slots.borrow_mut().clear();
         while let Some(child) = self.list_box.first_child() {
             self.list_box.remove(&child);
         }
@@ -920,15 +1263,9 @@ impl QueuePanel {
         self.set_drop_enabled(true);
     }
 
-    pub fn scroll_to_current(&self, first_visible_idx: u32, current_idx: u32) {
-        let row_height = self
-            .list_box
-            .row_at_index(0)
-            .map(|r| r.height() as f64)
-            .filter(|&h| h > 0.0)
-            .unwrap_or(DEFAULT_ROW_HEIGHT);
-        let offset = compute_scroll_offset(row_height, first_visible_idx, current_idx);
-        self.scrolled_window.vadjustment().set_value(offset);
+    pub fn scroll_to_current(&self, _first_visible_idx: u32, _current_idx: u32) {
+        self.smooth_scroll.snap(0.0);
+        self.schedule_visible_thumbs();
     }
 
     pub fn show_save_ui(&self) {
@@ -939,6 +1276,8 @@ impl QueuePanel {
             count,
             if count == 1 { "" } else { "s" }
         ));
+        self.empty_box.set_visible(false);
+        self.body_stack.set_visible(true);
         self.body_stack.set_visible_child_name("save");
         self.save_entry.grab_focus();
     }
@@ -963,8 +1302,48 @@ impl QueuePanel {
         self.set_drop_enabled(!is_search);
 
         let scope_str = self.current_scope.borrow().clone();
-        let next_keys: Vec<RowKey> = tracks.iter().map(RowKey::from_track).collect();
         let curr_idx = *self.current_playback_index.borrow();
+
+        // Update pinned "Now playing" card when showing the live queue.
+        let (now_track, display_tracks): (Option<TrackData>, Vec<TrackData>) = if !is_search {
+            let mut np = None;
+            let mut rest = Vec::with_capacity(tracks.len());
+            for t in tracks {
+                if np.is_none() && t.is_playing {
+                    np = Some(t);
+                } else {
+                    rest.push(t);
+                }
+            }
+            (np, rest)
+        } else {
+            (None, tracks)
+        };
+
+        if let Some(ref np) = now_track {
+            self.now_playing_box.set_visible(true);
+            self.now_title_lbl.set_label(&np.title);
+            self.now_artist_lbl.set_label(&np.artist);
+            self.now_dur_lbl.set_label(&np.duration);
+            if *self.now_file_uri.borrow() != np.file_uri {
+                *self.now_file_uri.borrow_mut() = np.file_uri.clone();
+                let next_pg = self.now_pin_gen.get().wrapping_add(1);
+                self.now_pin_gen.set(next_pg);
+                for cls in ["swatch-peach", "swatch-sky", "swatch-amber", "swatch-lav"] {
+                    self.now_swatch.remove_css_class(cls);
+                }
+                self.now_swatch.add_css_class(swatch_color_class(&np.artist));
+                self.now_thumb_slot.pic.set_visible(false);
+                self.now_thumb_slot.icon.set_visible(true);
+                let mut slot = self.now_thumb_slot.clone();
+                slot.file_uri = np.file_uri.clone();
+                self.thumb_loader.enqueue_pinned(slot, next_pg);
+            }
+        } else {
+            self.now_playing_box.set_visible(false);
+        }
+
+        let next_keys: Vec<RowKey> = display_tracks.iter().map(RowKey::from_track).collect();
 
         let plan = {
             let prev_keys = self.last_keys.borrow();
@@ -975,7 +1354,7 @@ impl QueuePanel {
             UpdatePlan::NoOp => return,
             UpdatePlan::UpdatePlayingOnly => {
                 let entries = self.row_entries.borrow();
-                for (entry, track) in entries.iter().zip(tracks.iter()) {
+                for (entry, track) in entries.iter().zip(display_tracks.iter()) {
                     if track.is_playing {
                         entry.row.add_css_class("playing-row");
                         entry.pill.add_css_class("active");
@@ -999,16 +1378,19 @@ impl QueuePanel {
         let current_scroll = adj.value();
         let prev_was_search = self.last_is_search.get();
 
+        self.thumb_loader.bump_gen();
+        self.thumb_slots.borrow_mut().clear();
         while let Some(child) = self.list_box.first_child() {
             self.list_box.remove(&child);
         }
         self.row_entries.borrow_mut().clear();
 
-        let is_empty = tracks.is_empty();
+        let is_empty_list = display_tracks.is_empty();
+        let has_anything = !is_empty_list || now_track.is_some();
         self.filter_chips_row.set_visible(is_search);
-        self.clear_row.set_visible(!is_search && !is_empty);
-        self.empty_box.set_visible(is_empty);
-        self.body_stack.set_visible(!is_empty || self.search_bar.text().starts_with('/'));
+        self.clear_row.set_visible(!is_search && !is_empty_list);
+        self.empty_box.set_visible(!has_anything);
+        self.body_stack.set_visible(!is_empty_list);
         if is_search {
             for (sc, btn) in &self.filter_chip_btns {
                 if sc.as_tag() == scope_str {
@@ -1018,7 +1400,7 @@ impl QueuePanel {
                 }
             }
         }
-        if is_empty {
+        if !has_anything {
             if is_search {
                 self.empty_title.set_label("No results");
                 self.empty_sub.set_label("Try a different word");
@@ -1028,7 +1410,7 @@ impl QueuePanel {
             }
         }
 
-        for track in tracks {
+        for track in display_tracks {
             self.add_row(track, is_search, curr_idx, &scope_str);
         }
 
@@ -1041,6 +1423,7 @@ impl QueuePanel {
                 adj_clone.set_value(current_scroll);
             });
         }
+        self.schedule_visible_thumbs();
     }
 
     fn add_row(&self, track: TrackData, is_search: bool, current_playing_idx: u32, scope: &str) {
@@ -1073,24 +1456,23 @@ impl QueuePanel {
         hbox.set_margin_top(6);
         hbox.set_margin_bottom(6);
 
-        // Rounded pastel album-art square swatch (13-music-queue-and-search.png)
-        let swatch = Box::new(Orientation::Vertical, 0);
-        swatch.add_css_class("iv2-queue-swatch");
-        swatch.add_css_class(swatch_color_class(&track.artist));
-        swatch.set_size_request(40, 40);
-        swatch.set_valign(Align::Center);
-        let sw_ico = Label::new(Some(if is_album_scope {
+        // Rounded 40x40 album-art thumbnail with pastel swatch fallback (13-music-queue-and-search.png)
+        let fallback_ico = if is_album_scope {
             "󰀥"
         } else if is_playlist_scope {
             "󰲸"
         } else {
             "󰝚"
-        }));
-        sw_ico.add_css_class("iv2-queue-swatch-ico");
-        sw_ico.set_valign(Align::Center);
-        sw_ico.set_halign(Align::Center);
-        sw_ico.set_vexpand(true);
-        swatch.append(&sw_ico);
+        };
+        let uri_for_thumb = if is_playlist_scope {
+            ""
+        } else {
+            track.file_uri.as_str()
+        };
+        let (swatch, thumb_slot) = build_thumb_widget(&track.artist, fallback_ico, uri_for_thumb);
+        if !uri_for_thumb.is_empty() {
+            self.thumb_slots.borrow_mut().push(thumb_slot);
+        }
 
         let pill = Box::new(Orientation::Vertical, 0);
         pill.set_size_request(3, 18);
@@ -1284,6 +1666,35 @@ impl QueuePanel {
             action,
         });
         self.list_box.append(&row);
+    }
+}
+
+fn schedule_visible_in(
+    sw: &ScrolledWindow,
+    list_box: &ListBox,
+    slots: &RefCell<Vec<ThumbSlot>>,
+    loader: &ThumbLoader,
+) {
+    let adj = sw.vadjustment();
+    let view_top = (adj.value() - 120.0).max(0.0);
+    let page = adj.page_size().max(320.0);
+    let view_bot = adj.value() + page + 160.0;
+    let borrowed = slots.borrow();
+    for (idx, slot) in borrowed.iter().enumerate() {
+        if slot.requested.get() || slot.file_uri.is_empty() {
+            continue;
+        }
+        let in_view = match slot.overlay.compute_bounds(list_box) {
+            Some(b) if b.height() > 0.0 => {
+                let top = b.y() as f64;
+                let bot = top + b.height() as f64;
+                bot >= view_top && top <= view_bot
+            }
+            _ => idx < 12,
+        };
+        if in_view {
+            loader.enqueue(slot.clone());
+        }
     }
 }
 

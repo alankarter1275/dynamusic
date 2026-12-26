@@ -22,8 +22,6 @@ const IDLE_RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const ART_DEBOUNCE: Duration = Duration::from_millis(150);
 const ART_SIZE: i32 = 180;
 const MAX_ART_BYTES: usize = 16 * 1024 * 1024;
-const QUEUE_WINDOW_BEFORE: u32 = 3;
-const QUEUE_WINDOW_AFTER: u32 = 27;
 const COVER_CACHE_DIR_NAME: &str = "dynamusic-covers";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -93,6 +91,7 @@ pub struct MpdSnapshot {
     pub file: String,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub queue_window: Vec<TrackData>,
     pub curr_idx: u32,
     pub total_queue_len: usize,
@@ -905,6 +904,7 @@ pub fn fetch_snapshot(
     let mut file = String::new();
     let mut title = String::new();
     let mut artist = String::new();
+    let mut album = String::new();
     let mut curr_idx = status.song.map(|p| p.pos).unwrap_or(0);
 
     if let Ok(Some(song)) = client.currentsong() {
@@ -915,16 +915,15 @@ pub fn fetch_snapshot(
             .artist
             .clone()
             .unwrap_or_else(|| "Unknown Artist".to_string());
+        album = find_tag(&song.tags, "Album").unwrap_or_default();
         curr_idx = song.place.map(|p| p.pos).unwrap_or(curr_idx);
     }
 
     let total_queue_len = status.queue_len as usize;
     let mut queue_window = Vec::new();
     if status.queue_len > 0 {
-        let start = curr_idx.saturating_sub(QUEUE_WINDOW_BEFORE);
-        let end = curr_idx
-            .saturating_add(QUEUE_WINDOW_AFTER)
-            .min(status.queue_len);
+        let start = 0u32;
+        let end = status.queue_len.min(1000);
         if start < end {
             if let Ok(songs) = client.songs(start..end) {
                 for (offset, s) in songs.into_iter().enumerate() {
@@ -963,6 +962,7 @@ pub fn fetch_snapshot(
         file,
         title,
         artist,
+        album,
         queue_window,
         curr_idx,
         total_queue_len,
@@ -1032,6 +1032,10 @@ fn cover_cache_path(music_dir: Option<&Path>, file_path: &str) -> PathBuf {
 }
 
 fn decode_and_scale_art(bytes: &[u8]) -> Option<Pixbuf> {
+    decode_and_scale_art_to(bytes, ART_SIZE)
+}
+
+fn decode_and_scale_art_to(bytes: &[u8], target: i32) -> Option<Pixbuf> {
     let loader = PixbufLoader::new();
     if loader.write(bytes).is_err() {
         let _ = loader.close();
@@ -1054,10 +1058,10 @@ fn decode_and_scale_art(bytes: &[u8]) -> Option<Pixbuf> {
     } else {
         pixbuf
     };
-    if side == ART_SIZE {
+    if side == target {
         Some(square)
     } else {
-        square.scale_simple(ART_SIZE, ART_SIZE, InterpType::Bilinear)
+        square.scale_simple(target, target, InterpType::Bilinear)
     }
 }
 
@@ -1082,6 +1086,52 @@ fn write_cover_cache(cover_path: &Path, pixbuf: &Pixbuf, gen: usize) {
         }
     } else {
         let _ = fs::remove_file(&tmp_path);
+    }
+}
+
+fn thumb_cache_path(file_path: &str) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    file_path.hash(&mut hasher);
+    let base = std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join(".cache/dynamusic/thumbs"))
+        .unwrap_or_else(|_| PathBuf::from("/tmp/dynamusic-thumbs"));
+    base.join(format!("{:016x}.png", hasher.finish()))
+}
+
+/// Fetches and caches a tiny 40x40 PNG thumbnail for Queue rows so scrolling
+/// stays instant and light even on a 676-song library on HDD.
+pub fn load_or_cache_thumb_40(
+    ep: &MpdEndpoint,
+    music_dir: Option<&Path>,
+    file_path: &str,
+) -> Option<PathBuf> {
+    if file_path.is_empty() {
+        return None;
+    }
+    let cache = thumb_cache_path(file_path);
+    if cache.is_file() {
+        return Some(cache);
+    }
+    // Reuse cached 180x180 cover if available, otherwise fetch via MPD albumart/readpicture.
+    let cover_cached = cover_cache_path(music_dir, file_path);
+    let tiny = if cover_cached.is_file() {
+        fs::read(&cover_cached)
+            .ok()
+            .and_then(|bytes| decode_and_scale_art_to(&bytes, 40))
+    } else {
+        None
+    }
+    .or_else(|| {
+        let raw = fetch_album_art_bytes(ep, file_path)?;
+        decode_and_scale_art_to(&raw, 40)
+    })?;
+    if let Some(parent) = cache.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if tiny.savev(&cache, "png", &[]).is_ok() {
+        Some(cache)
+    } else {
+        None
     }
 }
 

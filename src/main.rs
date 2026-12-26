@@ -14,6 +14,8 @@ mod island_pill;
 mod island_widgets;
 mod launcher_backend;
 mod launcher_view;
+mod lyrics;
+mod lyrics_view;
 mod mpd_client;
 #[allow(dead_code)]
 mod notifications;
@@ -28,7 +30,6 @@ mod theme;
 mod theme_picker;
 mod toast;
 mod ui;
-mod visualizer;
 
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib::{self, Propagation};
@@ -44,13 +45,12 @@ use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use ui::AppWidgets;
 
 const ICON_PLAY: &str = "";
 const ICON_PAUSE: &str = "";
-const RESTING_DOT_PX: f64 = 3.5;
 
 fn run_cli_and_exit_if_args() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -327,6 +327,7 @@ struct RuntimeCtx {
     state: Rc<AppState>,
     win_ctrl: Rc<WindowController>,
     q_panel: Rc<QueuePanel>,
+    lyrics_panel: Rc<lyrics_view::LyricsPanel>,
     drop_tray: Rc<drop_tray::DropTrayPanel>,
     action_center: Rc<action_center::ActionCenterPanel>,
     launcher_panel: launcher_view::LauncherPanel,
@@ -1004,6 +1005,18 @@ fn update_track_metadata(ctx: &RuntimeCtx, snap: &MpdSnapshot, first: bool) {
             ctx.widgets.paused_title.set_label(&snap.title);
             ctx.widgets.title_label.set_label(&snap.title);
             ctx.widgets.artist_label.set_label(&snap.artist);
+            let album_text = if snap.album.trim().is_empty() {
+                "MPD".to_string()
+            } else {
+                format!("{} · MPD", snap.album.trim())
+            };
+            ctx.widgets.album_label.set_label(&album_text);
+
+            if ctx.widgets.view_stack.visible_child_name().as_deref() == Some("lyrics_page") {
+                let audio_path = ctx.music_dir.as_ref().map(|d| d.join(&snap.file));
+                ctx.lyrics_panel
+                    .load_for_track(audio_path, &snap.artist, &snap.title, snap.duration);
+            }
 
             let gen = ctx
                 .track_generation
@@ -1030,6 +1043,7 @@ fn update_track_metadata(ctx: &RuntimeCtx, snap: &MpdSnapshot, first: bool) {
         ctx.widgets.paused_title.set_label("Not Playing");
         ctx.widgets.title_label.set_label("No Music Playing");
         ctx.widgets.artist_label.set_label("Queue Empty");
+        ctx.widgets.album_label.set_label("MPD");
         ctx.player.set_album_art(None);
     }
 }
@@ -1201,8 +1215,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         async_channel::bounded::<(IpcCommand, std::sync::mpsc::SyncSender<IpcResponse>)>(16);
     let (sig_tx, sig_rx) = async_channel::bounded::<IpcCommand>(8);
 
-    let bar_targets = Arc::new(Mutex::new(vec![RESTING_DOT_PX; num_bars]));
-    let is_vis_active = Arc::new(AtomicBool::new(true));
     let is_mpd_playing = Arc::new(AtomicBool::new(false));
     let track_generation = Arc::new(AtomicUsize::new(0));
     let search_gen = Arc::new(AtomicUsize::new(0));
@@ -1210,9 +1222,18 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     let latest_snap: Rc<RefCell<Option<MpdSnapshot>>> = Rc::new(RefCell::new(None));
 
     let q_panel = Rc::new(QueuePanel::new(widgets.view_stack.clone(), cmd_tx.clone()));
+    q_panel.set_art_config(ep.clone(), music_dir.clone());
     widgets
         .view_stack
         .add_named(&q_panel.container, Some("queue_page"));
+
+    let lyrics_panel = Rc::new(lyrics_view::LyricsPanel::new(
+        widgets.view_stack.clone(),
+        cmd_tx.clone(),
+    ));
+    widgets
+        .view_stack
+        .add_named(&lyrics_panel.container, Some("lyrics_page"));
 
     let win_ctrl = Rc::new(WindowController::new(
         state.clone(),
@@ -1614,7 +1635,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .room_stack
         .add_named(&launcher_panel.container, Some(Room::Launcher.as_name()));
 
-    let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone(), bar_targets.clone());
+    let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone());
+    {
+        let lp = lyrics_panel.clone();
+        let vs = widgets.view_stack.clone();
+        player.set_on_elapsed(move |elapsed| {
+            if vs.visible_child_name().as_deref() == Some("lyrics_page") {
+                lp.update_elapsed(elapsed);
+            }
+        });
+    }
 
     let polkit_panel = {
         let wc_pk = win_ctrl.clone();
@@ -1710,6 +1740,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         state: state.clone(),
         win_ctrl: win_ctrl.clone(),
         q_panel: q_panel.clone(),
+        lyrics_panel: lyrics_panel.clone(),
         drop_tray: drop_tray.clone(),
         action_center: action_center.clone(),
         launcher_panel: launcher_panel.clone(),
@@ -1733,7 +1764,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         track_generation: track_generation.clone(),
         pill_anim_gen: pill_anim_gen.clone(),
         ep: ep.clone(),
-        music_dir,
+        music_dir: music_dir.clone(),
         event_tx: event_tx.clone(),
     };
 
@@ -1793,11 +1824,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         coffee_for_shutdown.borrow_mut().stop();
     });
 
-    // Update visualizer activity, tick wake, and queue cleanup on window transitions.
+    // Update tick wake and queue cleanup on window transitions.
     {
         let wc = win_ctrl.clone();
         let st = state.clone();
-        let vis_active = is_vis_active.clone();
         let pl = player.clone();
         let qp = q_panel.clone();
         let snap_ref = latest_snap.clone();
@@ -1821,11 +1851,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             mw.playing_view.remove_css_class("collapse-prep");
             mw.paused_view.remove_css_class("collapse-prep");
 
-            let visible = wc.is_visible();
+            let _visible = wc.is_visible();
             let expanded = wc.is_expanded();
             let animating = st.transition.borrow().is_animating;
             let active_room = wc.active_room();
-            vis_active.store(visible && !expanded, Ordering::Relaxed);
             pl.wake_tick();
 
             sync_room_tabs_and_badge(
@@ -2001,7 +2030,23 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
     }
 
-    // Queue / Player navigation buttons.
+    // Queue / Lyrics / Player navigation buttons.
+    {
+        let vs = widgets.view_stack.clone();
+        let lp = lyrics_panel.clone();
+        let snap_ref = latest_snap.clone();
+        let mdir = music_dir.clone();
+        widgets.lyrics_btn.connect_clicked(move |_| {
+            if let Some(snap) = snap_ref.borrow().as_ref() {
+                let audio_path = mdir.as_ref().map(|d| d.join(&snap.file));
+                lp.load_for_track(audio_path, &snap.artist, &snap.title, snap.duration);
+                lp.update_elapsed(snap.elapsed);
+            } else {
+                lp.load_for_track(None, "", "", 0.0);
+            }
+            vs.set_visible_child_name("lyrics_page");
+        });
+    }
     {
         let vs = widgets.view_stack.clone();
         let qp = q_panel.clone();
@@ -2012,6 +2057,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
             vs.set_visible_child_name("queue_page");
             scroll_queue_to_current(&qp, &snap_ref);
+            qp.schedule_visible_thumbs();
         });
     }
     {
@@ -2443,8 +2489,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             {
                 w.view_stack.set_visible_child_name("queue_page");
                 qp.search_bar.grab_focus();
-                qp.search_bar.set_text("/");
-                qp.search_bar.set_position(-1);
+                qp.search_bar.set_text("");
                 return Propagation::Stop;
             }
 
@@ -2728,12 +2773,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         }
     }
     search::start_search_worker(ep, search_rx, search_gen, search_res_tx);
-    visualizer::spawn_audio_thread(
-        cfg.visualizer.clone(),
-        is_vis_active,
-        is_mpd_playing,
-        bar_targets,
-    );
     ipc::start_socket_server(listener, ipc_tx);
     ipc::start_signal_watcher(sig_tx);
 
