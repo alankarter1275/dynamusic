@@ -41,11 +41,6 @@ pub struct LyricsPanel {
     back_to_line_btn: Button,
     play_btn: Button,
     prog_area: DrawingArea,
-    elapsed_lbl: Label,
-    total_lbl: Label,
-    synced_btn: Button,
-    plain_btn: Button,
-    source_lbl: Label,
     tint_provider: CssProvider,
 
     smooth_scroll: SmoothScroll,
@@ -248,12 +243,10 @@ impl LyricsPanel {
         body_stack.set_visible_child_name("empty");
 
         // ------------------------------------------------------------------
-        // Bottom transport: rounded Play/Pause + wavy progress + Synced|Plain
+        // Bottom transport: rounded Play/Pause + black pill wavy progress bar
+        // (clean Pixel Player layout, no timestamps / no Synced|Plain row)
         // ------------------------------------------------------------------
-        let bottom = GtkBox::new(Orientation::Vertical, 10);
-        bottom.set_margin_top(2);
-
-        let transport_row = GtkBox::new(Orientation::Horizontal, 12);
+        let transport_row = GtkBox::new(Orientation::Horizontal, 10);
         transport_row.set_valign(Align::Center);
 
         let play_btn = Button::with_label("");
@@ -268,13 +261,15 @@ impl LyricsPanel {
             });
         }
 
-        let prog_col = GtkBox::new(Orientation::Vertical, 2);
-        prog_col.set_hexpand(true);
-        prog_col.set_valign(Align::Center);
+        let prog_pill = GtkBox::new(Orientation::Horizontal, 0);
+        prog_pill.add_css_class("iv2-lyrics-prog-pill");
+        prog_pill.set_hexpand(true);
+        prog_pill.set_valign(Align::Center);
 
         let prog_area = DrawingArea::new();
-        prog_area.set_content_height(18);
+        prog_area.set_content_height(24);
         prog_area.set_hexpand(true);
+        prog_area.set_valign(Align::Center);
         {
             let el_r = last_elapsed.clone();
             let tot_r = total_secs.clone();
@@ -284,33 +279,33 @@ impl LyricsPanel {
             prog_area.set_draw_func(move |_, cr, w, h| {
                 let wf = w as f64;
                 let cy = h as f64 / 2.0;
-                let pad = 3.0;
+                let pad = 6.0;
                 let draw_w = (wf - pad * 2.0).max(1.0);
                 let tot = tot_r.get().max(0.1);
                 let frac = (el_r.get() / tot).clamp(0.0, 1.0);
                 let end_x = pad + draw_w * frac;
                 let (r, g, b) = tint_r.get();
 
-                // Flat remainder track
-                if end_x + 5.0 < wf - pad {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
-                    cr.set_line_width(3.2);
+                // Thin remainder track
+                if end_x + 6.0 < wf - pad {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
+                    cr.set_line_width(2.5);
                     cr.set_line_cap(gtk4::cairo::LineCap::Round);
-                    cr.move_to(end_x + 5.0, cy);
+                    cr.move_to(end_x + 6.0, cy);
                     cr.line_to(wf - pad, cy);
                     let _ = cr.stroke();
                 }
-                // Wavy played portion in light cover tint
+                // Gentle wavy played portion (same calm speed as Music card)
                 if end_x > pad + 1.0 {
-                    let amp = if pl_r.get() { 3.0 } else { 0.0 };
+                    let amp = if pl_r.get() { 3.2 } else { 0.0 };
                     let ph = ph_r.get();
                     cr.new_path();
                     cr.move_to(pad, cy);
                     let mut x = pad;
                     while x <= end_x {
                         let wx = x - pad;
-                        let fade = (wx / 8.0).min(1.0) * ((end_x - x) / 10.0).clamp(0.0, 1.0);
-                        let y = cy + amp * fade * (wx * 0.24 - ph * 3.5).sin();
+                        let fade = (wx / 10.0).min(1.0) * ((end_x - x) / 12.0).clamp(0.0, 1.0);
+                        let y = cy + amp * fade * (wx * 0.22 + ph).sin();
                         cr.line_to(x, y);
                         x += 2.0;
                     }
@@ -329,8 +324,8 @@ impl LyricsPanel {
             click.connect_pressed(move |g, _, x, _| {
                 if let Some(w) = g.widget() {
                     let wf = w.width() as f64;
-                    if wf > 6.0 && tot_r.get() > 0.0 {
-                        let frac = ((x - 3.0) / (wf - 6.0)).clamp(0.0, 1.0);
+                    if wf > 12.0 && tot_r.get() > 0.0 {
+                        let frac = ((x - 6.0) / (wf - 12.0)).clamp(0.0, 1.0);
                         let _ = tx.try_send(BackendCommand::Seek(frac * tot_r.get()));
                     }
                 }
@@ -338,53 +333,13 @@ impl LyricsPanel {
             prog_area.add_controller(click);
         }
 
-        let times_row = GtkBox::new(Orientation::Horizontal, 0);
-        let elapsed_lbl = Label::new(Some("0:00"));
-        elapsed_lbl.add_css_class("iv2-lyrics-time");
-        elapsed_lbl.set_halign(Align::Start);
-        elapsed_lbl.set_hexpand(true);
-        let total_lbl = Label::new(Some("0:00"));
-        total_lbl.add_css_class("iv2-lyrics-time");
-        total_lbl.set_halign(Align::End);
-        times_row.append(&elapsed_lbl);
-        times_row.append(&total_lbl);
-
-        prog_col.append(&prog_area);
-        prog_col.append(&times_row);
+        prog_pill.append(&prog_area);
         transport_row.append(&play_btn);
-        transport_row.append(&prog_col);
-
-        // Segmented Synced | Plain pill switch + source label
-        let foot_row = GtkBox::new(Orientation::Horizontal, 8);
-        foot_row.set_valign(Align::Center);
-        let seg = GtkBox::new(Orientation::Horizontal, 2);
-        seg.add_css_class("iv2-lyrics-seg");
-        let synced_btn = Button::with_label("Synced");
-        synced_btn.add_css_class("iv2-lyrics-seg-btn");
-        synced_btn.add_css_class("active");
-        synced_btn.set_can_focus(false);
-        let plain_btn = Button::with_label("Plain");
-        plain_btn.add_css_class("iv2-lyrics-seg-btn");
-        plain_btn.set_can_focus(false);
-        seg.append(&synced_btn);
-        seg.append(&plain_btn);
-
-        let foot_spacer = GtkBox::new(Orientation::Horizontal, 0);
-        foot_spacer.set_hexpand(true);
-        let source_lbl = Label::new(Some(""));
-        source_lbl.add_css_class("iv2-lyrics-source");
-        source_lbl.set_visible(false);
-
-        foot_row.append(&seg);
-        foot_row.append(&foot_spacer);
-        foot_row.append(&source_lbl);
-
-        bottom.append(&transport_row);
-        bottom.append(&foot_row);
+        transport_row.append(&prog_pill);
 
         container.append(&hdr);
         container.append(&body_stack);
-        container.append(&bottom);
+        container.append(&transport_row);
 
         let panel = Self {
             container,
@@ -398,11 +353,6 @@ impl LyricsPanel {
             back_to_line_btn,
             play_btn,
             prog_area,
-            elapsed_lbl,
-            total_lbl,
-            synced_btn,
-            plain_btn,
-            source_lbl,
             tint_provider,
             smooth_scroll,
             lines: Rc::new(RefCell::new(Vec::new())),
@@ -448,28 +398,6 @@ impl LyricsPanel {
         }
         {
             let p = panel.clone();
-            panel.synced_btn.connect_clicked(move |_| {
-                if !p.has_synced.get() {
-                    return;
-                }
-                p.plain_mode.set(false);
-                p.auto_follow.set(true);
-                p.back_to_line_btn.set_visible(false);
-                p.update_seg_ui();
-                p.rebuild_lines();
-            });
-        }
-        {
-            let p = panel.clone();
-            panel.plain_btn.connect_clicked(move |_| {
-                p.plain_mode.set(true);
-                p.back_to_line_btn.set_visible(false);
-                p.update_seg_ui();
-                p.rebuild_lines();
-            });
-        }
-        {
-            let p = panel.clone();
             retry_btn.connect_clicked(move |_| {
                 p.loaded_key.borrow_mut().clear();
                 let (path, artist, title, dur) = p.last_req.borrow().clone();
@@ -509,7 +437,6 @@ impl LyricsPanel {
         duration_secs: f64,
     ) {
         self.total_secs.set(duration_secs);
-        self.total_lbl.set_label(&fmt_mm_ss(duration_secs));
         *self.last_req.borrow_mut() = (
             audio_path.clone(),
             artist.to_string(),
@@ -531,7 +458,6 @@ impl LyricsPanel {
         self.title_lbl
             .set_label(if title.is_empty() { "Lyrics" } else { title });
         self.artist_lbl.set_label(artist);
-        self.source_lbl.set_visible(false);
         self.auto_follow.set(true);
         self.back_to_line_btn.set_visible(false);
         self.clear_lines();
@@ -570,7 +496,6 @@ impl LyricsPanel {
 
     pub fn update_elapsed(&self, elapsed_secs: f64) {
         self.last_elapsed.set(elapsed_secs);
-        self.elapsed_lbl.set_label(&fmt_mm_ss(elapsed_secs));
         self.prog_area.queue_draw();
 
         if self.plain_mode.get() || !self.has_synced.get() {
@@ -612,10 +537,6 @@ impl LyricsPanel {
                 background-color: rgb({lr},{lg},{lb}); \
                 color: #141210; \
             }} \
-            button.iv2-lyrics-seg-btn.active {{ \
-                background-color: rgb({lr},{lg},{lb}); \
-                color: #141210; \
-            }} \
             button.iv2-lyrics-back-pill {{ \
                 background-color: rgb({lr},{lg},{lb}); \
                 color: #141210; \
@@ -624,18 +545,6 @@ impl LyricsPanel {
         self.tint_provider.load_from_data(&css);
         self.eq_area.queue_draw();
         self.prog_area.queue_draw();
-    }
-
-    fn update_seg_ui(&self) {
-        let plain = self.plain_mode.get();
-        if plain {
-            self.synced_btn.remove_css_class("active");
-            self.plain_btn.add_css_class("active");
-        } else {
-            self.synced_btn.add_css_class("active");
-            self.plain_btn.remove_css_class("active");
-        }
-        self.synced_btn.set_sensitive(self.has_synced.get());
     }
 
     fn clear_lines(&self) {
@@ -651,9 +560,6 @@ impl LyricsPanel {
     fn populate(&self, data: LyricsData) {
         self.has_synced.set(data.synced);
         self.plain_mode.set(!data.synced);
-        self.source_lbl.set_label(data.source);
-        self.source_lbl.set_visible(true);
-        self.update_seg_ui();
         *self.lines.borrow_mut() = data.lines;
         self.rebuild_lines();
         self.body_stack.set_visible_child_name("lines");

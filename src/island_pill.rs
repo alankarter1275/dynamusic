@@ -483,7 +483,7 @@ impl IslandPill {
         // Slot: Recording (red dot + smoothly revealed "Recording 00:42" / crimson hover)
         let (rec_root, rec_rev) = make_slot("is-rec");
         let rec_dot_wrap = GtkBox::new(Orientation::Horizontal, 0);
-        rec_dot_wrap.set_size_request(28, 30);
+        rec_dot_wrap.set_size_request(34, 34);
         rec_dot_wrap.set_halign(Align::Center);
         rec_dot_wrap.set_valign(Align::Center);
         let rec_dot = GtkBox::new(Orientation::Horizontal, 0);
@@ -513,7 +513,7 @@ impl IslandPill {
         let (timer_root, timer_rev) = make_slot("is-timer");
         let timer_ico = Label::new(Some("󰔛"));
         timer_ico.add_css_class("island-act-ico-timer");
-        timer_ico.set_size_request(28, 30);
+        timer_ico.set_size_request(34, 34);
         timer_ico.set_halign(Align::Center);
         timer_ico.set_valign(Align::Center);
         let timer_rev_inner = GtkBox::new(Orientation::Horizontal, 6);
@@ -556,25 +556,25 @@ impl IslandPill {
         done_root.append(&done_rev);
         let slot_done = ActivitySlot { root: done_root, revealer: done_rev };
 
-        // Slot: Drop Tray (compact fanned mini-sheets + smoothly revealed count inside a pill!)
+        // Slot: Drop Tray (compact fanned mini-sheets + smoothly revealed count inside a sleek pill)
         let (tray_root, tray_rev) = make_slot("is-tray");
         let stack_ico = DrawingArea::new();
-        stack_ico.set_content_width(28);
-        stack_ico.set_content_height(18);
+        stack_ico.set_content_width(24);
+        stack_ico.set_content_height(16);
         stack_ico.set_valign(Align::Center);
         stack_ico.set_halign(Align::Center);
         stack_ico.set_draw_func(|_, cr, _, _| {
             let sheets: [(f64, (f64, f64, f64)); 3] = [
-                (1.0, (1.0, 0.835, 0.604)),   // #FFD59A amber
-                (8.5, (0.659, 0.796, 0.886)), // #A8CBE2 sky
-                (16.0, (1.0, 0.706, 0.671)),  // #FFB4AB pink
+                (0.5, (1.0, 0.835, 0.604)),   // #FFD59A amber
+                (7.0, (0.659, 0.796, 0.886)), // #A8CBE2 sky
+                (13.5, (1.0, 0.706, 0.671)),  // #FFB4AB pink
             ];
             for (x, (r, g, b)) in sheets {
-                draw_round_rect(cr, x, 1.5, 11.0, 15.0, 2.5);
+                draw_round_rect(cr, x, 1.0, 10.0, 14.0, 2.2);
                 cr.set_source_rgb(r, g, b);
                 let _ = cr.fill_preserve();
                 cr.set_source_rgb(0.043, 0.063, 0.055);
-                cr.set_line_width(1.2);
+                cr.set_line_width(1.1);
                 let _ = cr.stroke();
             }
         });

@@ -377,8 +377,8 @@ button.iv2-peek-date-btn:hover {
 }
 
 .iv2-lyrics-capsule {
-    border-radius: 22px;
-    padding: 5px 14px 5px 6px;
+    border-radius: 30px;
+    padding: 5px 16px 5px 6px;
     min-height: 44px;
 }
 
@@ -518,41 +518,11 @@ button.iv2-lyrics-play {
     padding: 0px;
 }
 
-.iv2-lyrics-time {
-    color: @text_dim;
-    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 11px;
-}
-
-.iv2-lyrics-seg {
-    background-color: alpha(@island, 0.65);
-    border-radius: 18px;
-    padding: 3px;
-}
-button.iv2-lyrics-seg-btn {
-    background-image: none;
-    background-color: transparent;
-    color: @text_dim;
-    border: none;
-    box-shadow: none;
-    border-radius: 15px;
-    min-height: 28px;
+.iv2-lyrics-prog-pill {
+    background-color: rgba(11, 16, 14, 0.88);
+    border-radius: 22px;
+    min-height: 44px;
     padding: 0px 14px;
-    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 12px;
-    font-weight: 700;
-}
-button.iv2-lyrics-seg-btn.active {
-    color: #1A1412;
-}
-button.iv2-lyrics-seg-btn:disabled {
-    opacity: 0.38;
-}
-
-.iv2-lyrics-source {
-    color: @text_faint;
-    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 12px;
 }
 
 button.iv2-queue-now-card {
@@ -720,26 +690,27 @@ button.island-ws-dot.urgent {
     color: @accent_text;
 }
 
-/* Persistent smooth-expanding Live Activity pill slots */
+/* Sleek 34px-tall Live Activity pill slots (even 5px gap inside 44px bar!) */
 .island-act-slot {
-    min-height: 36px;
-    min-width: 36px;
-    border-radius: 18px;
-    padding: 3px;
+    min-height: 34px;
+    min-width: 34px;
+    border-radius: 17px;
+    padding: 0px;
     background-color: @surface;
     transition: background-color 140ms ease;
 }
 .island-act-slot.is-music {
     background-color: @surface;
+    padding: 0px 2px;
 }
 .island-act-slot.is-music.expanded {
-    padding: 3px 12px 3px 3px;
+    padding: 0px 12px 0px 2px;
 }
 .island-act-slot.is-rec {
     background-color: #36201D;
 }
 .island-act-slot.is-rec.expanded {
-    padding: 3px 12px 3px 6px;
+    padding: 0px 12px 0px 2px;
 }
 .island-act-slot.is-rec-hover {
     background-color: @danger_bg;
@@ -748,20 +719,21 @@ button.island-ws-dot.urgent {
     background-color: @surface_high;
 }
 .island-act-slot.is-timer.expanded {
-    padding: 3px 12px 3px 6px;
+    padding: 0px 12px 0px 2px;
 }
 .island-act-slot.is-done {
     background-color: @accent;
 }
 .island-act-slot.is-done.expanded {
-    padding: 3px 6px 3px 8px;
+    padding: 0px 6px 0px 8px;
 }
 .island-act-slot.is-tray {
+    min-width: 0px;
     background-color: @selected;
-    padding: 3px 8px;
+    padding: 0px 7px;
 }
 .island-act-slot.is-tray.expanded {
-    padding: 3px 10px 3px 8px;
+    padding: 0px 10px 0px 7px;
 }
 
 .island-act-inner-music {
