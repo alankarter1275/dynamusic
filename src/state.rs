@@ -431,29 +431,38 @@ impl WindowController {
             return;
         }
 
-        // Re-anchor in place without unmapping the Wayland surface (prevents open blink/stall).
-        apply_anchors(&self.window, target_mode);
-        self.window.queue_allocate();
-        self.morph_box.add_css_class("expanded");
-        if !self.window.is_visible() {
-            self.window.set_visible(true);
+        // Unmap briefly before switching layer-shell anchors so SwayFX never flashes the
+        // previous centered buffer at x=0 (left edge of the screen) during re-anchor.
+        if was_visible {
+            self.window.set_visible(false);
         }
-        self.window.present();
+        apply_anchors(&self.window, target_mode);
 
-        let ctrl_reveal = self.clone();
-        gtk4::glib::timeout_add_local_once(CONTENT_REVEAL_DELAY, move || {
-            if ctrl_reveal.state.transition.borrow().anim_gen != token {
+        let ctrl_idle = self.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            if ctrl_idle.state.transition.borrow().anim_gen != token {
                 return;
             }
-            ctrl_reveal.main_container.remove_css_class("ui-hide");
-        });
+            ctrl_idle.window.queue_allocate();
+            ctrl_idle.window.set_visible(true);
+            ctrl_idle.morph_box.add_css_class("expanded");
+            ctrl_idle.window.present();
 
-        let ctrl_done = self.clone();
-        gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
-            let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
-            if finished {
-                ctrl_done.notify_change();
-            }
+            let ctrl_reveal = ctrl_idle.clone();
+            gtk4::glib::timeout_add_local_once(CONTENT_REVEAL_DELAY, move || {
+                if ctrl_reveal.state.transition.borrow().anim_gen != token {
+                    return;
+                }
+                ctrl_reveal.main_container.remove_css_class("ui-hide");
+            });
+
+            let ctrl_done = ctrl_idle.clone();
+            gtk4::glib::timeout_add_local_once(OPEN_ANIM_DURATION, move || {
+                let finished = ctrl_done.state.transition.borrow_mut().finish_anim(token);
+                if finished {
+                    ctrl_done.notify_change();
+                }
+            });
         });
         self.notify_change();
     }
