@@ -105,19 +105,19 @@ entry:focus-visible {
 
 #morph_box.expanded.coffee-card-mode {
     min-width: 430px;
-    min-height: 0px;
+    min-height: 222px;
     border-radius: 36px;
 }
 
 #morph_box.expanded.coffee-active-card-mode {
     min-width: 430px;
-    min-height: 0px;
+    min-height: 274px;
     border-radius: 36px;
 }
 
 #morph_box.expanded.wifi-pw-card-mode {
     min-width: 430px;
-    min-height: 0px;
+    min-height: 230px;
     border-radius: 36px;
 }
 
@@ -141,7 +141,7 @@ entry:focus-visible {
 
 #morph_box.expanded.calc-card-mode {
     min-width: 430px;
-    min-height: 0px;
+    min-height: 180px;
     border-radius: 36px;
 }
 #morph_box.expanded.calc-card-mode .iv2-panel {
@@ -150,7 +150,7 @@ entry:focus-visible {
 
 #morph_box.expanded.convert-app-mode {
     min-width: 446px;
-    min-height: 0px;
+    min-height: 346px;
     border-radius: 36px;
 }
 #morph_box.expanded.convert-app-mode .iv2-panel {
@@ -183,7 +183,7 @@ entry:focus-visible {
 
 #morph_box.expanded.weather-card-mode {
     min-width: 430px;
-    min-height: 0px;
+    min-height: 346px;
     border-radius: 36px;
 }
 
@@ -875,19 +875,19 @@ button.island-drop-badge:hover {
 #main_container.floating-mode { min-width: 430px; min-height: 260px; }
 #main_container.clipboard-mode { min-width: 720px; min-height: 440px; }
 #main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
-#main_container.coffee-card-mode { min-width: 430px; min-height: 0px; }
-#main_container.coffee-active-card-mode { min-width: 430px; min-height: 0px; }
-#main_container.wifi-pw-card-mode { min-width: 430px; min-height: 0px; }
+#main_container.coffee-card-mode { min-width: 430px; min-height: 222px; }
+#main_container.coffee-active-card-mode { min-width: 430px; min-height: 274px; }
+#main_container.wifi-pw-card-mode { min-width: 430px; min-height: 230px; }
 #main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
-#main_container.calc-card-mode { min-width: 430px; min-height: 0px; }
-#main_container.convert-app-mode { min-width: 446px; min-height: 0px; }
+#main_container.calc-card-mode { min-width: 430px; min-height: 180px; }
+#main_container.convert-app-mode { min-width: 446px; min-height: 346px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
 #main_container.timer-card-mode { min-width: 430px; min-height: 256px; }
-#main_container.weather-card-mode { min-width: 430px; min-height: 0px; }
+#main_container.weather-card-mode { min-width: 430px; min-height: 346px; }
 #main_container.music-card-mode { min-width: 460px; min-height: 184px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 420px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
