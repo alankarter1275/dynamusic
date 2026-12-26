@@ -383,50 +383,33 @@ fn draw_sheet_offset(
     }
 }
 
-fn build_drop_emblem() -> DrawingArea {
+fn build_fanned_sheets_widget() -> DrawingArea {
     let area = DrawingArea::new();
-    area.set_content_width(60);
-    area.set_content_height(60);
+    area.set_content_width(180);
+    area.set_content_height(84);
     area.set_halign(Align::Center);
     area.set_draw_func(|_, cr, w, h| {
-        let pal = crate::theme::active_palette();
         let cx = w as f64 / 2.0;
-        let cy = h as f64 / 2.0;
-
-        // Soft tonal circle container
-        cr.set_source_rgba(pal.surface_high.0, pal.surface_high.1, pal.surface_high.2, 0.95);
-        cr.arc(cx, cy, 27.0, 0.0, std::f64::consts::TAU);
-        let _ = cr.fill();
-
-        // Subtle accent ring
-        cr.set_source_rgba(pal.accent.0, pal.accent.1, pal.accent.2, 0.22);
-        cr.set_line_width(1.25);
-        cr.arc(cx, cy, 27.0, 0.0, std::f64::consts::TAU);
-        let _ = cr.stroke();
-
-        // Minimal crisp arrow-into-tray icon
-        cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
-        cr.set_line_width(2.0);
-        cr.set_line_cap(cairo::LineCap::Round);
-        cr.set_line_join(cairo::LineJoin::Round);
-
-        // Downward shaft + chevron
-        cr.move_to(cx, cy - 11.0);
-        cr.line_to(cx, cy + 3.0);
-        let _ = cr.stroke();
-        cr.move_to(cx - 5.5, cy - 2.0);
-        cr.line_to(cx, cy + 3.5);
-        cr.line_to(cx + 5.5, cy - 2.0);
-        let _ = cr.stroke();
-
-        // Tray base bracket
-        cr.move_to(cx - 10.5, cy + 5.5);
-        cr.line_to(cx - 10.5, cy + 9.0);
-        cr.arc_negative(cx - 8.5, cy + 9.0, 2.0, std::f64::consts::PI, std::f64::consts::FRAC_PI_2);
-        cr.line_to(cx + 8.5, cy + 11.0);
-        cr.arc_negative(cx + 8.5, cy + 9.0, 2.0, std::f64::consts::FRAC_PI_2, 0.0);
-        cr.line_to(cx + 10.5, cy + 5.5);
-        let _ = cr.stroke();
+        let cy = h as f64 / 2.0 + 4.0;
+        // Left: ZIP (amber, tilted -10°, spread so label is fully visible)
+        let _ = cr.save();
+        cr.translate(cx - 42.0, cy + 2.0);
+        cr.rotate(-0.17);
+        cr.translate(-25.0, -31.0);
+        draw_sheet_offset(cr, 50.0, 62.0, (1.0, 0.835, 0.604), "ZIP", -6.0);
+        let _ = cr.restore();
+        // Right: PNG (sky, tilted +10°, spread so label is fully visible)
+        let _ = cr.save();
+        cr.translate(cx + 42.0, cy + 2.0);
+        cr.rotate(0.17);
+        cr.translate(-25.0, -31.0);
+        draw_sheet_offset(cr, 50.0, 62.0, (0.659, 0.796, 0.886), "PNG", 6.0);
+        let _ = cr.restore();
+        // Center: PDF (pink, upright)
+        let _ = cr.save();
+        cr.translate(cx - 25.0, cy - 31.0);
+        draw_sheet_offset(cr, 50.0, 62.0, (1.0, 0.706, 0.671), "PDF", 0.0);
+        let _ = cr.restore();
     });
     area
 }
@@ -491,17 +474,17 @@ impl DropTrayPanel {
         header_box.append(&title_col);
         header_box.append(&clear_btn);
 
-        // Empty / Idle drop zone — calm minimal surface with dashed hairline
+        // Empty / Idle drop zone — dashed accent border, flat tinted fill, fanned ZIP/PDF/PNG sheets
         let drop_zone = GtkBox::new(Orientation::Vertical, 10);
         drop_zone.add_css_class("iv2-drop-zone");
         drop_zone.set_valign(Align::Center);
         drop_zone.set_halign(Align::Fill);
-        let emblem = build_drop_emblem();
-        let dz_title = Label::new(Some("Drop files or images"));
+        let fanned = build_fanned_sheets_widget();
+        let dz_title = Label::new(Some("Drop files here"));
         dz_title.add_css_class("iv2-drop-zone-title");
-        let dz_sub = Label::new(Some("Drag from files or browser  ·  Shift+R in Yazi"));
+        let dz_sub = Label::new(Some("Press Shift+R in Yazi or drag files onto the pill"));
         dz_sub.add_css_class("iv2-meta");
-        drop_zone.append(&emblem);
+        drop_zone.append(&fanned);
         drop_zone.append(&dz_title);
         drop_zone.append(&dz_sub);
 
