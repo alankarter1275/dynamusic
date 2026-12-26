@@ -53,6 +53,7 @@ pub enum BackendCommand {
     PlayQueue(u32),
     MoveQueue(u32, u32),
     DeleteQueue(u32),
+    ClearQueue,
     SmartInsert(String, u32),
     PlayNext(String),
     ClearAndPlayAlbum {
@@ -551,6 +552,7 @@ fn command_error_message(cmd: &BackendCommand, err: &str) -> String {
         BackendCommand::PlayQueue(_) => format!("Failed to play queue item: {err}"),
         BackendCommand::MoveQueue(_, _) => format!("Failed to move queue item: {err}"),
         BackendCommand::DeleteQueue(_) => format!("Failed to remove queue item: {err}"),
+        BackendCommand::ClearQueue => format!("Failed to clear queue: {err}"),
         BackendCommand::SmartInsert(_, _) => format!("Failed to add track: {err}"),
         BackendCommand::PlayNext(_) => format!("Failed to queue next: {err}"),
         BackendCommand::ClearAndPlayAlbum { album, .. } => {
@@ -644,6 +646,9 @@ fn run_command_on_conn(
         }
         BackendCommand::DeleteQueue(pos) => {
             conn.send_cmd_lines(&format!("delete {pos}"))?;
+        }
+        BackendCommand::ClearQueue => {
+            conn.send_cmd_lines("clear")?;
         }
         BackendCommand::SmartInsert(uri, target_pos) => {
             let st = conn.status()?;

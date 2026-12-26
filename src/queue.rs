@@ -254,6 +254,19 @@ fn album_name_for_track(track: &TrackData) -> String {
     }
 }
 
+fn swatch_color_class(seed: &str) -> &'static str {
+    let mut hash: u32 = 0;
+    for b in seed.bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(b as u32);
+    }
+    match hash % 4 {
+        0 => "swatch-peach",
+        1 => "swatch-sky",
+        2 => "swatch-amber",
+        _ => "swatch-lav",
+    }
+}
+
 pub struct QueuePanel {
     pub container: Overlay,
     pub scrolled_window: ScrolledWindow,
@@ -269,6 +282,12 @@ pub struct QueuePanel {
     pub save_entry: Entry,
     pub suppress_change: Rc<Cell<bool>>,
     scope_pill: Button,
+    clear_row: Box,
+    filter_chips_row: Box,
+    filter_chip_btns: Vec<(SearchScope, Button)>,
+    empty_box: Box,
+    empty_title: Label,
+    empty_sub: Label,
     cmd_tx: async_channel::Sender<BackendCommand>,
     on_search: Rc<RefCell<Option<SearchCallback>>>,
     is_search_view: Rc<Cell<bool>>,
@@ -283,11 +302,8 @@ impl QueuePanel {
     pub fn new(view_stack: Stack, cmd_tx: async_channel::Sender<BackendCommand>) -> Self {
         let container = Overlay::new();
 
-        let main_vbox = Box::new(Orientation::Vertical, 16);
-        main_vbox.set_margin_top(12);
-        main_vbox.set_margin_bottom(12);
-        main_vbox.set_margin_start(12);
-        main_vbox.set_margin_end(12);
+        let main_vbox = Box::new(Orientation::Vertical, 12);
+        main_vbox.add_css_class("iv2-queue-panel");
 
         let current_scope = Rc::new(RefCell::new(SearchScope::Any.as_tag().to_string()));
         let current_playback_index = Rc::new(RefCell::new(0u32));
@@ -297,21 +313,29 @@ impl QueuePanel {
         let is_search_view = Rc::new(Cell::new(false));
         let row_entries: Rc<RefCell<Vec<RowEntry>>> = Rc::new(RefCell::new(Vec::new()));
 
-        // --- HEADER ---
-        let header = Box::new(Orientation::Horizontal, 0);
+        // --- HEADER (13-music-queue-and-search.png) ---
+        let header = Box::new(Orientation::Horizontal, 10);
+        header.set_valign(Align::Center);
 
-        let btn_back = Button::with_label("󰁍 Back");
-        btn_back.add_css_class("queue-btn");
+        let btn_back = Button::with_label("‹");
+        btn_back.add_css_class("iv2-round-btn");
+        btn_back.set_size_request(44, 44);
+        btn_back.set_valign(Align::Center);
+        btn_back.set_halign(Align::Start);
         btn_back.set_can_focus(false);
         btn_back.set_tooltip_text(Some("Back to Player"));
 
-        let search_wrapper = Box::new(Orientation::Horizontal, 4);
+        let search_wrapper = Box::new(Orientation::Horizontal, 8);
         search_wrapper.add_css_class("queue-search-wrapper");
         search_wrapper.set_hexpand(true);
         search_wrapper.set_valign(Align::Center);
 
+        let search_ico = Label::new(Some("󰍉"));
+        search_ico.add_css_class("iv2-sub");
+        search_ico.set_margin_start(6);
+
         let search_bar = Entry::builder()
-            .placeholder_text("Search... (type / for filters)")
+            .placeholder_text("Search songs, albums, artists")
             .css_classes(["queue-search-input"])
             .hexpand(true)
             .valign(Align::Center)
@@ -323,23 +347,74 @@ impl QueuePanel {
         scope_pill.set_can_focus(false);
         scope_pill.set_valign(Align::Center);
 
+        search_wrapper.append(&search_ico);
         search_wrapper.append(&search_bar);
         search_wrapper.append(&scope_pill);
 
         let search_overlay = Overlay::new();
         search_overlay.set_child(Some(&search_wrapper));
-        search_overlay.set_margin_start(12);
-        search_overlay.set_margin_end(12);
         search_overlay.set_hexpand(true);
 
-        let btn_rmpc = Button::with_label("󰎆 rmpc");
-        btn_rmpc.add_css_class("queue-btn");
+        // Compact rmpc launcher icon tucked into the Up next header row
+        let btn_rmpc = Button::with_label("󰎆");
+        btn_rmpc.add_css_class("iv2-queue-rmpc-btn");
         btn_rmpc.set_can_focus(false);
-        btn_rmpc.set_tooltip_text(Some("Open Music Client"));
+        btn_rmpc.set_tooltip_text(Some("Open rmpc"));
 
         header.append(&btn_back);
         header.append(&search_overlay);
-        header.append(&btn_rmpc);
+
+        // Inline rounded filter chips (Songs, Albums, Artists, Playlists) while searching
+        let filter_chips_row = Box::new(Orientation::Horizontal, 6);
+        filter_chips_row.set_visible(false);
+        let mut filter_chip_btns: Vec<(SearchScope, Button)> = Vec::new();
+        for (label, scope) in [
+            ("Songs", SearchScope::Title),
+            ("Albums", SearchScope::Album),
+            ("Artists", SearchScope::Artist),
+            ("Playlists", SearchScope::Playlist),
+        ] {
+            let chip = Button::with_label(label);
+            chip.add_css_class("iv2-chip");
+            chip.add_css_class("iv2-cat-chip");
+            chip.set_can_focus(false);
+            filter_chips_row.append(&chip);
+            filter_chip_btns.push((scope, chip));
+        }
+
+        // Section bar above Up next rows: "Up next" ... [rmpc] [Clear]
+        let clear_row = Box::new(Orientation::Horizontal, 8);
+        clear_row.set_valign(Align::Center);
+        let up_next_lbl = Label::new(Some("Up next"));
+        up_next_lbl.add_css_class("iv2-meta");
+        up_next_lbl.set_halign(Align::Start);
+        up_next_lbl.set_hexpand(true);
+        let btn_clear = Button::with_label("Clear");
+        btn_clear.add_css_class("iv2-chip");
+        btn_clear.add_css_class("iv2-queue-clear-btn");
+        btn_clear.set_can_focus(false);
+        {
+            let tx_clr = cmd_tx.clone();
+            btn_clear.connect_clicked(move |_| {
+                send_cmd(&tx_clr, BackendCommand::ClearQueue);
+            });
+        }
+        clear_row.append(&up_next_lbl);
+        clear_row.append(&btn_rmpc);
+        clear_row.append(&btn_clear);
+
+        // Empty state (40-empty-queue.png & 41-empty-search.png)
+        let empty_box = Box::new(Orientation::Vertical, 4);
+        empty_box.set_halign(Align::Center);
+        empty_box.set_valign(Align::Center);
+        empty_box.set_vexpand(true);
+        empty_box.set_visible(false);
+        let empty_title = Label::new(Some("Queue is empty"));
+        empty_title.add_css_class("iv2-tile-title");
+        let empty_sub = Label::new(Some("Search above to add songs"));
+        empty_sub.add_css_class("iv2-meta");
+        empty_box.append(&empty_title);
+        empty_box.append(&empty_sub);
 
         // --- MAIN BODY STACK (Crossfade Integration) ---
         let body_stack = Stack::new();
@@ -578,6 +653,9 @@ impl QueuePanel {
 
         // --- LOGIC: TEXT CHANGES & COMMAND PARSING ---
         let bs_changed = body_stack.clone();
+        let eb_changed = empty_box.clone();
+        let lb_changed = list_box.clone();
+        let fcr_changed = filter_chips_row.clone();
         let suppress_changed = suppress_change.clone();
         let scope_changed = current_scope.clone();
         let on_search_changed = on_search.clone();
@@ -587,9 +665,17 @@ impl QueuePanel {
             }
             let text = entry.text().to_string();
             if text.starts_with('/') {
+                eb_changed.set_visible(false);
+                fcr_changed.set_visible(false);
+                bs_changed.set_visible(true);
                 bs_changed.set_visible_child_name("filters");
             } else {
                 bs_changed.set_visible_child_name("queue");
+                if text.is_empty() {
+                    let has_rows = lb_changed.first_child().is_some();
+                    eb_changed.set_visible(!has_rows);
+                    bs_changed.set_visible(has_rows);
+                }
                 let scope = SearchScope::from_tag(&scope_changed.borrow());
                 emit_search(&on_search_changed, true, scope, text);
             }
@@ -735,7 +821,30 @@ impl QueuePanel {
         });
         list_box.add_controller(drop_target.clone());
 
+        // Wire filter chip buttons now that body_stack exists
+        for &(scope_val, ref chip) in &filter_chip_btns {
+            let scope_click = current_scope.clone();
+            let pill_click = scope_pill.clone();
+            let bar_click = search_bar.clone();
+            let sup_click = suppress_change.clone();
+            let bs_click = body_stack.clone();
+            let on_search_click = on_search.clone();
+            chip.connect_clicked(move |_| {
+                let q = bar_click.text().to_string();
+                let tag = scope_val.as_tag();
+                *scope_click.borrow_mut() = tag.to_string();
+                pill_click.set_label(tag);
+                pill_click.set_visible(true);
+                bs_click.set_visible_child_name("queue");
+                let _ = &sup_click;
+                emit_search(&on_search_click, true, scope_val, q);
+            });
+        }
+
         main_vbox.append(&header);
+        main_vbox.append(&filter_chips_row);
+        main_vbox.append(&clear_row);
+        main_vbox.append(&empty_box);
         main_vbox.append(&body_stack);
         container.set_child(Some(&main_vbox));
 
@@ -754,6 +863,12 @@ impl QueuePanel {
             save_entry,
             suppress_change,
             scope_pill,
+            clear_row,
+            filter_chips_row,
+            filter_chip_btns,
+            empty_box,
+            empty_title,
+            empty_sub,
             cmd_tx,
             on_search,
             is_search_view,
@@ -889,6 +1004,30 @@ impl QueuePanel {
         }
         self.row_entries.borrow_mut().clear();
 
+        let is_empty = tracks.is_empty();
+        self.filter_chips_row.set_visible(is_search);
+        self.clear_row.set_visible(!is_search && !is_empty);
+        self.empty_box.set_visible(is_empty);
+        self.body_stack.set_visible(!is_empty || self.search_bar.text().starts_with('/'));
+        if is_search {
+            for (sc, btn) in &self.filter_chip_btns {
+                if sc.as_tag() == scope_str {
+                    btn.add_css_class("active");
+                } else {
+                    btn.remove_css_class("active");
+                }
+            }
+        }
+        if is_empty {
+            if is_search {
+                self.empty_title.set_label("No results");
+                self.empty_sub.set_label("Try a different word");
+            } else {
+                self.empty_title.set_label("Queue is empty");
+                self.empty_sub.set_label("Search above to add songs");
+            }
+        }
+
         for track in tracks {
             self.add_row(track, is_search, curr_idx, &scope_str);
         }
@@ -934,10 +1073,30 @@ impl QueuePanel {
         hbox.set_margin_top(6);
         hbox.set_margin_bottom(6);
 
+        // Rounded pastel album-art square swatch (13-music-queue-and-search.png)
+        let swatch = Box::new(Orientation::Vertical, 0);
+        swatch.add_css_class("iv2-queue-swatch");
+        swatch.add_css_class(swatch_color_class(&track.artist));
+        swatch.set_size_request(40, 40);
+        swatch.set_valign(Align::Center);
+        let sw_ico = Label::new(Some(if is_album_scope {
+            "󰀥"
+        } else if is_playlist_scope {
+            "󰲸"
+        } else {
+            "󰝚"
+        }));
+        sw_ico.add_css_class("iv2-queue-swatch-ico");
+        sw_ico.set_valign(Align::Center);
+        sw_ico.set_halign(Align::Center);
+        sw_ico.set_vexpand(true);
+        swatch.append(&sw_ico);
+
         let pill = Box::new(Orientation::Vertical, 0);
-        pill.set_size_request(4, 14);
+        pill.set_size_request(3, 18);
         pill.set_valign(Align::Center);
         pill.add_css_class("queue-pill");
+        pill.set_visible(false);
         if track.is_playing {
             pill.add_css_class("active");
         }
@@ -1091,11 +1250,30 @@ impl QueuePanel {
         };
         let duration_lbl = Label::new(Some(&duration_str));
         duration_lbl.add_css_class("queue-duration");
+        duration_lbl.set_valign(Align::Center);
+
+        let tail_glyph = if track.is_playing {
+            let eq = Label::new(Some("󰝚"));
+            eq.add_css_class("iv2-queue-playing-ico");
+            eq.set_valign(Align::Center);
+            Some(eq)
+        } else if !is_search {
+            let grip = Label::new(Some("≡"));
+            grip.add_css_class("iv2-queue-grip");
+            grip.set_valign(Align::Center);
+            Some(grip)
+        } else {
+            None
+        };
 
         hbox.append(&pill);
+        hbox.append(&swatch);
         hbox.append(&text_vbox);
         hbox.append(&action_box);
         hbox.append(&duration_lbl);
+        if let Some(tg) = tail_glyph {
+            hbox.append(&tg);
+        }
         row.set_child(Some(&hbox));
 
         self.row_entries.borrow_mut().push(RowEntry {
