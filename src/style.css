@@ -691,13 +691,23 @@ button.island-ws-dot.urgent {
 }
 
 /* Sleek 34px-tall Live Activity pill slots (even 5px gap inside 44px bar!) */
+.island-left-cluster {
+    margin-right: 14px;
+}
+.island-live-strip {
+    margin-right: 8px;
+}
+.island-act-outer {
+    border-radius: 17px;
+}
 .island-act-slot {
     min-height: 34px;
     min-width: 0px;
     border-radius: 17px;
     padding: 0px;
+    margin-right: 6px;
     background-color: @surface;
-    transition: background-color 140ms ease;
+    transition: background-color 160ms ease, padding 210ms ease;
 }
 .island-act-slot.is-music {
     background-color: @surface;
