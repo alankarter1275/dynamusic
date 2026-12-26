@@ -449,7 +449,7 @@ pub fn build(app: &Application) -> AppWidgets {
     time_total.set_halign(Align::End);
 
     let progress_area = DrawingArea::new();
-    progress_area.set_size_request(-1, 20);
+    progress_area.set_size_request(-1, 16);
     progress_area.set_hexpand(true);
     progress_area.set_valign(Align::Center);
     progress_area.set_tooltip_text(Some("Click to seek • Double-click indicator to restart"));
@@ -461,15 +461,15 @@ pub fn build(app: &Application) -> AppWidgets {
     times_row.append(&times_spacer);
     times_row.append(&time_total);
 
-    let progress_box = Box::new(Orientation::Vertical, 2);
+    let progress_box = Box::new(Orientation::Vertical, 1);
     progress_box.set_halign(Align::Fill);
-    progress_box.set_margin_top(6);
+    progress_box.set_margin_top(2);
     progress_box.append(&progress_area);
     progress_box.append(&times_row);
 
     let controls_box = Box::new(Orientation::Horizontal, 4);
     controls_box.set_halign(Align::Center);
-    controls_box.set_margin_top(4);
+    controls_box.set_margin_top(0);
 
     let btn_shuffle = Button::new();
     btn_shuffle.add_css_class("btn-toggle");
@@ -545,7 +545,7 @@ pub fn build(app: &Application) -> AppWidgets {
     top_meta_row.append(&lyrics_btn);
     top_meta_row.append(&queue_btn);
 
-    let right_col = Box::new(Orientation::Vertical, 4);
+    let right_col = Box::new(Orientation::Vertical, 2);
     right_col.set_hexpand(true);
     right_col.set_valign(Align::Center);
     right_col.append(&top_meta_row);

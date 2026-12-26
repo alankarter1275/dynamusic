@@ -206,7 +206,7 @@ entry:focus-visible {
 
 #morph_box.expanded.music-card-mode {
     min-width: 460px;
-    min-height: 196px;
+    min-height: 188px;
     border-radius: 36px;
 }
 
@@ -1010,7 +1010,7 @@ button.island-drop-badge:hover {
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
 #main_container.timer-card-mode { min-width: 430px; min-height: 256px; }
 #main_container.weather-card-mode { min-width: 430px; min-height: 346px; }
-#main_container.music-card-mode { min-width: 460px; min-height: 196px; }
+#main_container.music-card-mode { min-width: 460px; min-height: 188px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 492px; }
 #main_container.music-card-mode.lyrics-open { min-width: 460px; min-height: 410px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
