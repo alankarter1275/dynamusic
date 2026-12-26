@@ -307,6 +307,8 @@ pub fn round_btn(icon: &str, tooltip: &str) -> Button {
     btn.set_child(Some(&lbl));
     btn.add_css_class("iv2-round-btn");
     btn.set_size_request(40, 40);
+    btn.set_halign(Align::Center);
+    btn.set_valign(Align::Center);
     btn.set_can_focus(false);
     if !tooltip.is_empty() {
         btn.set_tooltip_text(Some(tooltip));

@@ -32,7 +32,6 @@ const WS_DOT_H: f64 = 8.0;
 const WS_DOT_EXTRA: f64 = WS_DOT_ACTIVE - WS_DOT_SMALL; // 10.0
 
 const SIDE_CHIP_SIZE: i32 = 34;
-const SIDE_CHIP_TUCK: i32 = 8;
 const SWIPE_THRESHOLD: f64 = 18.0;
 const SWIPE_COOLDOWN_MS: u128 = 260;
 
@@ -51,11 +50,11 @@ pub enum LiveActivity {
     Tray,
 }
 
-/// Pure carousel state implementing the user's exact tucking rule:
-/// - 1 active: `(None, Some(a), None)`
-/// - 2 active: `(Some(first), Some(second), None)` — 1st tucked LEFT, 2nd in front
-/// - 3 active: inserting 3rd places it between 1st & 2nd -> `(Some(first), Some(third), Some(second))`
-/// - Cycling loops cleanly in both directions.
+/// Non-wrapping physical strip state:
+/// - Items stay in the order they were started (`[A, B, C]`).
+/// - Opening a new item appends it to the end and expands it in place.
+/// - Swiping moves the expanded slot left/right across the strip while
+///   every other item stays in its own place as a compact 34px circle.
 #[derive(Debug, Clone, Default)]
 pub struct ActivityOrder {
     order: Vec<LiveActivity>,
@@ -69,18 +68,8 @@ impl ActivityOrder {
             if pos.is_some() {
                 return false;
             }
-            if self.order.is_empty() {
-                self.order.push(act);
-                self.active_idx = 0;
-            } else if self.order.len() == 1 {
-                self.order.push(act);
-                self.active_idx = 1;
-            } else {
-                // Insert right at active_idx so previous left stays left and previous front shifts right.
-                let insert_at = self.active_idx.min(self.order.len());
-                self.order.insert(insert_at, act);
-                self.active_idx = insert_at;
-            }
+            self.order.push(act);
+            self.active_idx = self.order.len() - 1;
             true
         } else {
             let Some(i) = pos else {
@@ -92,17 +81,18 @@ impl ActivityOrder {
             } else if i < self.active_idx {
                 self.active_idx -= 1;
             } else if self.active_idx >= self.order.len() {
-                self.active_idx = 0;
+                self.active_idx = self.order.len() - 1;
             }
             true
         }
     }
 
     pub fn replace_and_focus(&mut self, old: LiveActivity, new: LiveActivity) {
-        self.set_active(old, false);
-        self.set_active(new, true);
-        if let Some(p) = self.order.iter().position(|&a| a == new) {
-            self.active_idx = p;
+        if let Some(i) = self.order.iter().position(|&a| a == old) {
+            self.order[i] = new;
+            self.active_idx = i;
+        } else {
+            self.set_active(new, true);
         }
     }
 
@@ -111,27 +101,26 @@ impl ActivityOrder {
         if n <= 1 || delta == 0 {
             return false;
         }
-        let step = delta.rem_euclid(n as i32) as usize;
-        self.active_idx = (self.active_idx + step) % n;
+        let next = (self.active_idx as isize + delta as isize).clamp(0, (n - 1) as isize) as usize;
+        if next == self.active_idx {
+            return false;
+        }
+        self.active_idx = next;
         true
     }
 
-    pub fn slots(&self) -> (Option<LiveActivity>, Option<LiveActivity>, Option<LiveActivity>) {
-        match self.order.len() {
-            0 => (None, None, None),
-            1 => (None, Some(self.order[0]), None),
-            2 => {
-                let front = self.order[self.active_idx];
-                let left = self.order[1 - self.active_idx];
-                (Some(left), Some(front), None)
-            }
-            n => {
-                let front = self.order[self.active_idx];
-                let left = self.order[(self.active_idx + n - 1) % n];
-                let right = self.order[(self.active_idx + 1) % n];
-                (Some(left), Some(front), Some(right))
+    pub fn select(&mut self, act: LiveActivity) -> bool {
+        if let Some(p) = self.order.iter().position(|&a| a == act) {
+            if p != self.active_idx {
+                self.active_idx = p;
+                return true;
             }
         }
+        false
+    }
+
+    pub fn items(&self) -> &[LiveActivity] {
+        &self.order
     }
 
     pub fn front(&self) -> Option<LiveActivity> {
@@ -161,14 +150,12 @@ pub struct IslandPill {
     ws_hover_idx: Rc<Cell<Option<usize>>>,
     pub clock_label: Label,
 
-    // Live activities carousel (middle slot)
-    live_overlay: Overlay,
-    left_chip: Button,
-    left_chip_icon: Label,
+    // Live activities physical strip (middle slot)
+    live_strip: GtkBox,
+    side_btns: Rc<RefCell<Vec<Button>>>,
+    last_strip_sig: Rc<RefCell<(Vec<LiveActivity>, Option<LiveActivity>)>>,
     front_chip: GtkBox,
     front_stack: Stack,
-    right_chip: Button,
-    right_chip_icon: Label,
     pub music_chip: GtkBox,
     music_art_pic: Picture,
     music_art_fallback: Overlay,
@@ -383,47 +370,14 @@ impl IslandPill {
         clock_label.set_valign(Align::Center);
 
         // ------------------------------------------------------------------
-        // Live Activities Carousel (00-live-activities.png)
-        // Side 34px circles tucked 8px underneath the 176x36 front capsule.
+        // Live Activities physical strip (in-place accordion):
+        // Every activity stays in its own slot; swiping moves the expanded
+        // 176x36 capsule across the strip while others stay 34px circles.
         // ------------------------------------------------------------------
-        let live_overlay = Overlay::new();
-        live_overlay.set_valign(Align::Center);
-        live_overlay.set_halign(Align::Center);
-        live_overlay.set_visible(false);
-
-        let sides_row = GtkBox::new(Orientation::Horizontal, 0);
-        sides_row.set_valign(Align::Center);
-        sides_row.set_halign(Align::Fill);
-
-        let left_chip = Button::new();
-        left_chip.add_css_class("island-live-side");
-        left_chip.set_size_request(SIDE_CHIP_SIZE, SIDE_CHIP_SIZE);
-        left_chip.set_valign(Align::Center);
-        left_chip.set_halign(Align::Start);
-        left_chip.set_can_focus(false);
-        left_chip.set_visible(false);
-        let left_chip_icon = Label::new(Some(""));
-        left_chip_icon.add_css_class("island-live-side-ico");
-        left_chip.set_child(Some(&left_chip_icon));
-
-        let sides_spacer = GtkBox::new(Orientation::Horizontal, 0);
-        sides_spacer.set_hexpand(true);
-
-        let right_chip = Button::new();
-        right_chip.add_css_class("island-live-side");
-        right_chip.set_size_request(SIDE_CHIP_SIZE, SIDE_CHIP_SIZE);
-        right_chip.set_valign(Align::Center);
-        right_chip.set_halign(Align::End);
-        right_chip.set_can_focus(false);
-        right_chip.set_visible(false);
-        let right_chip_icon = Label::new(Some(""));
-        right_chip_icon.add_css_class("island-live-side-ico");
-        right_chip.set_child(Some(&right_chip_icon));
-
-        sides_row.append(&left_chip);
-        sides_row.append(&sides_spacer);
-        sides_row.append(&right_chip);
-        live_overlay.set_child(Some(&sides_row));
+        let live_strip = GtkBox::new(Orientation::Horizontal, 6);
+        live_strip.set_valign(Align::Center);
+        live_strip.set_halign(Align::Center);
+        live_strip.set_visible(false);
 
         let front_chip = GtkBox::new(Orientation::Horizontal, 0);
         front_chip.add_css_class("island-live-front");
@@ -567,9 +521,6 @@ impl IslandPill {
         front_stack.add_named(&tray_page, Some("tray"));
         front_chip.append(&front_stack);
 
-        live_overlay.add_overlay(&front_chip);
-        live_overlay.set_measure_overlay(&front_chip, true);
-
         // Hidden dummy button preserved for legacy `on_drop_click` bindings if any.
         let on_drop_click = Button::new();
         on_drop_click.set_visible(false);
@@ -671,7 +622,7 @@ impl IslandPill {
 
         idle_row.append(&ws_area);
         idle_row.append(&clock_label);
-        idle_row.append(&live_overlay);
+        idle_row.append(&live_strip);
         idle_row.append(&coffee_icon);
         idle_row.append(&dnd_icon);
         idle_row.append(&wifi_icon);
@@ -763,13 +714,11 @@ impl IslandPill {
             ws_anim_gen,
             ws_hover_idx,
             clock_label,
-            live_overlay,
-            left_chip,
-            left_chip_icon,
+            live_strip,
+            side_btns: Rc::new(RefCell::new(Vec::new())),
+            last_strip_sig: Rc::new(RefCell::new((Vec::new(), None))),
             front_chip,
             front_stack,
-            right_chip,
-            right_chip_icon,
             music_chip,
             music_art_pic,
             music_art_fallback,
@@ -813,20 +762,6 @@ impl IslandPill {
             on_switch_ws,
         };
 
-        // Click side circles to bring neighbor to the middle.
-        {
-            let p = pill.clone();
-            pill.left_chip.connect_clicked(move |_| {
-                p.cycle(-1);
-            });
-        }
-        {
-            let p = pill.clone();
-            pill.right_chip.connect_clicked(move |_| {
-                p.cycle(1);
-            });
-        }
-
         // Hovering Recording front capsule turns it crimson "■ Stop recording".
         {
             let motion = EventControllerMotion::new();
@@ -843,7 +778,8 @@ impl IslandPill {
             pill.front_chip.add_controller(motion);
         }
 
-        // Two-finger horizontal swipe / scroll wheel cycles live activities (1 step per gesture).
+        // Two-finger horizontal swipe / scroll wheel shifts the expanded pill left/right
+        // across the strip (1 step per gesture, stops cleanly at ends).
         {
             let scroll = EventControllerScroll::new(
                 EventControllerScrollFlags::HORIZONTAL | EventControllerScrollFlags::VERTICAL,
@@ -879,7 +815,7 @@ impl IslandPill {
                 accum.set(next);
                 glib::Propagation::Stop
             });
-            pill.live_overlay.add_controller(scroll);
+            pill.live_strip.add_controller(scroll);
         }
 
         pill
@@ -895,10 +831,16 @@ impl IslandPill {
     }
 
     pub fn is_side_chip(&self, w: &gtk4::Widget) -> bool {
-        *w == *self.left_chip.upcast_ref::<gtk4::Widget>()
-            || w.is_ancestor(&self.left_chip)
-            || *w == *self.right_chip.upcast_ref::<gtk4::Widget>()
-            || w.is_ancestor(&self.right_chip)
+        self.side_btns
+            .borrow()
+            .iter()
+            .any(|b| *w == *b.upcast_ref::<gtk4::Widget>() || w.is_ancestor(b))
+    }
+
+    pub fn select_activity(&self, act: LiveActivity) {
+        if self.activities.borrow_mut().select(act) {
+            self.refresh_live_ui();
+        }
     }
 
     pub fn cycle(&self, delta: i32) {
@@ -1214,33 +1156,50 @@ impl IslandPill {
     }
 
     fn refresh_live_ui(&self) {
-        let (left, front, right) = self.activities.borrow().slots();
-        let Some(act) = front else {
-            self.live_overlay.set_visible(false);
+        let (items, front_opt) = {
+            let ao = self.activities.borrow();
+            (ao.items().to_vec(), ao.front())
+        };
+        let Some(act) = front_opt else {
+            self.live_strip.set_visible(false);
+            *self.last_strip_sig.borrow_mut() = (Vec::new(), None);
             return;
         };
-        self.live_overlay.set_visible(true);
+        self.live_strip.set_visible(true);
 
-        // Side circles tucked 8px underneath the front capsule
-        match left {
-            Some(l) => {
-                apply_side_chip(&self.left_chip, &self.left_chip_icon, l);
-                self.left_chip.set_visible(true);
+        // Rebuild physical strip order only when membership or active slot changes
+        // (keeps hover state & recording ticks buttery smooth with zero relayout churn).
+        let sig = (items.clone(), Some(act));
+        if *self.last_strip_sig.borrow() != sig {
+            *self.last_strip_sig.borrow_mut() = sig;
+            while let Some(child) = self.live_strip.first_child() {
+                self.live_strip.remove(&child);
             }
-            None => self.left_chip.set_visible(false),
-        }
-        match right {
-            Some(r) => {
-                apply_side_chip(&self.right_chip, &self.right_chip_icon, r);
-                self.right_chip.set_visible(true);
+            let mut btns = self.side_btns.borrow_mut();
+            btns.clear();
+            for item in items {
+                if item == act {
+                    self.live_strip.append(&self.front_chip);
+                } else {
+                    let btn = Button::new();
+                    btn.add_css_class("island-live-side");
+                    btn.set_size_request(SIDE_CHIP_SIZE, SIDE_CHIP_SIZE);
+                    btn.set_halign(Align::Center);
+                    btn.set_valign(Align::Center);
+                    btn.set_can_focus(false);
+                    let ico = Label::new(Some(""));
+                    ico.add_css_class("island-live-side-ico");
+                    btn.set_child(Some(&ico));
+                    apply_side_chip(&btn, &ico, item);
+                    let p = self.clone();
+                    btn.connect_clicked(move |_| {
+                        p.select_activity(item);
+                    });
+                    self.live_strip.append(&btn);
+                    btns.push(btn);
+                }
             }
-            None => self.right_chip.set_visible(false),
         }
-        let m_left = if left.is_some() { SIDE_CHIP_SIZE - SIDE_CHIP_TUCK } else { 0 };
-        let m_right = if right.is_some() { SIDE_CHIP_SIZE - SIDE_CHIP_TUCK } else { 0 };
-        self.front_chip.set_margin_start(m_left);
-        self.front_chip.set_margin_end(m_right);
-        self.live_overlay.set_size_request(176 + m_left + m_right, 36);
 
         // Front capsule state & tint
         for cls in ["is-music", "is-rec", "is-rec-hover", "is-timer", "is-done", "is-tray"] {
@@ -1395,42 +1354,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_activity_order_tucks_first_left_and_second_right() {
+    fn test_activity_strip_keeps_physical_order_without_wrapping() {
         let mut ao = ActivityOrder::default();
-        assert_eq!(ao.slots(), (None, None, None));
+        assert_eq!(ao.front(), None);
 
+        // Start 1st -> [Music], expanded = Music
         ao.set_active(LiveActivity::Music, true);
-        assert_eq!(ao.slots(), (None, Some(LiveActivity::Music), None));
+        assert_eq!(ao.items(), &[LiveActivity::Music]);
+        assert_eq!(ao.front(), Some(LiveActivity::Music));
 
+        // Start 2nd -> [Music, Timer], expanded = Timer (Music stays left)
         ao.set_active(LiveActivity::Timer, true);
-        assert_eq!(
-            ao.slots(),
-            (Some(LiveActivity::Music), Some(LiveActivity::Timer), None)
-        );
+        assert_eq!(ao.items(), &[LiveActivity::Music, LiveActivity::Timer]);
+        assert_eq!(ao.front(), Some(LiveActivity::Timer));
 
+        // Start 3rd -> [Music, Timer, Tray], expanded = Tray (Music & Timer stay left)
         ao.set_active(LiveActivity::Tray, true);
         assert_eq!(
-            ao.slots(),
-            (
-                Some(LiveActivity::Music),
-                Some(LiveActivity::Tray),
-                Some(LiveActivity::Timer)
-            )
+            ao.items(),
+            &[LiveActivity::Music, LiveActivity::Timer, LiveActivity::Tray]
         );
-
-        // Cycle loop
-        assert!(ao.step(1));
-        assert_eq!(ao.front(), Some(LiveActivity::Timer));
-        assert!(ao.step(1));
-        assert_eq!(ao.front(), Some(LiveActivity::Music));
-        assert!(ao.step(1));
         assert_eq!(ao.front(), Some(LiveActivity::Tray));
 
-        // Remove front cleanly promotes next remaining item
-        ao.set_active(LiveActivity::Tray, false);
-        assert_eq!(
-            ao.slots(),
-            (Some(LiveActivity::Music), Some(LiveActivity::Timer), None)
-        );
+        // Cannot step past right end
+        assert!(!ao.step(1));
+        assert_eq!(ao.front(), Some(LiveActivity::Tray));
+
+        // Step left -> Timer (1 left, 1 right)
+        assert!(ao.step(-1));
+        assert_eq!(ao.front(), Some(LiveActivity::Timer));
+
+        // Step left -> Music (0 left, 2 right)
+        assert!(ao.step(-1));
+        assert_eq!(ao.front(), Some(LiveActivity::Music));
+        assert!(!ao.step(-1)); // stops cleanly at left end
+
+        // Clicking Tray jumps straight to index 2 (2 left)
+        assert!(ao.select(LiveActivity::Tray));
+        assert_eq!(ao.front(), Some(LiveActivity::Tray));
+
+        // Removing middle keeps order intact
+        ao.set_active(LiveActivity::Timer, false);
+        assert_eq!(ao.items(), &[LiveActivity::Music, LiveActivity::Tray]);
+        assert_eq!(ao.front(), Some(LiveActivity::Tray));
     }
 }
