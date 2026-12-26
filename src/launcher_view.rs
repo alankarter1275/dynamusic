@@ -574,13 +574,16 @@ impl LauncherPanel {
                         p.calc_card.set_visible(true);
                         if expr_q.is_empty() {
                             p.calc_expr_lbl.set_label("Calculator");
-                            p.calc_val_lbl.set_label("—");
+                            p.calc_val_lbl.set_label("Type an expression");
+                            p.calc_val_lbl.add_css_class("placeholder");
                         } else if let Some(calc) = eval_calculator(expr_q) {
                             p.calc_expr_lbl.set_label(&calc.expression);
                             p.calc_val_lbl.set_label(&calc.display);
+                            p.calc_val_lbl.remove_css_class("placeholder");
                         } else {
                             p.calc_expr_lbl.set_label(expr_q);
-                            p.calc_val_lbl.set_label("…");
+                            p.calc_val_lbl.set_label("Keep typing…");
+                            p.calc_val_lbl.add_css_class("placeholder");
                         }
                     }
                     SearchMode::Convert => {
@@ -589,25 +592,30 @@ impl LauncherPanel {
                         p.conv_card.set_visible(true);
                         if expr_q.is_empty() {
                             p.conv_expr_lbl.set_label("Unit Converter");
-                            p.conv_val_lbl.set_label("—");
+                            p.conv_val_lbl.set_label("e.g. 5'10\" to cm, 255 to hex");
+                            p.conv_val_lbl.add_css_class("placeholder");
                         } else if let Some(conv) = eval_conversion(expr_q) {
                             p.conv_expr_lbl.set_label(expr_q);
                             p.conv_val_lbl.set_label(&conv.display);
+                            p.conv_val_lbl.remove_css_class("placeholder");
                         } else {
                             p.conv_expr_lbl.set_label(expr_q);
-                            p.conv_val_lbl.set_label("…");
+                            p.conv_val_lbl.set_label("Keep typing…");
+                            p.conv_val_lbl.add_css_class("placeholder");
                         }
                     }
                     SearchMode::Normal => {
                         let show_big = if let Some(conv) = eval_conversion(expr_q) {
                             p.conv_expr_lbl.set_label(expr_q);
                             p.conv_val_lbl.set_label(&conv.display);
+                            p.conv_val_lbl.remove_css_class("placeholder");
                             p.conv_card.set_visible(true);
                             p.calc_card.set_visible(false);
                             true
                         } else if let Some(calc) = eval_calculator(expr_q) {
                             p.calc_expr_lbl.set_label(&calc.expression);
                             p.calc_val_lbl.set_label(&calc.display);
+                            p.calc_val_lbl.remove_css_class("placeholder");
                             p.calc_card.set_visible(true);
                             p.conv_card.set_visible(false);
                             true
@@ -708,15 +716,17 @@ impl LauncherPanel {
                     .set_placeholder_text(Some("Type math (e.g. 24*7, 15% of 480)…"));
                 self.conv_card.set_visible(false);
                 self.calc_expr_lbl.set_label("Calculator");
-                self.calc_val_lbl.set_label("—");
+                self.calc_val_lbl.set_label("Type an expression");
+                self.calc_val_lbl.add_css_class("placeholder");
                 self.calc_card.set_visible(true);
             }
             SearchMode::Convert => {
                 self.entry
-                    .set_placeholder_text(Some("Type conversion (e.g. 12 km to mi, 70 f to c)…"));
+                    .set_placeholder_text(Some("e.g. 5'10\" to cm, 255 to hex, 100 mbps to mb/s"));
                 self.calc_card.set_visible(false);
                 self.conv_expr_lbl.set_label("Unit Converter");
-                self.conv_val_lbl.set_label("—");
+                self.conv_val_lbl.set_label("e.g. 5'10\" to cm, 255 to hex");
+                self.conv_val_lbl.add_css_class("placeholder");
                 self.conv_card.set_visible(true);
             }
             SearchMode::Normal => {}

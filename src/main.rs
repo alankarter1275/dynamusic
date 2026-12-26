@@ -1215,6 +1215,25 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             on_record,
         ))
     };
+    action_center.set_on_subpage_change({
+        let mb = widgets.morph_box.clone();
+        let mc = widgets.main_container.clone();
+        let wc_ac = win_ctrl.clone();
+        move |mode_cls| {
+            if wc_ac.active_room() != Room::ActionCenter {
+                return;
+            }
+            for cls in action_center::ACTION_CENTER_MODE_CLASSES {
+                if *cls == mode_cls {
+                    mb.add_css_class(cls);
+                    mc.add_css_class(cls);
+                } else {
+                    mb.remove_css_class(cls);
+                    mc.remove_css_class(cls);
+                }
+            }
+        }
+    });
     widgets
         .room_stack
         .add_named(&action_center.container, Some(Room::ActionCenter.as_name()));
@@ -1377,8 +1396,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let wc_ac = win_ctrl.clone();
         let ac_sub = action_center.clone();
         let on_open_action_subpage: Rc<dyn Fn(&'static str)> = Rc::new(move |sub| {
-            ac_sub.open_subpage(sub);
             wc_ac.open_room(Room::ActionCenter);
+            ac_sub.open_subpage(sub);
         });
         let ac_nl = action_center.clone();
         let w_nl = widgets.clone();

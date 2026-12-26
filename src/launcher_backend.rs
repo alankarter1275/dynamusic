@@ -725,12 +725,19 @@ pub struct ConversionResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnitKind {
     Length,
+    Area,
     Weight,
     Temp,
     Data,
+    Bitrate,
     Volume,
     Time,
     Speed,
+    Energy,
+    Power,
+    Pressure,
+    Angle,
+    Frequency,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -742,24 +749,41 @@ struct UnitDef {
 }
 
 fn lookup_unit(raw: &str) -> Option<UnitDef> {
-    let u = raw.trim().to_ascii_lowercase();
+    let u = raw.trim().to_ascii_lowercase().replace('²', "2").replace('³', "3");
     let def = match u.as_str() {
         // Length (base: meter)
-        "mm" | "millimeter" | "millimeters" => (UnitKind::Length, "mm", 0.001),
-        "cm" | "centimeter" | "centimeters" => (UnitKind::Length, "cm", 0.01),
-        "m" | "meter" | "meters" => (UnitKind::Length, "m", 1.0),
-        "km" | "kilometer" | "kilometers" => (UnitKind::Length, "km", 1000.0),
-        "in" | "inch" | "inches" => (UnitKind::Length, "in", 0.0254),
-        "ft" | "foot" | "feet" => (UnitKind::Length, "ft", 0.3048),
+        "nm" | "nanometer" | "nanometers" => (UnitKind::Length, "nm", 1e-9),
+        "um" | "µm" | "micrometer" | "micrometers" | "micron" => (UnitKind::Length, "µm", 1e-6),
+        "mm" | "millimeter" | "millimeters" | "millimetre" => (UnitKind::Length, "mm", 0.001),
+        "cm" | "centimeter" | "centimeters" | "centimetre" => (UnitKind::Length, "cm", 0.01),
+        "m" | "meter" | "meters" | "metre" | "metres" => (UnitKind::Length, "m", 1.0),
+        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => (UnitKind::Length, "km", 1000.0),
+        "in" | "inch" | "inches" | "\"" => (UnitKind::Length, "in", 0.0254),
+        "ft" | "foot" | "feet" | "'" => (UnitKind::Length, "ft", 0.3048),
         "yd" | "yard" | "yards" => (UnitKind::Length, "yd", 0.9144),
         "mi" | "mile" | "miles" => (UnitKind::Length, "mi", 1609.344),
+        "nmi" | "nautical mile" | "nautical miles" => (UnitKind::Length, "nmi", 1852.0),
 
-        // Weight (base: gram)
+        // Area (base: square meter)
+        "mm2" | "sqmm" | "sq mm" => (UnitKind::Area, "mm²", 1e-6),
+        "cm2" | "sqcm" | "sq cm" => (UnitKind::Area, "cm²", 1e-4),
+        "m2" | "sqm" | "sq m" => (UnitKind::Area, "m²", 1.0),
+        "km2" | "sqkm" | "sq km" => (UnitKind::Area, "km²", 1_000_000.0),
+        "ha" | "hectare" | "hectares" => (UnitKind::Area, "ha", 10_000.0),
+        "acre" | "acres" => (UnitKind::Area, "acre", 4046.856_422_4),
+        "in2" | "sqin" | "sq in" => (UnitKind::Area, "in²", 0.000_645_16),
+        "ft2" | "sqft" | "sq ft" => (UnitKind::Area, "ft²", 0.092_903_04),
+        "mi2" | "sqmi" | "sq mi" => (UnitKind::Area, "mi²", 2_589_988.110_336),
+
+        // Weight / Mass (base: gram)
+        "ug" | "µg" | "mcg" | "microgram" | "micrograms" => (UnitKind::Weight, "µg", 1e-6),
         "mg" | "milligram" | "milligrams" => (UnitKind::Weight, "mg", 0.001),
         "g" | "gram" | "grams" => (UnitKind::Weight, "g", 1.0),
         "kg" | "kilogram" | "kilograms" => (UnitKind::Weight, "kg", 1000.0),
+        "t" | "tonne" | "tonnes" | "metric ton" => (UnitKind::Weight, "t", 1_000_000.0),
         "oz" | "ounce" | "ounces" => (UnitKind::Weight, "oz", 28.349_523_125),
         "lb" | "lbs" | "pound" | "pounds" => (UnitKind::Weight, "lb", 453.592_37),
+        "st" | "stone" | "stones" => (UnitKind::Weight, "st", 6350.293_18),
 
         // Temperature
         "c" | "°c" | "celsius" => (UnitKind::Temp, "°C", 1.0),
@@ -767,33 +791,97 @@ fn lookup_unit(raw: &str) -> Option<UnitDef> {
         "k" | "kelvin" => (UnitKind::Temp, "K", 1.0),
 
         // Data (base: byte)
+        "bit" | "bits" => (UnitKind::Data, "bit", 0.125),
         "b" | "byte" | "bytes" => (UnitKind::Data, "B", 1.0),
         "kb" => (UnitKind::Data, "KB", 1_000.0),
         "mb" => (UnitKind::Data, "MB", 1_000_000.0),
         "gb" => (UnitKind::Data, "GB", 1_000_000_000.0),
         "tb" => (UnitKind::Data, "TB", 1_000_000_000_000.0),
+        "pb" => (UnitKind::Data, "PB", 1_000_000_000_000_000.0),
         "kib" => (UnitKind::Data, "KiB", 1024.0),
         "mib" => (UnitKind::Data, "MiB", 1_048_576.0),
         "gib" => (UnitKind::Data, "GiB", 1_073_741_824.0),
         "tib" => (UnitKind::Data, "TiB", 1_099_511_627_776.0),
+        "pib" => (UnitKind::Data, "PiB", 1_125_899_906_842_624.0),
+
+        // Bitrate / transfer speed (base: bytes per second)
+        "bps" | "b/s" => (UnitKind::Bitrate, "bps", 0.125),
+        "kbps" => (UnitKind::Bitrate, "Kbps", 125.0),
+        "mbps" => (UnitKind::Bitrate, "Mbps", 125_000.0),
+        "gbps" => (UnitKind::Bitrate, "Gbps", 125_000_000.0),
+        "kb/s" | "kbps_byte" => (UnitKind::Bitrate, "KB/s", 1_000.0),
+        "mb/s" => (UnitKind::Bitrate, "MB/s", 1_000_000.0),
+        "gb/s" => (UnitKind::Bitrate, "GB/s", 1_000_000_000.0),
 
         // Volume (base: liter)
-        "ml" | "milliliter" | "milliliters" => (UnitKind::Volume, "mL", 0.001),
-        "l" | "liter" | "liters" => (UnitKind::Volume, "L", 1.0),
+        "ml" | "milliliter" | "milliliters" | "millilitre" => (UnitKind::Volume, "mL", 0.001),
+        "l" | "liter" | "liters" | "litre" | "litres" => (UnitKind::Volume, "L", 1.0),
+        "m3" => (UnitKind::Volume, "m³", 1000.0),
+        "tsp" | "teaspoon" | "teaspoons" => (UnitKind::Volume, "tsp", 0.004_928_921_593_75),
+        "tbsp" | "tablespoon" | "tablespoons" => (UnitKind::Volume, "tbsp", 0.014_786_764_781_25),
+        "floz" | "fl oz" => (UnitKind::Volume, "fl oz", 0.029_573_529_562_5),
+        "cup" | "cups" => (UnitKind::Volume, "cup", 0.236_588_236_5),
+        "pt" | "pint" | "pints" => (UnitKind::Volume, "pt", 0.473_176_473),
+        "qt" | "quart" | "quarts" => (UnitKind::Volume, "qt", 0.946_352_946),
         "gal" | "gallon" | "gallons" => (UnitKind::Volume, "gal", 3.785_411_784),
-        "floz" => (UnitKind::Volume, "fl oz", 0.029_573_529_562_5),
 
         // Time (base: second)
+        "ns" => (UnitKind::Time, "ns", 1e-9),
+        "us" | "µs" => (UnitKind::Time, "µs", 1e-6),
         "ms" => (UnitKind::Time, "ms", 0.001),
         "s" | "sec" | "secs" | "second" | "seconds" => (UnitKind::Time, "s", 1.0),
         "min" | "mins" | "minute" | "minutes" => (UnitKind::Time, "min", 60.0),
         "h" | "hr" | "hrs" | "hour" | "hours" => (UnitKind::Time, "hr", 3600.0),
-        "d" | "day" | "days" => (UnitKind::Time, "d", 86400.0),
+        "d" | "day" | "days" => (UnitKind::Time, "d", 86_400.0),
+        "wk" | "wks" | "week" | "weeks" => (UnitKind::Time, "wk", 604_800.0),
+        "mo" | "month" | "months" => (UnitKind::Time, "mo", 2_629_746.0),
+        "yr" | "yrs" | "year" | "years" => (UnitKind::Time, "yr", 31_556_952.0),
 
         // Speed (base: m/s)
         "m/s" | "mps" => (UnitKind::Speed, "m/s", 1.0),
         "km/h" | "kmh" | "kph" => (UnitKind::Speed, "km/h", 1.0 / 3.6),
         "mph" => (UnitKind::Speed, "mph", 0.44704),
+        "kn" | "kt" | "knot" | "knots" => (UnitKind::Speed, "kn", 1852.0 / 3600.0),
+        "ft/s" | "fps" => (UnitKind::Speed, "ft/s", 0.3048),
+
+        // Energy (base: joule)
+        "j" | "joule" | "joules" => (UnitKind::Energy, "J", 1.0),
+        "kj" | "kilojoule" | "kilojoules" => (UnitKind::Energy, "kJ", 1000.0),
+        "mj" => (UnitKind::Energy, "MJ", 1_000_000.0),
+        "cal" | "calorie" | "calories" => (UnitKind::Energy, "cal", 4.184),
+        "kcal" | "kilocalorie" | "kilocalories" => (UnitKind::Energy, "kcal", 4184.0),
+        "wh" => (UnitKind::Energy, "Wh", 3600.0),
+        "kwh" => (UnitKind::Energy, "kWh", 3_600_000.0),
+        "btu" => (UnitKind::Energy, "BTU", 1055.055_852_62),
+        "ev" => (UnitKind::Energy, "eV", 1.602_176_634e-19),
+
+        // Power (base: watt)
+        "w" | "watt" | "watts" => (UnitKind::Power, "W", 1.0),
+        "kw" | "kilowatt" | "kilowatts" => (UnitKind::Power, "kW", 1000.0),
+        "mw" | "megawatt" | "megawatts" => (UnitKind::Power, "MW", 1_000_000.0),
+        "hp" | "horsepower" => (UnitKind::Power, "hp", 745.699_871_582_270_2),
+
+        // Pressure (base: pascal)
+        "pa" | "pascal" | "pascals" => (UnitKind::Pressure, "Pa", 1.0),
+        "kpa" => (UnitKind::Pressure, "kPa", 1000.0),
+        "mpa" => (UnitKind::Pressure, "MPa", 1_000_000.0),
+        "bar" => (UnitKind::Pressure, "bar", 100_000.0),
+        "mbar" | "hpa" => (UnitKind::Pressure, "mbar", 100.0),
+        "psi" => (UnitKind::Pressure, "psi", 6894.757_293_168),
+        "atm" => (UnitKind::Pressure, "atm", 101_325.0),
+        "mmhg" | "torr" => (UnitKind::Pressure, "mmHg", 133.322_387_415),
+
+        // Angle (base: degree)
+        "deg" | "degree" | "degrees" | "°" => (UnitKind::Angle, "°", 1.0),
+        "rad" | "radian" | "radians" => (UnitKind::Angle, "rad", 180.0 / std::f64::consts::PI),
+        "grad" | "gradian" => (UnitKind::Angle, "grad", 0.9),
+        "turn" | "turns" | "rev" => (UnitKind::Angle, "turn", 360.0),
+
+        // Frequency (base: hertz)
+        "hz" => (UnitKind::Frequency, "Hz", 1.0),
+        "khz" => (UnitKind::Frequency, "kHz", 1_000.0),
+        "mhz" => (UnitKind::Frequency, "MHz", 1_000_000.0),
+        "ghz" => (UnitKind::Frequency, "GHz", 1_000_000_000.0),
         _ => return None,
     };
     Some(UnitDef {
@@ -801,6 +889,62 @@ fn lookup_unit(raw: &str) -> Option<UnitDef> {
         canonical: def.1,
         to_base: def.2,
     })
+}
+
+fn eval_base_conversion(lhs: &str, rhs: &str) -> Option<ConversionResult> {
+    let target_base = match rhs.trim() {
+        "hex" | "hexadecimal" => 16,
+        "bin" | "binary" => 2,
+        "oct" | "octal" => 8,
+        "dec" | "decimal" => 10,
+        _ => return None,
+    };
+    let clean = lhs.trim().replace('_', "");
+    let value: i128 = if let Some(h) = clean.strip_prefix("0x") {
+        i128::from_str_radix(h, 16).ok()?
+    } else if let Some(b) = clean.strip_prefix("0b") {
+        i128::from_str_radix(b, 2).ok()?
+    } else if let Some(o) = clean.strip_prefix("0o") {
+        i128::from_str_radix(o, 8).ok()?
+    } else {
+        clean.parse::<i128>().ok()?
+    };
+
+    let (unit, display) = match target_base {
+        16 => ("hex", format!("0x{value:X}")),
+        2 => ("bin", format!("0b{value:b}")),
+        8 => ("oct", format!("0o{value:o}")),
+        _ => ("dec", format!("{value}")),
+    };
+    Some(ConversionResult {
+        value: value as f64,
+        unit,
+        display,
+    })
+}
+
+/// Parses compound feet+inches like `5'10"`, `5' 10`, or `5ft 10in` into total meters.
+fn parse_feet_inches_meters(lhs: &str) -> Option<f64> {
+    let s = lhs.trim();
+    if let Some((ft_part, rest)) = s.split_once('\'') {
+        let ft: f64 = ft_part.trim().parse().ok()?;
+        let in_part = rest.trim().trim_end_matches('"').trim_end_matches("in").trim();
+        let inches: f64 = if in_part.is_empty() {
+            0.0
+        } else {
+            in_part.parse().ok()?
+        };
+        return Some(ft * 0.3048 + inches * 0.0254);
+    }
+    if let Some((ft_part, rest)) = s.split_once("ft") {
+        let ft: f64 = ft_part.trim().parse().ok()?;
+        let in_part = rest.trim().trim_end_matches("inches").trim_end_matches("inch").trim_end_matches("in").trim();
+        if !in_part.is_empty() {
+            let inches: f64 = in_part.parse().ok()?;
+            return Some(ft * 0.3048 + inches * 0.0254);
+        }
+    }
+    None
 }
 
 pub fn eval_conversion(input: &str) -> Option<ConversionResult> {
@@ -813,18 +957,55 @@ pub fn eval_conversion(input: &str) -> Option<ConversionResult> {
     let (lhs, rhs) = lower
         .split_once(" to ")
         .or_else(|| lower.split_once(" in "))
+        .or_else(|| lower.split_once(" as "))
         .or_else(|| lower.split_once("->"))?;
     let lhs = lhs.trim();
-    let to_unit = lookup_unit(rhs.trim())?;
+    let rhs = rhs.trim();
 
-    // Split numeric prefix from unit suffix (handles both "12 km" and "12km").
-    let split_at = lhs
-        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
-        .unwrap_or(lhs.len());
-    let num_str = lhs[..split_at].trim();
-    let from_str = lhs[split_at..].trim();
-    let num: f64 = num_str.parse().ok()?;
-    let from_unit = lookup_unit(from_str)?;
+    if let Some(base_res) = eval_base_conversion(lhs, rhs) {
+        return Some(base_res);
+    }
+
+    let to_unit = lookup_unit(rhs)?;
+
+    // Support compound feet+inches like `5'10" to cm` or `5ft 10in to cm`.
+    if to_unit.kind == UnitKind::Length {
+        if let Some(meters) = parse_feet_inches_meters(lhs) {
+            let value = meters / to_unit.to_base;
+            if value.is_finite() {
+                return Some(ConversionResult {
+                    value,
+                    unit: to_unit.canonical,
+                    display: format!("{} {}", format_number_compact(value), to_unit.canonical),
+                });
+            }
+        }
+    }
+
+    // Split numeric/math prefix from trailing unit suffix (handles "12 km", "12km",
+    // "(10 + 5) km", "2*3.5 gb", etc.).
+    let (num, from_unit) = if let Some(sp) = lhs.rfind(' ') {
+        let maybe_unit = lookup_unit(&lhs[sp..]);
+        if let Some(u) = maybe_unit {
+            let prefix = lhs[..sp].trim();
+            let val = prefix.parse::<f64>().ok().or_else(|| eval_expr(prefix))?;
+            (val, u)
+        } else {
+            let split_at = lhs
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
+                .unwrap_or(lhs.len());
+            let num: f64 = lhs[..split_at].trim().parse().ok()?;
+            let u = lookup_unit(lhs[split_at..].trim())?;
+            (num, u)
+        }
+    } else {
+        let split_at = lhs
+            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
+            .unwrap_or(lhs.len());
+        let num: f64 = lhs[..split_at].trim().parse().ok()?;
+        let u = lookup_unit(lhs[split_at..].trim())?;
+        (num, u)
+    };
 
     if from_unit.kind != to_unit.kind {
         return None;
@@ -861,8 +1042,14 @@ pub fn eval_conversion(input: &str) -> Option<ConversionResult> {
 
 fn format_number_compact(val: f64) -> String {
     let normalized = if val.abs() < 1e-12 { 0.0 } else { val };
+    if normalized == 0.0 {
+        return "0".to_string();
+    }
     if normalized.fract().abs() < 1e-6 && normalized.abs() < 1e15 {
         format!("{:.0}", normalized)
+    } else if normalized.abs() < 0.01 {
+        let s = format!("{:.6}", normalized);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
     } else {
         let s = format!("{:.3}", normalized);
         s.trim_end_matches('0').trim_end_matches('.').to_string()
@@ -1023,6 +1210,18 @@ Exec=firefox --new-window
         assert_eq!(eval_conversion("1024 mib to gib").unwrap().display, "1 GiB");
         assert_eq!(eval_conversion("2h to min").unwrap().display, "120 min");
         assert_eq!(eval_conversion("100 km/h -> mph").unwrap().display, "62.137 mph");
+        assert_eq!(eval_conversion("5'10\" to cm").unwrap().display, "177.8 cm");
+        assert_eq!(eval_conversion("5ft 10in to cm").unwrap().display, "177.8 cm");
+        assert_eq!(eval_conversion("100 mbps to mb/s").unwrap().display, "12.5 MB/s");
+        assert_eq!(eval_conversion("255 to hex").unwrap().display, "0xFF");
+        assert_eq!(eval_conversion("0xff to dec").unwrap().display, "255");
+        assert_eq!(eval_conversion("42 to bin").unwrap().display, "0b101010");
+        assert_eq!(eval_conversion("64 to oct").unwrap().display, "0o100");
+        assert_eq!(eval_conversion("(10 + 5) km as mi").unwrap().display, "9.321 mi");
+        assert_eq!(eval_conversion("1 kwh to kcal").unwrap().display, "860.421 kcal");
+        assert_eq!(eval_conversion("1 atm to psi").unwrap().display, "14.696 psi");
+        assert_eq!(eval_conversion("180 deg to rad").unwrap().display, "3.142 rad");
+        assert_eq!(eval_conversion("1 m to mi").unwrap().display, "0.000621 mi");
         assert!(eval_conversion("10 km to kg").is_none());
         assert!(eval_conversion("hello to world").is_none());
     }

@@ -494,6 +494,7 @@ impl IslandPill {
         // ------------------------------------------------------------------
         let done_row = GtkBox::new(Orientation::Horizontal, 12);
         done_row.add_css_class("island-pill-row");
+        done_row.add_css_class("island-done-row");
         done_row.set_halign(Align::Center);
         done_row.set_valign(Align::Center);
         done_row.set_size_request(-1, 44);

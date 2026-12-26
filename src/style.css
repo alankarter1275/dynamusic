@@ -103,6 +103,24 @@ entry:focus-visible {
     border-radius: 36px;
 }
 
+#morph_box.expanded.coffee-card-mode {
+    min-width: 430px;
+    min-height: 222px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.coffee-active-card-mode {
+    min-width: 430px;
+    min-height: 274px;
+    border-radius: 36px;
+}
+
+#morph_box.expanded.wifi-pw-card-mode {
+    min-width: 430px;
+    min-height: 230px;
+    border-radius: 36px;
+}
+
 #morph_box.expanded.peek-card-mode {
     min-width: 430px;
     min-height: 140px;
@@ -123,8 +141,11 @@ entry:focus-visible {
 
 #morph_box.expanded.calc-card-mode {
     min-width: 430px;
-    min-height: 210px;
+    min-height: 196px;
     border-radius: 36px;
+}
+#morph_box.expanded.calc-card-mode .iv2-panel {
+    padding: 16px;
 }
 
 #morph_box.expanded.power-card-mode {
@@ -490,14 +511,18 @@ button.island-ws-dot.urgent {
     font-weight: 500;
 }
 
+.island-done-row {
+    padding: 0px 7px 0px 18px;
+}
+
 button.iv2-pill-dismiss {
     background-color: @accent;
     color: @on_accent;
     border: none;
     box-shadow: none;
-    border-radius: 14px;
-    min-height: 28px;
-    padding: 0px 14px;
+    border-radius: 15px;
+    min-height: 30px;
+    padding: 0px 16px;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
     font-size: 13px;
     font-weight: 700;
@@ -682,13 +707,22 @@ switch.iv2-switch:checked slider {
 
 .iv2-search-field {
     background-color: @surface;
-    border: 1px solid @accent;
-    border-radius: 26px;
-    min-height: 52px;
-    padding: 0px 18px;
+    border: 1px solid alpha(@fg_main, 0.14);
+    border-radius: 22px;
+    min-height: 44px;
+    padding: 0px 16px;
     color: @text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
     font-size: 14px;
+}
+.iv2-search-field:focus {
+    border-color: @accent;
+}
+
+.iv2-coffee-custom-row button.iv2-action-btn {
+    min-height: 44px;
+    border-radius: 22px;
+    padding: 0px 20px;
 }
 
 .island-rec-dot {
@@ -832,10 +866,13 @@ button.island-drop-badge:hover {
 #main_container.floating-mode { min-width: 430px; min-height: 260px; }
 #main_container.clipboard-mode { min-width: 720px; min-height: 440px; }
 #main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
+#main_container.coffee-card-mode { min-width: 430px; min-height: 222px; }
+#main_container.coffee-active-card-mode { min-width: 430px; min-height: 274px; }
+#main_container.wifi-pw-card-mode { min-width: 430px; min-height: 230px; }
 #main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
-#main_container.calc-card-mode { min-width: 430px; min-height: 210px; }
+#main_container.calc-card-mode { min-width: 430px; min-height: 196px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
@@ -1229,14 +1266,19 @@ scrollbar, scrollbar contents, scrollbar slider {
 
 .iv2-big-result {
     background-color: @surface;
-    border-radius: 24px;
+    border-radius: 20px;
     padding: 16px 20px;
 }
 .iv2-big-result-val {
     color: @accent_text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 40px;
+    font-size: 38px;
     font-weight: 700;
+}
+.iv2-big-result-val.placeholder {
+    color: @text_faint;
+    font-size: 20px;
+    font-weight: 500;
 }
 
 button.iv2-list-row {

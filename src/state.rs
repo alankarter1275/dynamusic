@@ -353,8 +353,10 @@ impl WindowController {
             self.morph_box.add_css_class("compact-card-mode");
             self.main_container.add_css_class("compact-card-mode");
         } else {
-            self.morph_box.remove_css_class("compact-card-mode");
-            self.main_container.remove_css_class("compact-card-mode");
+            for cls in crate::action_center::ACTION_CENTER_MODE_CLASSES {
+                self.morph_box.remove_css_class(cls);
+                self.main_container.remove_css_class(cls);
+            }
         }
         if room == Room::Launcher {
             self.morph_box.add_css_class("launcher-card-mode");
@@ -521,8 +523,10 @@ impl WindowController {
             ctrl_done.main_container.remove_css_class("floating-mode");
             ctrl_done.morph_box.remove_css_class("clipboard-mode");
             ctrl_done.main_container.remove_css_class("clipboard-mode");
-            ctrl_done.morph_box.remove_css_class("compact-card-mode");
-            ctrl_done.main_container.remove_css_class("compact-card-mode");
+            for cls in crate::action_center::ACTION_CENTER_MODE_CLASSES {
+                ctrl_done.morph_box.remove_css_class(cls);
+                ctrl_done.main_container.remove_css_class(cls);
+            }
             ctrl_done.morph_box.remove_css_class("peek-card-mode");
             ctrl_done.main_container.remove_css_class("peek-card-mode");
             ctrl_done.morph_box.remove_css_class("calendar-card-mode");

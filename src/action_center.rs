@@ -114,6 +114,13 @@ impl Tile {
     }
 }
 
+pub const ACTION_CENTER_MODE_CLASSES: &[&str] = &[
+    "compact-card-mode",
+    "coffee-card-mode",
+    "coffee-active-card-mode",
+    "wifi-pw-card-mode",
+];
+
 #[derive(Clone)]
 pub struct ActionCenterPanel {
     pub container: GtkBox,
@@ -154,11 +161,14 @@ pub struct ActionCenterPanel {
 
     // Coffee presets
     coffee_dur_btns: Vec<(Option<u64>, Button)>,
+    coffee_status_lbl: Label,
     coffee_off_btn: Button,
+    coffee_active: Rc<Cell<bool>>,
 
     // Shared state
     on_toast: Rc<dyn Fn(&str, bool)>,
     on_recording_detected: Rc<RefCell<Option<Rc<dyn Fn(bool, u64)>>>>,
+    on_subpage_change: Rc<RefCell<Option<Rc<dyn Fn(&'static str)>>>>,
     vol_debounce: Rc<Cell<u64>>,
     bright_debounce: Rc<Cell<u64>>,
     night_debounce: Rc<Cell<u64>>,
@@ -333,7 +343,8 @@ impl ActionCenterPanel {
 
         let sound_scroll = ScrolledWindow::new();
         sound_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        sound_scroll.set_max_content_height(360);
+        sound_scroll.set_max_content_height(468);
+        sound_scroll.set_vexpand(true);
         sound_scroll.set_propagate_natural_height(true);
 
         let sound_inner = GtkBox::new(Orientation::Vertical, 10);
@@ -381,7 +392,8 @@ impl ActionCenterPanel {
         let wifi_list_box = GtkBox::new(Orientation::Vertical, 8);
         let wifi_scroll = ScrolledWindow::new();
         wifi_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        wifi_scroll.set_max_content_height(310);
+        wifi_scroll.set_max_content_height(468);
+        wifi_scroll.set_vexpand(true);
         wifi_scroll.set_propagate_natural_height(true);
         wifi_scroll.set_child(Some(&wifi_list_box));
         wifi_page.append(&w_hdr);
@@ -440,7 +452,8 @@ impl ActionCenterPanel {
         let bt_list_box = GtkBox::new(Orientation::Vertical, 8);
         let bt_scroll = ScrolledWindow::new();
         bt_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        bt_scroll.set_max_content_height(310);
+        bt_scroll.set_max_content_height(468);
+        bt_scroll.set_vexpand(true);
         bt_scroll.set_propagate_natural_height(true);
         bt_scroll.set_child(Some(&bt_list_box));
         bt_page.append(&b_hdr);
@@ -503,9 +516,9 @@ impl ActionCenterPanel {
             move || st_cb.set_visible_child_name("main"),
             false,
         );
-        let c_hint = Label::new(Some("Keep the screen awake for:"));
-        c_hint.add_css_class("iv2-sub");
-        c_hint.set_halign(Align::Start);
+        let coffee_status_lbl = Label::new(Some("Keep the screen awake for:"));
+        coffee_status_lbl.add_css_class("iv2-sub");
+        coffee_status_lbl.set_halign(Align::Start);
         let dur_row = GtkBox::new(Orientation::Horizontal, 6);
         let presets: &[(Option<u64>, &str)] = &[
             (Some(300), "5m"),
@@ -526,9 +539,10 @@ impl ActionCenterPanel {
 
         // Manual duration type-in row (e.g. "12m", "2h", "1h30m", "45")
         let custom_row = GtkBox::new(Orientation::Horizontal, 8);
+        custom_row.add_css_class("iv2-coffee-custom-row");
         let custom_entry = Entry::new();
         custom_entry.add_css_class("iv2-search-field");
-        custom_entry.set_placeholder_text(Some("Custom (e.g. 12m, 2h, 45)…"));
+        custom_entry.set_placeholder_text(Some("Custom: 12m, 2h, 1h30m, 45"));
         custom_entry.set_hexpand(true);
         let custom_go = action_btn("Start", ActionStyle::Primary);
         let ce_r = custom_entry.clone();
@@ -564,7 +578,7 @@ impl ActionCenterPanel {
         }
 
         coffee_page.append(&c_hdr);
-        coffee_page.append(&c_hint);
+        coffee_page.append(&coffee_status_lbl);
         coffee_page.append(&dur_row);
         coffee_page.append(&custom_row);
         coffee_page.append(&coffee_off_btn);
@@ -601,9 +615,12 @@ impl ActionCenterPanel {
             night_slider,
             night_ctrl,
             coffee_dur_btns,
+            coffee_status_lbl,
             coffee_off_btn,
+            coffee_active: Rc::new(Cell::new(false)),
             on_toast,
             on_recording_detected,
+            on_subpage_change: Rc::new(RefCell::new(None)),
             vol_debounce,
             bright_debounce,
             night_debounce,
@@ -737,10 +754,31 @@ impl ActionCenterPanel {
                     Some("display") => p.refresh_display(),
                     _ => {}
                 }
+                p.emit_subpage_mode();
             });
         }
 
         panel
+    }
+
+    pub fn set_on_subpage_change<F: Fn(&'static str) + 'static>(&self, cb: F) {
+        *self.on_subpage_change.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    fn current_mode_class(&self) -> &'static str {
+        match self.stack.visible_child_name().as_deref() {
+            Some("coffee") if self.coffee_active.get() => "coffee-active-card-mode",
+            Some("coffee") => "coffee-card-mode",
+            Some("wifi_pw") => "wifi-pw-card-mode",
+            _ => "compact-card-mode",
+        }
+    }
+
+    fn emit_subpage_mode(&self) {
+        let cls = self.current_mode_class();
+        if let Some(cb) = self.on_subpage_change.borrow().as_ref() {
+            cb(cls);
+        }
     }
 
     pub fn set_on_recording_detected(&self, cb: impl Fn(bool, u64) + 'static) {
@@ -821,8 +859,24 @@ impl ActionCenterPanel {
         } else {
             "Off".to_string()
         };
+        let was_active = self.coffee_active.replace(enabled);
         self.coffee_tile.set_state(enabled, &sub, None);
         self.coffee_off_btn.set_visible(enabled);
+        if enabled {
+            let status_txt = match remaining_secs {
+                Some(s) => format!("Awake · {} remaining", system::format_elapsed_mm_ss(s)),
+                None => "Awake · no time limit".to_string(),
+            };
+            self.coffee_status_lbl.set_label(&status_txt);
+            self.coffee_status_lbl.add_css_class("iv2-accent-text");
+        } else {
+            self.coffee_status_lbl
+                .set_label("Keep the screen awake for:");
+            self.coffee_status_lbl.remove_css_class("iv2-accent-text");
+        }
+        if was_active != enabled && self.stack.visible_child_name().as_deref() == Some("coffee") {
+            self.emit_subpage_mode();
+        }
         for (dur, btn) in &self.coffee_dur_btns {
             if enabled && *dur == selected {
                 btn.add_css_class("active");
@@ -848,6 +902,7 @@ impl ActionCenterPanel {
             "display" => self.refresh_display(),
             _ => {}
         }
+        self.emit_subpage_mode();
     }
 
     pub fn toggle_night_light(&self) -> Result<bool, String> {
