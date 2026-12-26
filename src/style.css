@@ -110,7 +110,7 @@ entry:focus-visible {
 
 #morph_box.expanded.compact-card-mode {
     min-width: 430px;
-    min-height: 564px;
+    min-height: 540px;
     border-radius: 36px;
 }
 
@@ -913,7 +913,7 @@ button.island-drop-badge:hover {
 #main_container.floating-mode { min-width: 430px; min-height: 296px; }
 #main_container.polkit-card-mode { min-width: 430px; min-height: 286px; }
 #main_container.clipboard-mode { min-width: 680px; min-height: 492px; }
-#main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
+#main_container.compact-card-mode { min-width: 430px; min-height: 540px; }
 #main_container.coffee-card-mode { min-width: 430px; min-height: 222px; }
 #main_container.coffee-active-card-mode { min-width: 430px; min-height: 274px; }
 #main_container.wifi-pw-card-mode { min-width: 430px; min-height: 230px; }
