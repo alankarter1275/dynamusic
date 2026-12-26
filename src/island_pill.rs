@@ -50,15 +50,28 @@ pub enum LiveActivity {
     Tray,
 }
 
-/// Non-wrapping physical strip state:
-/// - Items stay in the order they were started (`[A, B, C]`).
-/// - Opening a new item appends it to the end and expands it in place.
-/// - Swiping moves the expanded slot left/right across the strip while
-///   every other item stays in its own place as a compact 34px circle.
-#[derive(Debug, Clone, Default)]
+/// Physical strip with alternating middle insertion:
+/// - 1st: `[A]` (active = A)
+/// - 2nd: `[A, B]` (A on left, B active)
+/// - 3rd: `[A, C, B]` (A on left, C active, B on right)
+/// - 4th: `[A, C, D, B]` (A, C on left, D active, B on right)
+/// - 5th: `[A, C, E, D, B]` (A, C on left, E active, D, B on right)
+/// Swiping/clicking expands any item right in its own physical slot (no wrapping).
+#[derive(Debug, Clone)]
 pub struct ActivityOrder {
     order: Vec<LiveActivity>,
     active_idx: usize,
+    next_prev_left: bool,
+}
+
+impl Default for ActivityOrder {
+    fn default() -> Self {
+        Self {
+            order: Vec::new(),
+            active_idx: 0,
+            next_prev_left: true,
+        }
+    }
 }
 
 impl ActivityOrder {
@@ -68,8 +81,21 @@ impl ActivityOrder {
             if pos.is_some() {
                 return false;
             }
-            self.order.push(act);
-            self.active_idx = self.order.len() - 1;
+            if self.order.is_empty() {
+                self.order.push(act);
+                self.active_idx = 0;
+                self.next_prev_left = true;
+            } else if self.next_prev_left {
+                let insert_at = (self.active_idx + 1).min(self.order.len());
+                self.order.insert(insert_at, act);
+                self.active_idx = insert_at;
+                self.next_prev_left = false;
+            } else {
+                let insert_at = self.active_idx.min(self.order.len());
+                self.order.insert(insert_at, act);
+                self.active_idx = insert_at;
+                self.next_prev_left = true;
+            }
             true
         } else {
             let Some(i) = pos else {
@@ -78,6 +104,7 @@ impl ActivityOrder {
             self.order.remove(i);
             if self.order.is_empty() {
                 self.active_idx = 0;
+                self.next_prev_left = true;
             } else if i < self.active_idx {
                 self.active_idx -= 1;
             } else if self.active_idx >= self.order.len() {
@@ -381,7 +408,7 @@ impl IslandPill {
 
         let front_chip = GtkBox::new(Orientation::Horizontal, 0);
         front_chip.add_css_class("island-live-front");
-        front_chip.set_size_request(176, 36);
+        front_chip.set_size_request(-1, 36);
         front_chip.set_valign(Align::Center);
         front_chip.set_halign(Align::Center);
 
@@ -390,24 +417,23 @@ impl IslandPill {
         front_stack.set_transition_duration(120);
         front_stack.set_hhomogeneous(false);
         front_stack.set_vhomogeneous(false);
-        front_stack.set_hexpand(true);
-        front_stack.set_halign(Align::Fill);
+        front_stack.set_halign(Align::Center);
         front_stack.set_valign(Align::Center);
 
-        // Front page: Music
+        // Front page: Music (exact previous look: 30x30 round art flush with 3px border + title + EQ)
         let music_chip = GtkBox::new(Orientation::Horizontal, 8);
-        music_chip.add_css_class("island-live-inner");
+        music_chip.add_css_class("island-live-music-inner");
         music_chip.set_halign(Align::Center);
         music_chip.set_valign(Align::Center);
 
         let music_art_fallback = Overlay::new();
         music_art_fallback.add_css_class("island-music-art");
-        music_art_fallback.set_size_request(26, 26);
+        music_art_fallback.set_size_request(30, 30);
         music_art_fallback.set_valign(Align::Center);
         music_art_fallback.set_halign(Align::Center);
         music_art_fallback.set_overflow(gtk4::Overflow::Hidden);
         let art_spacer = GtkBox::new(Orientation::Horizontal, 0);
-        art_spacer.set_size_request(26, 26);
+        art_spacer.set_size_request(30, 30);
         music_art_fallback.set_child(Some(&art_spacer));
 
         let music_art_pic = Picture::new();
@@ -421,13 +447,13 @@ impl IslandPill {
         let music_title = Label::new(Some(""));
         music_title.add_css_class("island-music-title");
         music_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        music_title.set_max_width_chars(12);
+        music_title.set_max_width_chars(16);
         music_title.set_valign(Align::Center);
 
         let eq_levels = Rc::new(RefCell::new([0.45_f64, 0.95_f64, 0.65_f64]));
         let music_eq = DrawingArea::new();
         music_eq.set_content_width(15);
-        music_eq.set_content_height(16);
+        music_eq.set_content_height(18);
         music_eq.set_valign(Align::Center);
         {
             let lvls = eq_levels.clone();
@@ -485,33 +511,49 @@ impl IslandPill {
         timer_page.append(&timer_lbl);
         timer_page.append(&timer_time_label);
 
-        // Front page: Timer finished ("Time is up ×")
-        let done_page = GtkBox::new(Orientation::Horizontal, 8);
+        // Front page: Timer finished ("Time is up" + Dismiss pill button)
+        let done_page = GtkBox::new(Orientation::Horizontal, 10);
         done_page.add_css_class("island-live-inner");
         done_page.set_halign(Align::Center);
         done_page.set_valign(Align::Center);
         let done_lbl = Label::new(Some("Time is up"));
         done_lbl.add_css_class("island-done-text");
         done_lbl.set_valign(Align::Center);
-        let timer_dismiss_btn = Button::with_label("×");
-        timer_dismiss_btn.add_css_class("island-done-dismiss");
+        let timer_dismiss_btn = Button::with_label("Dismiss");
+        timer_dismiss_btn.add_css_class("island-done-dismiss-pill");
         timer_dismiss_btn.set_can_focus(false);
         timer_dismiss_btn.set_valign(Align::Center);
         done_page.append(&done_lbl);
         done_page.append(&timer_dismiss_btn);
 
-        // Front page: Drop Tray
-        let tray_page = GtkBox::new(Orientation::Horizontal, 7);
+        // Front page: Drop Tray (previous compact fanned mini-sheets + count!)
+        let tray_page = GtkBox::new(Orientation::Horizontal, 6);
         tray_page.add_css_class("island-live-inner");
         tray_page.set_halign(Align::Center);
         tray_page.set_valign(Align::Center);
-        let tray_ico = Label::new(Some("󰇚"));
-        tray_ico.add_css_class("island-tray-ico");
-        tray_ico.set_valign(Align::Center);
-        let tray_label = Label::new(Some("0 files"));
-        tray_label.add_css_class("island-tray-text");
+        let stack_ico = DrawingArea::new();
+        stack_ico.set_content_width(28);
+        stack_ico.set_content_height(18);
+        stack_ico.set_valign(Align::Center);
+        stack_ico.set_draw_func(|_, cr, _, _| {
+            let sheets: [(f64, (f64, f64, f64)); 3] = [
+                (1.0, (1.0, 0.835, 0.604)),   // #FFD59A amber
+                (8.5, (0.659, 0.796, 0.886)), // #A8CBE2 sky
+                (16.0, (1.0, 0.706, 0.671)),  // #FFB4AB pink
+            ];
+            for (x, (r, g, b)) in sheets {
+                draw_round_rect(cr, x, 1.5, 11.0, 15.0, 2.5);
+                cr.set_source_rgb(r, g, b);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgb(0.043, 0.063, 0.055);
+                cr.set_line_width(1.2);
+                let _ = cr.stroke();
+            }
+        });
+        let tray_label = Label::new(Some("0"));
+        tray_label.add_css_class("island-drop-count");
         tray_label.set_valign(Align::Center);
-        tray_page.append(&tray_ico);
+        tray_page.append(&stack_ico);
         tray_page.append(&tray_label);
 
         front_stack.add_named(&music_chip, Some("music"));
@@ -1092,11 +1134,7 @@ impl IslandPill {
     pub fn set_drop_count(&self, count: usize) {
         self.tray_count.set(count);
         if count > 0 {
-            self.tray_label.set_label(&if count == 1 {
-                "1 file".to_string()
-            } else {
-                format!("{count} files")
-            });
+            self.tray_label.set_label(&format!("{count}"));
         }
         self.activities.borrow_mut().set_active(LiveActivity::Tray, count > 0);
         self.refresh_live_ui();
@@ -1354,48 +1392,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_activity_strip_keeps_physical_order_without_wrapping() {
+    fn test_activity_strip_alternates_left_and_right_around_middle() {
         let mut ao = ActivityOrder::default();
         assert_eq!(ao.front(), None);
 
-        // Start 1st -> [Music], expanded = Music
+        // 1st -> [M]
         ao.set_active(LiveActivity::Music, true);
         assert_eq!(ao.items(), &[LiveActivity::Music]);
         assert_eq!(ao.front(), Some(LiveActivity::Music));
 
-        // Start 2nd -> [Music, Timer], expanded = Timer (Music stays left)
+        // 2nd -> [M, T] (1st on left, 2nd in middle)
         ao.set_active(LiveActivity::Timer, true);
         assert_eq!(ao.items(), &[LiveActivity::Music, LiveActivity::Timer]);
         assert_eq!(ao.front(), Some(LiveActivity::Timer));
 
-        // Start 3rd -> [Music, Timer, Tray], expanded = Tray (Music & Timer stay left)
+        // 3rd -> [M, D, T] (1st left, 3rd middle, 2nd right)
         ao.set_active(LiveActivity::Tray, true);
         assert_eq!(
             ao.items(),
-            &[LiveActivity::Music, LiveActivity::Timer, LiveActivity::Tray]
+            &[LiveActivity::Music, LiveActivity::Tray, LiveActivity::Timer]
         );
         assert_eq!(ao.front(), Some(LiveActivity::Tray));
 
-        // Cannot step past right end
-        assert!(!ao.step(1));
-        assert_eq!(ao.front(), Some(LiveActivity::Tray));
+        // 4th -> [M, D, R, T] (3rd joins 1st on left, 4th middle, 2nd right)
+        ao.set_active(LiveActivity::Recording, true);
+        assert_eq!(
+            ao.items(),
+            &[
+                LiveActivity::Music,
+                LiveActivity::Tray,
+                LiveActivity::Recording,
+                LiveActivity::Timer
+            ]
+        );
+        assert_eq!(ao.front(), Some(LiveActivity::Recording));
 
-        // Step left -> Timer (1 left, 1 right)
+        // 5th -> [M, D, F, R, T] (4th joins 2nd on right, 5th middle)
+        ao.set_active(LiveActivity::TimerDone, true);
+        assert_eq!(
+            ao.items(),
+            &[
+                LiveActivity::Music,
+                LiveActivity::Tray,
+                LiveActivity::TimerDone,
+                LiveActivity::Recording,
+                LiveActivity::Timer
+            ]
+        );
+        assert_eq!(ao.front(), Some(LiveActivity::TimerDone));
+
+        // Swipe left/right moves across physical slots without wrapping
         assert!(ao.step(-1));
-        assert_eq!(ao.front(), Some(LiveActivity::Timer));
-
-        // Step left -> Music (0 left, 2 right)
+        assert_eq!(ao.front(), Some(LiveActivity::Tray));
         assert!(ao.step(-1));
         assert_eq!(ao.front(), Some(LiveActivity::Music));
-        assert!(!ao.step(-1)); // stops cleanly at left end
-
-        // Clicking Tray jumps straight to index 2 (2 left)
-        assert!(ao.select(LiveActivity::Tray));
-        assert_eq!(ao.front(), Some(LiveActivity::Tray));
-
-        // Removing middle keeps order intact
-        ao.set_active(LiveActivity::Timer, false);
-        assert_eq!(ao.items(), &[LiveActivity::Music, LiveActivity::Tray]);
-        assert_eq!(ao.front(), Some(LiveActivity::Tray));
+        assert!(!ao.step(-1));
+        assert!(ao.select(LiveActivity::Timer));
+        assert!(!ao.step(1));
     }
 }
