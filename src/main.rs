@@ -2119,6 +2119,53 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 std::thread::sleep(std::time::Duration::from_secs(30));
             });
     }
+    // Instant event-driven battery updates (plug/unplug & charge changes) with 0% idle CPU.
+    {
+        let (bat_tx, bat_rx) = async_channel::bounded::<Option<pill_data::BatteryInfo>>(4);
+        let pill_bat = widgets.island_pill.clone();
+        glib::spawn_future_local(async move {
+            while let Ok(bat) = bat_rx.recv().await {
+                pill_bat.set_battery(bat);
+            }
+        });
+        let _ = std::thread::Builder::new()
+            .name("dynamusic-bat-udev".to_string())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                use std::io::{BufRead, BufReader};
+                loop {
+                    let mut child = match std::process::Command::new("udevadm")
+                        .args(["monitor", "--udev", "--subsystem-match=power_supply"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                    {
+                        Ok(c) => c,
+                        Err(_) => return,
+                    };
+                    if let Some(stdout) = child.stdout.take() {
+                        let reader = BufReader::new(stdout);
+                        for line in reader.lines().map_while(Result::ok) {
+                            if line.contains("power_supply") && line.contains("change") {
+                                if bat_tx.send_blocking(pill_data::read_battery()).is_err() {
+                                    let _ = child.kill();
+                                    return;
+                                }
+                                // Brief follow-up read so BAT0/status catches up with AC0/online.
+                                std::thread::sleep(std::time::Duration::from_millis(200));
+                                if bat_tx.send_blocking(pill_data::read_battery()).is_err() {
+                                    let _ = child.kill();
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    let _ = child.wait();
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            });
+    }
     {
         let qp = q_panel.clone();
         let wc = win_ctrl.clone();
