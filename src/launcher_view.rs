@@ -47,6 +47,7 @@ pub struct LauncherPanel {
     calc_back_btn: Button,
     search_mode: Rc<Cell<SearchMode>>,
     scroll: ScrolledWindow,
+    smooth_scroll: crate::island_widgets::SmoothScroll,
     results_box: GtkBox,
     calc_card: GtkBox,
     calc_expr_lbl: Label,
@@ -146,6 +147,7 @@ impl LauncherPanel {
         scroll.set_max_content_height(312);
         scroll.set_propagate_natural_height(true);
         scroll.set_child(Some(&results_box));
+        let smooth_scroll = crate::island_widgets::SmoothScroll::new(&scroll, scroll.vadjustment());
 
         // Inline big-result cards (Calculator 19 & Convert 20)
         let calc_card = GtkBox::new(Orientation::Vertical, 4);
@@ -629,6 +631,7 @@ impl LauncherPanel {
             calc_back_btn,
             search_mode: Rc::new(Cell::new(SearchMode::Normal)),
             scroll,
+            smooth_scroll,
             results_box,
             calc_card,
             calc_expr_lbl,
@@ -1118,34 +1121,15 @@ impl LauncherPanel {
             new_w.clone()
         };
 
-        let scroll = self.scroll.clone();
-        let results_box = self.results_box.clone();
         let next_idx = self.selected_idx.get();
-        let ensure_visible = move || {
-            let adj = scroll.vadjustment();
-            let page = adj.page_size();
-            if page <= 0.0 {
-                return;
-            }
-            if next_idx == 0 {
-                adj.set_value(0.0);
-                return;
-            }
-            let Some(bounds) = next_widget.compute_bounds(&results_box) else {
-                return;
-            };
-            let top = bounds.y() as f64;
-            let bottom = top + bounds.height() as f64;
-            let view_top = adj.value();
-            let margin = 8.0;
-            if top - margin < view_top {
-                adj.set_value((top - margin).max(0.0));
-            } else if bottom + margin > view_top + page {
-                let max_val = (adj.upper() - page).max(0.0);
-                adj.set_value((bottom + margin - page).clamp(0.0, max_val));
-            }
-        };
-        glib::idle_add_local_once(ensure_visible);
+        if next_idx == 0 {
+            self.smooth_scroll.to(0.0);
+            return;
+        }
+        if let Some(bounds) = next_widget.compute_bounds(&self.results_box) {
+            self.smooth_scroll
+                .reveal(bounds.y() as f64, bounds.height() as f64, 8.0);
+        }
     }
 
     pub fn move_power_selection(&self, delta: isize) {
@@ -1261,7 +1245,7 @@ impl LauncherPanel {
 
         *self.current_results.borrow_mut() = visible.clone();
         self.selected_idx.set(0);
-        self.scroll.vadjustment().set_value(0.0);
+        self.smooth_scroll.snap(0.0);
 
         if visible.is_empty() {
             self.results_box.append(&empty_state(

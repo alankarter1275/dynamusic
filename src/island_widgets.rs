@@ -393,3 +393,130 @@ pub fn empty_state(icon: &str, title: &str, subtitle: &str) -> GtkBox {
     box_v.append(&sub);
     box_v
 }
+
+/// Frame-synced exponential smooth scroller for GTK4 `ScrolledWindow`s.
+/// Keeps keyboard focus in the search box and animates `adj` with a single
+/// tick callback while picking up rapid target updates smoothly.
+#[derive(Clone)]
+pub struct SmoothScroll {
+    view: gtk4::Widget,
+    adj: gtk4::Adjustment,
+    target: Rc<Cell<f64>>,
+    running: Rc<Cell<bool>>,
+    self_setting: Rc<Cell<bool>>,
+    gen: Rc<Cell<u64>>,
+}
+
+impl SmoothScroll {
+    pub fn new(scroll: &gtk4::ScrolledWindow, adj: gtk4::Adjustment) -> Self {
+        // Prevent GTK from snapping focus changes straight to the Viewport.
+        if let Some(child) = scroll.child() {
+            if let Ok(vp) = child.downcast::<gtk4::Viewport>() {
+                vp.set_scroll_to_focus(false);
+            }
+        }
+        let target = Rc::new(Cell::new(adj.value()));
+        let running = Rc::new(Cell::new(false));
+        let self_setting = Rc::new(Cell::new(false));
+        let gen = Rc::new(Cell::new(0u64));
+
+        // Cancel an active glide if the user scrolls manually with wheel/touchpad.
+        {
+            let ss = self_setting.clone();
+            let run = running.clone();
+            let tgt = target.clone();
+            let g = gen.clone();
+            adj.connect_value_changed(move |a| {
+                if ss.get() {
+                    return;
+                }
+                if run.replace(false) {
+                    g.set(g.get().wrapping_add(1));
+                }
+                tgt.set(a.value());
+            });
+        }
+
+        Self {
+            view: scroll.clone().upcast(),
+            adj,
+            target,
+            running,
+            self_setting,
+            gen,
+        }
+    }
+
+    /// Scroll smoothly just enough to reveal an item at `[start, start + size]`.
+    pub fn reveal(&self, start: f64, size: f64, margin: f64) {
+        let page = self.adj.page_size();
+        if page <= 0.0 {
+            return;
+        }
+        let at = if self.running.get() {
+            self.target.get()
+        } else {
+            self.adj.value()
+        };
+        if start - margin < at {
+            self.to(start - margin);
+        } else if start + size + margin > at + page {
+            self.to(start + size + margin - page);
+        }
+    }
+
+    /// Glide smoothly to `value`.
+    pub fn to(&self, value: f64) {
+        let max = (self.adj.upper() - self.adj.page_size()).max(self.adj.lower());
+        self.target.set(value.clamp(self.adj.lower(), max));
+        if self.running.replace(true) {
+            return; // already ticking; it will pick up the updated target
+        }
+        let token = self.gen.get().wrapping_add(1);
+        self.gen.set(token);
+        let this = self.clone();
+        let last = Cell::new(None::<i64>);
+        self.view.add_tick_callback(move |_, clock| {
+            if !this.running.get() || this.gen.get() != token {
+                return gtk4::glib::ControlFlow::Break;
+            }
+            let now = clock.frame_time();
+            let raw_dt = last
+                .replace(Some(now))
+                .map_or(1.0 / 60.0, |p| (now - p) as f64 / 1e6);
+            // Clamp dt so a slow frame never teleports the list.
+            let dt = raw_dt.clamp(1.0 / 240.0, 0.05);
+            let (cur, goal) = (this.adj.value(), this.target.get());
+            let next = cur + (goal - cur) * (1.0 - (-dt / 0.06).exp());
+            if (goal - next).abs() < 0.5 {
+                this.self_setting.set(true);
+                this.adj.set_value(goal);
+                this.self_setting.set(false);
+                this.running.set(false);
+                return gtk4::glib::ControlFlow::Break;
+            }
+            this.self_setting.set(true);
+            this.adj.set_value(next);
+            this.self_setting.set(false);
+            gtk4::glib::ControlFlow::Continue
+        });
+    }
+
+    /// Stop any running glide and jump immediately (use on open/reset/filter).
+    pub fn snap(&self, value: f64) {
+        self.cancel();
+        let max = (self.adj.upper() - self.adj.page_size()).max(self.adj.lower());
+        let clamped = value.clamp(self.adj.lower(), max);
+        self.self_setting.set(true);
+        self.adj.set_value(clamped);
+        self.self_setting.set(false);
+        self.target.set(clamped);
+    }
+
+    /// Cancel any running glide without moving the scrollbar.
+    pub fn cancel(&self) {
+        if self.running.replace(false) {
+            self.gen.set(self.gen.get().wrapping_add(1));
+        }
+    }
+}

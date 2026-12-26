@@ -64,6 +64,7 @@ pub struct ClipboardPanel {
     wipe_bar: GtkBox,
     search_entry: SearchEntry,
     scroll: ScrolledWindow,
+    smooth_scroll: crate::island_widgets::SmoothScroll,
     grid: Grid,
     empty_box: GtkBox,
     empty_title: Label,
@@ -202,6 +203,7 @@ impl ClipboardPanel {
         grid.set_margin_start(2);
         grid.set_margin_end(2);
         scroll.set_child(Some(&grid));
+        let smooth_scroll = crate::island_widgets::SmoothScroll::new(&scroll, scroll.vadjustment());
 
         // Empty state (42-empty-clipboard.png)
         let empty_box = GtkBox::new(Orientation::Vertical, 4);
@@ -399,6 +401,7 @@ impl ClipboardPanel {
             wipe_bar,
             search_entry,
             scroll,
+            smooth_scroll,
             grid,
             empty_box,
             empty_title,
@@ -621,6 +624,7 @@ impl ClipboardPanel {
     }
 
     pub fn release_ephemeral_ui(&self) {
+        self.smooth_scroll.cancel();
         self.ql_gen.set(self.ql_gen.get().wrapping_add(1));
         self.list_gen.set(self.list_gen.get().wrapping_add(1));
         while let Some(c) = self.grid.first_child() {
@@ -914,7 +918,7 @@ impl ClipboardPanel {
             self.card_buttons.borrow_mut().push(card);
             self.card_badges.borrow_mut().push(badge);
         }
-        self.scroll.vadjustment().set_value(0.0);
+        self.smooth_scroll.snap(0.0);
         self.sync_badges_and_dock();
         self.queue_visible_thumbnails();
     }
@@ -1214,31 +1218,14 @@ impl ClipboardPanel {
         drop(btns);
         self.sync_badges_and_dock();
 
-        let scroll = self.scroll.clone();
-        let grid = self.grid.clone();
-        glib::idle_add_local_once(move || {
-            let adj = scroll.vadjustment();
-            let page = adj.page_size();
-            if page <= 0.0 {
-                return;
-            }
-            if clamped < GRID_COLS {
-                adj.set_value(0.0);
-                return;
-            }
-            let Some(b) = target_w.compute_bounds(&grid) else {
-                return;
-            };
-            let top = b.y() as f64;
-            let bot = top + b.height() as f64;
-            let vt = adj.value();
-            if top - 8.0 < vt {
-                adj.set_value((top - 8.0).max(0.0));
-            } else if bot + 8.0 > vt + page {
-                let max_v = (adj.upper() - page).max(0.0);
-                adj.set_value((bot + 8.0 - page).clamp(0.0, max_v));
-            }
-        });
+        if clamped < GRID_COLS {
+            self.smooth_scroll.to(0.0);
+            return;
+        }
+        if let Some(b) = target_w.compute_bounds(&self.grid) {
+            self.smooth_scroll
+                .reveal(b.y() as f64, b.height() as f64, 8.0);
+        }
     }
 
     fn toggle_select_current(&self) {
