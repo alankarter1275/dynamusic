@@ -13,13 +13,7 @@ use gtk4::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-// Exact DESIGN.md default teal hex helpers (RGB 0..1) used by Cairo widgets.
-// Keeping these in sync with CSS @define-color tokens lets Cairo draw crisp
-// thumb-less sliders and wavy progress bars with zero GTK theme leakage.
-const ACCENT_RGB: (f64, f64, f64) = (94.0 / 255.0, 219.0 / 255.0, 184.0 / 255.0); // #5EDBB8
-const ON_ACCENT_RGB: (f64, f64, f64) = (0.0, 56.0 / 255.0, 43.0 / 255.0); // #00382B
-const TRACK_RGB: (f64, f64, f64) = (48.0 / 255.0, 54.0 / 255.0, 52.0 / 255.0); // #303634
-const REST_LINE_RGB: (f64, f64, f64) = (63.0 / 255.0, 73.0 / 255.0, 70.0 / 255.0); // #3F4946
+// Shared theme palette helper (synced whenever the user switches themes).
 
 pub fn draw_rounded_rect_asym(
     cr: &cairo::Context,
@@ -91,16 +85,17 @@ impl SplitSlider {
                 let raw_handle_x = (wf - handle_w) * val;
                 let handle_x = raw_handle_x.clamp(min_fill * val.min(1.0), max_handle_x);
 
+                let pal = crate::theme::active_palette();
                 // Filled segment (left)
                 let fill_w = (handle_x - gap).max(0.0);
                 if fill_w > 2.0 {
-                    cr.set_source_rgb(ACCENT_RGB.0, ACCENT_RGB.1, ACCENT_RGB.2);
+                    cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
                     draw_rounded_rect_asym(cr, 0.0, bar_y, fill_w, bar_h, 12.0, 4.0, 4.0, 12.0);
                     let _ = cr.fill();
                 }
 
                 // Accent handle (5 x 44)
-                cr.set_source_rgb(ACCENT_RGB.0, ACCENT_RGB.1, ACCENT_RGB.2);
+                cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
                 draw_rounded_rect_asym(cr, handle_x, 0.0, handle_w, hf, 2.5, 2.5, 2.5, 2.5);
                 let _ = cr.fill();
 
@@ -108,7 +103,7 @@ impl SplitSlider {
                 let rest_x = handle_x + handle_w + gap;
                 let rest_w = (wf - rest_x).max(0.0);
                 if rest_w > 2.0 {
-                    cr.set_source_rgb(TRACK_RGB.0, TRACK_RGB.1, TRACK_RGB.2);
+                    cr.set_source_rgb(pal.control.0, pal.control.1, pal.control.2);
                     draw_rounded_rect_asym(cr, rest_x, bar_y, rest_w, bar_h, 4.0, 12.0, 12.0, 4.0);
                     let _ = cr.fill();
                 }
@@ -116,7 +111,7 @@ impl SplitSlider {
                 // Icon inside left edge of filled part
                 if fill_w >= 26.0 {
                     let glyph = ico_ref.borrow();
-                    cr.set_source_rgb(ON_ACCENT_RGB.0, ON_ACCENT_RGB.1, ON_ACCENT_RGB.2);
+                    cr.set_source_rgb(pal.on_accent.0, pal.on_accent.1, pal.on_accent.2);
                     cr.select_font_face(
                         "JetBrainsMono Nerd Font Propo",
                         cairo::FontSlant::Normal,
@@ -242,9 +237,10 @@ impl WavyProgress {
                 cr.set_line_width(3.0);
                 cr.set_line_cap(cairo::LineCap::Round);
 
-                // Flat remainder line (#3F4946)
+                let pal = crate::theme::active_palette();
+                // Flat remainder line
                 if split_x < wf - 2.0 {
-                    cr.set_source_rgb(REST_LINE_RGB.0, REST_LINE_RGB.1, REST_LINE_RGB.2);
+                    cr.set_source_rgb(pal.control.0, pal.control.1, pal.control.2);
                     cr.move_to((split_x + 4.0).min(wf - 2.0), cy);
                     cr.line_to(wf - 2.0, cy);
                     let _ = cr.stroke();
@@ -252,7 +248,7 @@ impl WavyProgress {
 
                 // Played portion (accent wave when playing, flat accent when paused)
                 if split_x > 2.0 {
-                    cr.set_source_rgb(ACCENT_RGB.0, ACCENT_RGB.1, ACCENT_RGB.2);
+                    cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
                     let amp = if p_ref.get() { 4.0 } else { 0.0 };
                     let ph = ph_ref.get();
                     cr.move_to(2.0, cy + amp * (0.0 + ph).sin());

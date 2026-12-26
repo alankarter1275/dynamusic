@@ -1457,6 +1457,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
         let theme_provider = theme_picker::create_theme_provider();
         if let Some(saved) = theme_picker::load_saved_theme() {
+            theme::set_active_palette(&saved);
             theme_provider.load_from_data(&saved.to_css_overrides());
         }
         let tp_apply = theme_provider.clone();
@@ -1465,7 +1466,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let rs_th = rec_secs.clone();
         let cd_th = countdown.clone();
         let on_apply_theme: Rc<dyn Fn(theme::Theme)> = Rc::new(move |th| {
+            theme::set_active_palette(&th);
             tp_apply.load_from_data(&th.to_css_overrides());
+            redraw_all_drawing_areas(&w_th.window);
             show_ctx_pill_toast(
                 &w_th,
                 &ra_th,
@@ -1893,6 +1896,110 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
         });
         widgets.morph_box.add_controller(open_gesture);
+
+        // Drag-and-drop directly onto the pill (files from file manager / downloads,
+        // or links / file:// URIs dragged from a browser).
+        let drop_target = gtk4::DropTarget::new(
+            gtk4::glib::Type::INVALID,
+            gtk4::gdk::DragAction::COPY,
+        );
+        drop_target.set_types(&[
+            gtk4::gdk::FileList::static_type(),
+            gtk4::glib::Type::STRING,
+        ]);
+        {
+            let mb_enter = widgets.morph_box.clone();
+            drop_target.connect_enter(move |_, _, _| {
+                mb_enter.add_css_class("drag-over");
+                gtk4::gdk::DragAction::COPY
+            });
+        }
+        {
+            let mb_leave = widgets.morph_box.clone();
+            drop_target.connect_leave(move |_| {
+                mb_leave.remove_css_class("drag-over");
+            });
+        }
+        {
+            let mb_drop = widgets.morph_box.clone();
+            let dt_drop = drop_tray.clone();
+            let wc_drop = win_ctrl.clone();
+            let w_drop = widgets.clone();
+            let ra_drop = rec_active.clone();
+            let rs_drop = rec_secs.clone();
+            let cd_drop = countdown.clone();
+            drop_target.connect_drop(move |_, value, _, _| {
+                mb_drop.remove_css_class("drag-over");
+                let mut local_paths: Vec<String> = Vec::new();
+                let mut web_url: Option<String> = None;
+
+                if let Ok(file_list) = value.get::<gtk4::gdk::FileList>() {
+                    for f in file_list.files() {
+                        if let Some(p) = f.path() {
+                            local_paths.push(p.to_string_lossy().into_owned());
+                        } else {
+                            let uri = f.uri().to_string();
+                            if uri.starts_with("http://") || uri.starts_with("https://") {
+                                web_url = Some(uri);
+                            }
+                        }
+                    }
+                } else if let Ok(raw) = value.get::<String>() {
+                    for line in raw.lines() {
+                        let s = line.trim();
+                        if s.is_empty() || s.starts_with('#') {
+                            continue;
+                        }
+                        if let Some(rest) = s.strip_prefix("file://") {
+                            let decoded = percent_decode_path(rest);
+                            local_paths.push(decoded);
+                        } else if s.starts_with("http://") || s.starts_with("https://") {
+                            web_url = Some(s.to_string());
+                        } else if std::path::Path::new(s).exists() {
+                            local_paths.push(s.to_string());
+                        }
+                    }
+                }
+
+                if !local_paths.is_empty() {
+                    let report = dt_drop.stage_paths(&local_paths);
+                    if report.added > 0 {
+                        wc_drop.open_room(Room::DropTray);
+                        show_ctx_pill_toast(
+                            &w_drop,
+                            &ra_drop,
+                            &rs_drop,
+                            &cd_drop,
+                            "󰏚",
+                            "Held",
+                            Some(&format!("{} file(s)", report.added)),
+                            false,
+                        );
+                    }
+                    return true;
+                }
+
+                if let Some(url) = web_url {
+                    if let Some(display) = gtk4::gdk::Display::default() {
+                        display.clipboard().set_text(&url);
+                    }
+                    show_ctx_pill_toast(
+                        &w_drop,
+                        &ra_drop,
+                        &rs_drop,
+                        &cd_drop,
+                        "󰌷",
+                        "Link copied",
+                        None,
+                        false,
+                    );
+                    return true;
+                }
+
+                false
+            });
+        }
+        widgets.morph_box.add_controller(drop_target);
     }
 
     // Global key handler (entries run first in bubble phase and consume Escape).
@@ -2328,4 +2435,38 @@ fn main() {
 
     app.run();
     drop(socket_guard);
+}
+
+fn redraw_all_drawing_areas(root: &impl IsA<gtk4::Widget>) {
+    fn walk(w: &gtk4::Widget) {
+        if w.is::<gtk4::DrawingArea>() {
+            w.queue_draw();
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            walk(&c);
+            child = c.next_sibling();
+        }
+    }
+    walk(root.as_ref());
+}
+
+fn percent_decode_path(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

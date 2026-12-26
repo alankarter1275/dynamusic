@@ -26,11 +26,7 @@ const WS_DOT_GAP: f64 = 6.0;
 const WS_DOT_H: f64 = 8.0;
 const WS_DOT_EXTRA: f64 = WS_DOT_ACTIVE - WS_DOT_SMALL; // 10.0
 
-// Exact DESIGN.md colours for Cairo workspace dots.
-const WS_ACCENT_RGB: (f64, f64, f64) = (94.0 / 255.0, 219.0 / 255.0, 184.0 / 255.0); // #5EDBB8
-const WS_FAINT_RGB: (f64, f64, f64) = (111.0 / 255.0, 121.0 / 255.0, 117.0 / 255.0); // #6F7975
-const WS_DIM_RGB: (f64, f64, f64) = (190.0 / 255.0, 201.0 / 255.0, 196.0 / 255.0); // #BEC9C4
-const WS_URGENT_RGB: (f64, f64, f64) = (255.0 / 255.0, 180.0 / 255.0, 171.0 / 255.0); // #FFB4AB
+// Workspace dots pull colours dynamically from `crate::theme::active_palette()`.
 
 #[derive(Clone)]
 struct WsDotState {
@@ -154,16 +150,17 @@ impl IslandPill {
                     let dot_w = (WS_DOT_SMALL + WS_DOT_EXTRA * frac) * d.cur_scale.clamp(0.0, 1.0);
                     let dot_h = WS_DOT_H * (0.35 + 0.65 * d.cur_scale.clamp(0.0, 1.0));
                     let dot_y = (h as f64 - dot_h) / 2.0;
+                    let pal = crate::theme::active_palette();
                     let base_rgb = if d.urgent {
-                        WS_URGENT_RGB
+                        pal.danger
                     } else if hovered == Some(i) {
-                        WS_DIM_RGB
+                        pal.text_dim
                     } else {
-                        WS_FAINT_RGB
+                        pal.text_faint
                     };
-                    let r = lerp(base_rgb.0, WS_ACCENT_RGB.0, frac);
-                    let g = lerp(base_rgb.1, WS_ACCENT_RGB.1, frac);
-                    let b = lerp(base_rgb.2, WS_ACCENT_RGB.2, frac);
+                    let r = lerp(base_rgb.0, pal.accent.0, frac);
+                    let g = lerp(base_rgb.1, pal.accent.1, frac);
+                    let b = lerp(base_rgb.2, pal.accent.2, frac);
                     if dot_w > 0.5 {
                         cr.set_source_rgba(r, g, b, d.cur_scale.clamp(0.0, 1.0));
                         draw_round_rect(cr, x, dot_y.max(cy - 1.0), dot_w, dot_h, (dot_h / 2.0).min(4.0));
@@ -331,11 +328,12 @@ impl IslandPill {
                 let chg = chg_r.get();
                 let low = pct_u < 20 && !chg;
 
-                // Outline + right nub (#BEC9C4, or danger #FFB4AB below 20%)
+                let pal = crate::theme::active_palette();
+                // Outline + right nub (dim, or danger below 20%)
                 if low {
-                    cr.set_source_rgb(1.0, 0.706, 0.671); // #FFB4AB
+                    cr.set_source_rgb(pal.danger.0, pal.danger.1, pal.danger.2);
                 } else {
-                    cr.set_source_rgb(0.745, 0.788, 0.769); // #BEC9C4
+                    cr.set_source_rgb(pal.text_dim.0, pal.text_dim.1, pal.text_dim.2);
                 }
                 cr.set_line_width(1.5);
                 draw_round_rect(cr, 0.75, 2.75, 26.5, 12.5, 4.0);
@@ -343,11 +341,11 @@ impl IslandPill {
                 draw_round_rect(cr, 29.0, 6.5, 2.0, 5.0, 1.0);
                 let _ = cr.fill();
 
-                // Level fill (#5EDBB8, or danger #FFB4AB below 20%)
+                // Level fill (accent, or danger below 20%)
                 if low {
-                    cr.set_source_rgb(1.0, 0.706, 0.671);
+                    cr.set_source_rgb(pal.danger.0, pal.danger.1, pal.danger.2);
                 } else {
-                    cr.set_source_rgb(0.369, 0.859, 0.722); // #5EDBB8
+                    cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
                 }
                 let fill_w = (22.0 * pct).max(if pct > 0.0 { 2.5 } else { 0.0 });
                 if fill_w > 0.0 {
@@ -375,14 +373,14 @@ impl IslandPill {
                         }
                         cr.close_path();
                     };
-                    // Dark #0B100E cutout ring around bolt
+                    // Dark island cutout ring around bolt
                     trace(cr);
-                    cr.set_source_rgb(0.043, 0.063, 0.055);
+                    cr.set_source_rgb(pal.island.0, pal.island.1, pal.island.2);
                     cr.set_line_width(3.0);
                     cr.set_line_join(cairo::LineJoin::Round);
                     let _ = cr.stroke_preserve();
                     // Bright crisp bolt fill
-                    cr.set_source_rgb(0.867, 0.894, 0.878); // #DDE4E0
+                    cr.set_source_rgb(pal.text.0, pal.text.1, pal.text.2);
                     let _ = cr.fill();
                 }
             });
@@ -511,15 +509,16 @@ impl IslandPill {
             osd_bar.set_draw_func(move |_area, cr, w, h| {
                 let wf = w as f64;
                 let hf = h as f64;
-                // Track (#303634)
-                cr.set_source_rgb(0.188, 0.212, 0.204);
+                let pal = crate::theme::active_palette();
+                // Track
+                cr.set_source_rgb(pal.control.0, pal.control.1, pal.control.2);
                 draw_round_rect(cr, 0.0, 0.0, wf, hf, 4.0);
                 let _ = cr.fill();
-                // Fill (#5EDBB8) unless muted
+                // Fill (accent) unless muted
                 if !muted_r.get() {
                     let fill_w = wf * (pct_r.get().min(100) as f64 / 100.0);
                     if fill_w > 0.0 {
-                        cr.set_source_rgb(0.369, 0.859, 0.722);
+                        cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
                         draw_round_rect(cr, 0.0, 0.0, fill_w.max(8.0).min(wf), hf, 4.0);
                         let _ = cr.fill();
                     }

@@ -73,6 +73,11 @@ entry:focus-visible {
     padding: 0px;
 }
 
+#morph_box.drag-over {
+    border: 2px dashed @accent;
+    background-color: @island;
+}
+
 #morph_box.expanded.has-drop {
     padding: 0px;
 }
@@ -326,7 +331,7 @@ button.iv2-peek-date-btn:hover {
 }
 
 .iv2-med-card {
-    background: linear-gradient(120deg, #33231F, #14201C 70%);
+    background: linear-gradient(120deg, alpha(@warm, 0.14), @surface 72%);
     border-radius: 26px;
     padding: 14px;
 }
@@ -1436,7 +1441,7 @@ button.iv2-result-copy-btn {
     transition: background-color 120ms ease;
 }
 button.iv2-result-copy-btn:hover {
-    background-color: #212A27;
+    background-color: @surface_high;
 }
 
 dropdown.iv2-unit-drop > button {
@@ -1542,10 +1547,21 @@ button.iv2-theme-card {
     transition: background-color 140ms ease, border-color 140ms ease;
 }
 button.iv2-theme-card:hover {
-    background-color: #252B29;
+    background-color: @surface_high;
 }
 button.iv2-theme-card.selected {
     border-color: @accent;
+}
+
+.iv2-theme-check {
+    background-color: @accent;
+    color: @on_accent;
+    border-radius: 10px;
+    min-width: 20px;
+    min-height: 20px;
+    font-size: 11px;
+    font-weight: 800;
+    margin: -2px -2px 0px 0px;
 }
 
 .iv2-theme-name {
@@ -1569,8 +1585,8 @@ button.iv2-theme-card.selected {
 }
 
 .iv2-drop-zone {
-    background-color: #10231D;
-    border: 2px dashed @accent;
+    background: radial-gradient(circle at 50% 45%, alpha(@accent, 0.16), @island 78%);
+    border: 1.5px solid @accent;
     border-radius: 24px;
     padding: 22px 16px;
     min-height: 210px;
@@ -1592,11 +1608,11 @@ button.iv2-drop-tile {
     transition: background-color 120ms ease, border-color 120ms ease;
 }
 button.iv2-drop-tile:hover {
-    background-color: #212A27;
+    background-color: @surface_high;
 }
 button.iv2-drop-tile.selected {
     border-color: @accent;
-    background-color: #17302A;
+    background-color: @selected;
 }
 
 .iv2-drop-preview {
@@ -1623,7 +1639,7 @@ button.iv2-drop-tile.selected {
 }
 
 .iv2-drop-dock {
-    background-color: #242D29;
+    background-color: @surface_high;
     border-radius: 28px;
     padding: 6px;
 }
@@ -1635,7 +1651,7 @@ button.iv2-drop-go {
     box-shadow: none;
     border-radius: 20px;
     min-height: 38px;
-    padding: 0px 16px;
+    padding: 0px 18px;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
     font-size: 13px;
     font-weight: 700;
@@ -1649,15 +1665,15 @@ button.iv2-drop-act {
     color: @text;
     border: none;
     box-shadow: none;
-    border-radius: 14px;
+    border-radius: 20px;
     min-height: 38px;
-    padding: 0px 12px;
+    padding: 0px 16px;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
     font-size: 12px;
     font-weight: 700;
 }
 button.iv2-drop-act:hover {
-    background-color: #3B4441;
+    background-color: alpha(@fg_main, 0.14);
 }
 button.iv2-drop-act.danger {
     color: @danger;
@@ -1743,12 +1759,12 @@ button.iv2-clip-card.img {
     padding: 6px 6px 10px 6px;
 }
 button.iv2-clip-card:hover {
-    background-color: #212A27;
+    background-color: @surface_high;
 }
 button.iv2-clip-card.focused,
 button.iv2-clip-card.marked {
     border-color: @accent;
-    background-color: #17302A;
+    background-color: @selected;
 }
 
 .iv2-clip-thumb {
@@ -1805,7 +1821,7 @@ button.iv2-clip-card.marked {
 }
 
 .iv2-clip-dock {
-    background-color: #242D29;
+    background-color: @surface_high;
     border-radius: 28px;
     padding: 6px;
 }
@@ -1823,7 +1839,7 @@ button.iv2-clip-tl {
     font-size: 15px;
 }
 button.iv2-clip-tl:hover {
-    background-color: #3B4441;
+    background-color: alpha(@fg_main, 0.14);
 }
 button.iv2-clip-tl.danger {
     color: @danger;

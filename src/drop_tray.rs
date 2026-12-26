@@ -250,7 +250,7 @@ pub fn icon_glyph_for_item(item: &DropItem) -> &'static str {
 
 fn sheet_badge_and_color(item: &DropItem) -> (String, (f64, f64, f64)) {
     if item.is_dir {
-        return ("DIR".to_string(), (0.369, 0.859, 0.722)); // #5EDBB8 teal
+        return ("DIR".to_string(), crate::theme::active_palette().accent);
     }
     let ext = lowercase_extension(&item.path).unwrap_or_default();
     let label = if ext.is_empty() {
@@ -344,6 +344,17 @@ fn draw_sheet(
     color: (f64, f64, f64),
     label: &str,
 ) {
+    draw_sheet_offset(cr, w, h, color, label, 0.0);
+}
+
+fn draw_sheet_offset(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    color: (f64, f64, f64),
+    label: &str,
+    label_dx: f64,
+) {
     let fold = 14.0_f64;
     let r = 9.0_f64;
     cr.new_path();
@@ -365,8 +376,8 @@ fn draw_sheet(
     cr.select_font_face("Roboto Flex", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
     cr.set_font_size(12.5);
     if let Ok(ext) = cr.text_extents(label) {
-        let tx = (w - ext.width()) / 2.0 - ext.x_bearing();
-        let ty = (h - ext.height()) / 2.0 - ext.y_bearing();
+        let tx = (w - ext.width()) / 2.0 - ext.x_bearing() + label_dx;
+        let ty = (h - ext.height()) / 2.0 - ext.y_bearing() + 6.0;
         cr.move_to(tx, ty);
         let _ = cr.show_text(label);
     }
@@ -374,30 +385,30 @@ fn draw_sheet(
 
 fn build_fanned_sheets_widget() -> DrawingArea {
     let area = DrawingArea::new();
-    area.set_content_width(160);
-    area.set_content_height(82);
+    area.set_content_width(180);
+    area.set_content_height(84);
     area.set_halign(Align::Center);
     area.set_draw_func(|_, cr, w, h| {
         let cx = w as f64 / 2.0;
         let cy = h as f64 / 2.0 + 4.0;
-        // Left: ZIP (amber, tilted -12°)
+        // Left: ZIP (amber, tilted -10°, spread so label is fully visible)
         let _ = cr.save();
-        cr.translate(cx - 32.0, cy);
-        cr.rotate(-0.21);
-        cr.translate(-24.0, -30.0);
-        draw_sheet(cr, 48.0, 60.0, (1.0, 0.835, 0.604), "ZIP");
+        cr.translate(cx - 42.0, cy + 2.0);
+        cr.rotate(-0.17);
+        cr.translate(-25.0, -31.0);
+        draw_sheet_offset(cr, 50.0, 62.0, (1.0, 0.835, 0.604), "ZIP", -6.0);
         let _ = cr.restore();
-        // Right: PNG (sky, tilted +12°)
+        // Right: PNG (sky, tilted +10°, spread so label is fully visible)
         let _ = cr.save();
-        cr.translate(cx + 32.0, cy);
-        cr.rotate(0.21);
-        cr.translate(-24.0, -30.0);
-        draw_sheet(cr, 48.0, 60.0, (0.659, 0.796, 0.886), "PNG");
+        cr.translate(cx + 42.0, cy + 2.0);
+        cr.rotate(0.17);
+        cr.translate(-25.0, -31.0);
+        draw_sheet_offset(cr, 50.0, 62.0, (0.659, 0.796, 0.886), "PNG", 6.0);
         let _ = cr.restore();
         // Center: PDF (pink, upright)
         let _ = cr.save();
         cr.translate(cx - 25.0, cy - 31.0);
-        draw_sheet(cr, 50.0, 62.0, (1.0, 0.706, 0.671), "PDF");
+        draw_sheet_offset(cr, 50.0, 62.0, (1.0, 0.706, 0.671), "PDF", 0.0);
         let _ = cr.restore();
     });
     area
@@ -471,7 +482,7 @@ impl DropTrayPanel {
         let fanned = build_fanned_sheets_widget();
         let dz_title = Label::new(Some("Drop files here"));
         dz_title.add_css_class("iv2-drop-zone-title");
-        let dz_sub = Label::new(Some("Press Shift+R in Yazi or drag files onto the pill"));
+        let dz_sub = Label::new(Some("Drag files here or press Shift+R in Yazi"));
         dz_sub.add_css_class("iv2-sub");
         drop_zone.append(&fanned);
         drop_zone.append(&dz_title);

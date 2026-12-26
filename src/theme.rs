@@ -7,7 +7,78 @@
 //! with zero app restart.
 
 use gtk4::gdk_pixbuf::Pixbuf;
+use std::cell::RefCell;
 use std::path::Path;
+
+#[derive(Debug, Clone, Copy)]
+pub struct PaletteRgb {
+    pub accent: (f64, f64, f64),
+    pub on_accent: (f64, f64, f64),
+    pub island: (f64, f64, f64),
+    pub surface_high: (f64, f64, f64),
+    pub control: (f64, f64, f64),
+    pub text: (f64, f64, f64),
+    pub text_dim: (f64, f64, f64),
+    pub text_faint: (f64, f64, f64),
+    pub danger: (f64, f64, f64),
+}
+
+impl Default for PaletteRgb {
+    fn default() -> Self {
+        Self {
+            accent: (94.0 / 255.0, 219.0 / 255.0, 184.0 / 255.0),
+            on_accent: (0.0, 56.0 / 255.0, 43.0 / 255.0),
+            island: (11.0 / 255.0, 16.0 / 255.0, 14.0 / 255.0),
+            surface_high: (37.0 / 255.0, 43.0 / 255.0, 41.0 / 255.0),
+            control: (48.0 / 255.0, 54.0 / 255.0, 52.0 / 255.0),
+            text: (221.0 / 255.0, 228.0 / 255.0, 224.0 / 255.0),
+            text_dim: (190.0 / 255.0, 201.0 / 255.0, 196.0 / 255.0),
+            text_faint: (111.0 / 255.0, 121.0 / 255.0, 117.0 / 255.0),
+            danger: (1.0, 180.0 / 255.0, 171.0 / 255.0),
+        }
+    }
+}
+
+thread_local! {
+    static ACTIVE_PALETTE: RefCell<PaletteRgb> = RefCell::new(PaletteRgb::default());
+}
+
+pub fn parse_hex_rgb(hex: &str, fallback: (f64, f64, f64)) -> (f64, f64, f64) {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() < 6 {
+        return fallback;
+    }
+    let Ok(r) = u8::from_str_radix(&clean[0..2], 16) else {
+        return fallback;
+    };
+    let Ok(g) = u8::from_str_radix(&clean[2..4], 16) else {
+        return fallback;
+    };
+    let Ok(b) = u8::from_str_radix(&clean[4..6], 16) else {
+        return fallback;
+    };
+    (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)
+}
+
+pub fn set_active_palette(theme: &Theme) {
+    let d = PaletteRgb::default();
+    let pal = PaletteRgb {
+        accent: parse_hex_rgb(&theme.accent, d.accent),
+        on_accent: parse_hex_rgb(&theme.accent_fg, d.on_accent),
+        island: parse_hex_rgb(&theme.bg_base, d.island),
+        surface_high: parse_hex_rgb(&theme.bg_elevated, d.surface_high),
+        control: parse_hex_rgb(&theme.border, d.control),
+        text: parse_hex_rgb(&theme.fg_main, d.text),
+        text_dim: parse_hex_rgb(&theme.fg_muted, d.text_dim),
+        text_faint: parse_hex_rgb(&theme.fg_faint, d.text_faint),
+        danger: parse_hex_rgb(&theme.danger, d.danger),
+    };
+    ACTIVE_PALETTE.with(|cell| *cell.borrow_mut() = pal);
+}
+
+pub fn active_palette() -> PaletteRgb {
+    ACTIVE_PALETTE.with(|cell| *cell.borrow())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {

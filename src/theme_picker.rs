@@ -9,9 +9,11 @@ use crate::theme::{self, Theme};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, CssProvider, DrawingArea, Entry, Label, Orientation,
-    PolicyType, ScrolledWindow,
+    Align, Box as GtkBox, Button, CssProvider, DrawingArea, Entry, EventControllerKey, Label,
+    Orientation, Overlay, PolicyType, PropagationPhase, ScrolledWindow,
 };
+use gtk4::gdk::Key;
+use gtk4::glib::Propagation;
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
@@ -29,6 +31,7 @@ pub struct ThemePickerPanel {
     visible_themes: Rc<RefCell<Vec<Theme>>>,
     card_buttons: Rc<RefCell<Vec<Button>>>,
     selected_idx: Rc<Cell<usize>>,
+    active_id: Rc<RefCell<String>>,
     on_apply: Rc<dyn Fn(Theme)>,
     on_toast: Rc<dyn Fn(&str, bool)>,
     on_close: Rc<dyn Fn()>,
@@ -74,6 +77,10 @@ impl ThemePickerPanel {
         let mut list = theme::builtin_themes();
         list.push(wallpaper_placeholder_theme());
 
+        let active_id = Rc::new(RefCell::new(
+            read_saved_theme_id().unwrap_or_else(|| "ariadne".to_string()),
+        ));
+
         let panel = Self {
             container,
             search_entry,
@@ -83,10 +90,40 @@ impl ThemePickerPanel {
             visible_themes: Rc::new(RefCell::new(Vec::new())),
             card_buttons: Rc::new(RefCell::new(Vec::new())),
             selected_idx: Rc::new(Cell::new(0)),
+            active_id,
             on_apply,
             on_toast,
             on_close,
         };
+
+        // Intercept Left/Right at capture phase so arrows move cards immediately
+        // even while the search box holds keyboard focus for typing.
+        {
+            let key_ctrl = EventControllerKey::new();
+            key_ctrl.set_propagation_phase(PropagationPhase::Capture);
+            let p = panel.clone();
+            key_ctrl.connect_key_pressed(move |_, keyval, _, mask| {
+                if mask.intersects(
+                    gtk4::gdk::ModifierType::CONTROL_MASK
+                        | gtk4::gdk::ModifierType::ALT_MASK
+                        | gtk4::gdk::ModifierType::SUPER_MASK,
+                ) {
+                    return Propagation::Proceed;
+                }
+                match keyval {
+                    Key::Left => {
+                        p.move_selection(-1);
+                        Propagation::Stop
+                    }
+                    Key::Right => {
+                        p.move_selection(1);
+                        Propagation::Stop
+                    }
+                    _ => Propagation::Proceed,
+                }
+            });
+            panel.search_entry.add_controller(key_ctrl);
+        }
 
         {
             let p = panel.clone();
@@ -106,14 +143,15 @@ impl ThemePickerPanel {
     }
 
     pub fn open(&self) {
+        let saved = read_saved_theme_id().unwrap_or_else(|| "ariadne".to_string());
+        *self.active_id.borrow_mut() = saved.clone();
         self.search_entry.set_text("");
         self.rebuild_cards("");
-        let active_id = read_saved_theme_id().unwrap_or_else(|| "ariadne".to_string());
         let found = self
             .visible_themes
             .borrow()
             .iter()
-            .position(|t| t.id == active_id);
+            .position(|t| t.id == saved);
         if let Some(idx) = found {
             self.set_selected(idx);
         }
@@ -152,6 +190,7 @@ impl ThemePickerPanel {
             match theme::extract_theme_from_wallpaper(&wp_path) {
                 Ok(t) => {
                     save_theme_id(WALLPAPER_ID);
+                    *self.active_id.borrow_mut() = WALLPAPER_ID.to_string();
                     (self.on_apply)(t);
                     (self.on_close)();
                 }
@@ -159,6 +198,7 @@ impl ThemePickerPanel {
             }
         } else {
             save_theme_id(&chosen.id);
+            *self.active_id.borrow_mut() = chosen.id.clone();
             (self.on_apply)(chosen);
             (self.on_close)();
         }
@@ -199,6 +239,7 @@ impl ThemePickerPanel {
             return;
         }
 
+        let active = self.active_id.borrow().clone();
         for (i, th) in filtered.iter().enumerate() {
             let btn = Button::new();
             btn.add_css_class("iv2-theme-card");
@@ -206,8 +247,9 @@ impl ThemePickerPanel {
                 btn.add_css_class("selected");
             }
             btn.set_can_focus(false);
-            btn.set_size_request(140, 96);
+            btn.set_size_request(130, 96);
 
+            let overlay = Overlay::new();
             let col = GtkBox::new(Orientation::Vertical, 12);
             col.set_halign(Align::Center);
             col.set_valign(Align::Center);
@@ -244,7 +286,17 @@ impl ThemePickerPanel {
 
             col.append(&dots);
             col.append(&lbl);
-            btn.set_child(Some(&col));
+            overlay.set_child(Some(&col));
+
+            if th.id == active {
+                let chk = Label::new(Some("✓"));
+                chk.add_css_class("iv2-theme-check");
+                chk.set_halign(Align::End);
+                chk.set_valign(Align::Start);
+                overlay.add_overlay(&chk);
+            }
+
+            btn.set_child(Some(&overlay));
 
             let p_r = self.clone();
             btn.connect_clicked(move |_| {
