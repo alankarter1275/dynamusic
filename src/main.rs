@@ -1088,6 +1088,9 @@ fn apply_snapshot(ctx: &RuntimeCtx, snap: MpdSnapshot, is_first_sync: &Cell<bool
     sync_shuffle_ui(&ctx.widgets, snap.random);
     ctx.player.set_repeat_mode(snap.repeat_mode);
     update_track_metadata(ctx, &snap, first);
+    ctx.widgets
+        .island_pill
+        .set_music(is_playing, &ctx.widgets.mini_title.text());
 
     match new_state {
         MpdState::Stopped => {
