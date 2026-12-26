@@ -141,7 +141,7 @@ entry:focus-visible {
 
 #morph_box.expanded.calc-card-mode {
     min-width: 430px;
-    min-height: 160px;
+    min-height: 192px;
     border-radius: 36px;
 }
 #morph_box.expanded.calc-card-mode .iv2-panel {
@@ -881,7 +881,7 @@ button.island-drop-badge:hover {
 #main_container.peek-card-mode { min-width: 430px; min-height: 140px; }
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
-#main_container.calc-card-mode { min-width: 430px; min-height: 160px; }
+#main_container.calc-card-mode { min-width: 430px; min-height: 192px; }
 #main_container.convert-app-mode { min-width: 446px; min-height: 346px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
@@ -1424,6 +1424,12 @@ dropdown.iv2-unit-drop > button:hover {
     background-color: #252B29;
 }
 dropdown.iv2-unit-drop popover,
+popover.background {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0px;
+}
 dropdown.iv2-unit-drop popover > contents,
 popover.background > contents {
     background-color: @island;
