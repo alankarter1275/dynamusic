@@ -1898,13 +1898,14 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         widgets.morph_box.add_controller(open_gesture);
 
         // Drag-and-drop directly onto the pill (files from file manager / downloads,
-        // or links / file:// URIs dragged from a browser).
+        // raw images dragged from browser pages, direct image URLs, or web links).
         let drop_target = gtk4::DropTarget::new(
             gtk4::glib::Type::INVALID,
             gtk4::gdk::DragAction::COPY,
         );
         drop_target.set_types(&[
             gtk4::gdk::FileList::static_type(),
+            gtk4::gdk::Texture::static_type(),
             gtk4::glib::Type::STRING,
         ]);
         {
@@ -1933,6 +1934,46 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 let mut local_paths: Vec<String> = Vec::new();
                 let mut web_url: Option<String> = None;
 
+                // 1. Raw image pixels dragged straight out of a browser page / canvas
+                if let Ok(tex) = value.get::<gtk4::gdk::Texture>() {
+                    if let Some(save_path) = next_drop_cache_path("png") {
+                        match tex.save_to_png(&save_path) {
+                            Ok(()) => {
+                                let p_str = save_path.to_string_lossy().into_owned();
+                                let report = dt_drop.stage_paths(&[p_str]);
+                                if report.added > 0 {
+                                    wc_drop.open_room(Room::DropTray);
+                                    show_ctx_pill_toast(
+                                        &w_drop,
+                                        &ra_drop,
+                                        &rs_drop,
+                                        &cd_drop,
+                                        "󰋩",
+                                        "Image held",
+                                        Some("Saved from browser"),
+                                        false,
+                                    );
+                                }
+                                return true;
+                            }
+                            Err(_) => {
+                                show_ctx_pill_toast(
+                                    &w_drop,
+                                    &ra_drop,
+                                    &rs_drop,
+                                    &cd_drop,
+                                    "󰅙",
+                                    "Could not save image",
+                                    None,
+                                    true,
+                                );
+                                return false;
+                            }
+                        }
+                    }
+                }
+
+                // 2. Local files (file manager or browser downloads)
                 if let Ok(file_list) = value.get::<gtk4::gdk::FileList>() {
                     for f in file_list.files() {
                         if let Some(p) = f.path() {
@@ -1979,7 +2020,86 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     return true;
                 }
 
+                // 3. Browser image URL -> download into cache and stage; plain web link -> copy URL
                 if let Some(url) = web_url {
+                    if let Some(ext) = image_url_extension(&url) {
+                        if let Some(dest) = next_drop_cache_path(ext) {
+                            show_ctx_pill_toast(
+                                &w_drop,
+                                &ra_drop,
+                                &rs_drop,
+                                &cd_drop,
+                                "󰇚",
+                                "Saving image…",
+                                None,
+                                false,
+                            );
+                            let (tx, rx) = async_channel::bounded::<Option<String>>(1);
+                            let url_dl = url.clone();
+                            let dest_dl = dest.clone();
+                            std::thread::spawn(move || {
+                                let ok = std::process::Command::new("curl")
+                                    .args([
+                                        "-fsSL",
+                                        "--max-time",
+                                        "15",
+                                        "--max-filesize",
+                                        "26214400",
+                                        "-o",
+                                    ])
+                                    .arg(&dest_dl)
+                                    .arg(&url_dl)
+                                    .status()
+                                    .is_ok_and(|s| s.success());
+                                let out = if ok {
+                                    Some(dest_dl.to_string_lossy().into_owned())
+                                } else {
+                                    let _ = std::fs::remove_file(&dest_dl);
+                                    None
+                                };
+                                let _ = tx.send_blocking(out);
+                            });
+                            let dt_cb = dt_drop.clone();
+                            let wc_cb = wc_drop.clone();
+                            let w_cb = w_drop.clone();
+                            let ra_cb = ra_drop.clone();
+                            let rs_cb = rs_drop.clone();
+                            let cd_cb = cd_drop.clone();
+                            glib::spawn_future_local(async move {
+                                if let Ok(maybe_path) = rx.recv().await {
+                                    if let Some(p_str) = maybe_path {
+                                        let report = dt_cb.stage_paths(&[p_str]);
+                                        if report.added > 0 {
+                                            wc_cb.open_room(Room::DropTray);
+                                            show_ctx_pill_toast(
+                                                &w_cb,
+                                                &ra_cb,
+                                                &rs_cb,
+                                                &cd_cb,
+                                                "󰋩",
+                                                "Image held",
+                                                None,
+                                                false,
+                                            );
+                                        }
+                                    } else {
+                                        show_ctx_pill_toast(
+                                            &w_cb,
+                                            &ra_cb,
+                                            &rs_cb,
+                                            &cd_cb,
+                                            "󰅙",
+                                            "Download failed",
+                                            None,
+                                            true,
+                                        );
+                                    }
+                                }
+                            });
+                            return true;
+                        }
+                    }
+
                     if let Some(display) = gtk4::gdk::Display::default() {
                         display.clipboard().set_text(&url);
                     }
@@ -2469,4 +2589,34 @@ fn percent_decode_path(raw: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+fn image_url_extension(url: &str) -> Option<&'static str> {
+    let without_frag = url.split('#').next().unwrap_or(url);
+    let clean = without_frag.split('?').next().unwrap_or(without_frag);
+    let lower = clean.to_ascii_lowercase();
+    for (suffix, ext) in [
+        (".png", "png"),
+        (".jpg", "jpg"),
+        (".jpeg", "jpg"),
+        (".webp", "webp"),
+        (".gif", "gif"),
+        (".avif", "avif"),
+    ] {
+        if lower.ends_with(suffix) {
+            return Some(ext);
+        }
+    }
+    None
+}
+
+fn next_drop_cache_path(ext: &str) -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    let dir = std::path::PathBuf::from(home).join(".cache/dynamusic/drops");
+    std::fs::create_dir_all(&dir).ok()?;
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    Some(dir.join(format!("drop-{ms}.{ext}")))
 }

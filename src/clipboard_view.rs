@@ -19,9 +19,9 @@ use gtk4::gdk_pixbuf::{Colorspace, Pixbuf, PixbufLoader};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, DrawingArea, Grid, Label, Orientation, Overflow,
-    Overlay, Picture, PolicyType, ScrolledWindow, SearchEntry, Stack, StackTransitionType,
-    TextView, ToggleButton, WrapMode,
+    Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerKey, Grid, Label,
+    Orientation, Overflow, Overlay, Picture, PolicyType, PropagationPhase, ScrolledWindow,
+    SearchEntry, Stack, StackTransitionType, TextView, ToggleButton, WrapMode,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -479,6 +479,38 @@ impl ClipboardPanel {
         {
             let p = panel.clone();
             panel.search_entry.connect_search_changed(move |_| p.apply_filter());
+        }
+
+        // Capture arrow/nav keys directly on SearchEntry so grid navigation
+        // works immediately without leaving the search box.
+        {
+            let key_ctrl = EventControllerKey::new();
+            key_ctrl.set_propagation_phase(PropagationPhase::Capture);
+            let p = panel.clone();
+            key_ctrl.connect_key_pressed(move |_, keyval, _, mask| {
+                let ctrl = mask.contains(ModifierType::CONTROL_MASK);
+                let shift = mask.contains(ModifierType::SHIFT_MASK);
+                match keyval {
+                    Key::Left | Key::Right if !ctrl && !shift => {
+                        if p.handle_key(keyval, mask, true) {
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    Key::Up | Key::Down | Key::Tab | Key::ISO_Left_Tab => {
+                        if p.handle_key(keyval, mask, true) {
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    Key::Return | Key::KP_Enter => {
+                        if p.handle_key(keyval, mask, true) {
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    _ => {}
+                }
+                glib::Propagation::Proceed
+            });
+            panel.search_entry.add_controller(key_ctrl);
         }
 
         // Wire dock buttons
