@@ -154,6 +154,7 @@ pub struct ActionCenterPanel {
 
     // Coffee presets
     coffee_dur_btns: Vec<(Option<u64>, Button)>,
+    coffee_off_btn: Button,
 
     // Shared state
     on_toast: Rc<dyn Fn(&str, bool)>,
@@ -248,7 +249,7 @@ impl ActionCenterPanel {
         );
 
         let st_cf = stack.clone();
-        let coffee_cb = on_toggle_coffee;
+        let coffee_cb = on_toggle_coffee.clone();
         let (coffee_w, coffee_tile) = Tile::new(
             "󰅶",
             "Coffee mode",
@@ -515,16 +516,58 @@ impl ActionCenterPanel {
         ];
         let mut coffee_dur_btns = Vec::new();
         for &(dur, lbl) in presets {
-            let b = chip_btn(lbl, dur.is_none());
+            let b = chip_btn(lbl, false);
             b.set_hexpand(true);
             let cb = on_coffee_duration.clone();
             b.connect_clicked(move |_| cb(dur));
             dur_row.append(&b);
             coffee_dur_btns.push((dur, b));
         }
+
+        // Manual duration type-in row (e.g. "12m", "2h", "1h30m", "45")
+        let custom_row = GtkBox::new(Orientation::Horizontal, 8);
+        let custom_entry = Entry::new();
+        custom_entry.add_css_class("iv2-search-field");
+        custom_entry.set_placeholder_text(Some("Custom (e.g. 12m, 2h, 45)…"));
+        custom_entry.set_hexpand(true);
+        let custom_go = action_btn("Start", ActionStyle::Primary);
+        let ce_r = custom_entry.clone();
+        let cb_custom = on_coffee_duration.clone();
+        let t_custom = on_toast.clone();
+        let submit_custom: Rc<dyn Fn()> = Rc::new(move || {
+            let raw = ce_r.text().to_string();
+            match crate::pill_data::parse_duration_secs(&raw) {
+                Some(secs) => {
+                    ce_r.set_text("");
+                    cb_custom(Some(secs));
+                }
+                None => t_custom("Enter a time like 12m, 2h, 1h30m, or 45", true),
+            }
+        });
+        {
+            let sc = submit_custom.clone();
+            custom_go.connect_clicked(move |_| sc());
+        }
+        {
+            let sc = submit_custom.clone();
+            custom_entry.connect_activate(move |_| sc());
+        }
+        custom_row.append(&custom_entry);
+        custom_row.append(&custom_go);
+
+        let coffee_off_btn = action_btn("Turn off coffee mode", ActionStyle::Danger);
+        coffee_off_btn.set_hexpand(true);
+        coffee_off_btn.set_visible(false);
+        {
+            let cb_off = on_toggle_coffee.clone();
+            coffee_off_btn.connect_clicked(move |_| cb_off(false));
+        }
+
         coffee_page.append(&c_hdr);
         coffee_page.append(&c_hint);
         coffee_page.append(&dur_row);
+        coffee_page.append(&custom_row);
+        coffee_page.append(&coffee_off_btn);
         stack.add_named(&coffee_page, Some("coffee"));
 
         stack.set_visible_child_name("main");
@@ -558,6 +601,7 @@ impl ActionCenterPanel {
             night_slider,
             night_ctrl,
             coffee_dur_btns,
+            coffee_off_btn,
             on_toast,
             on_recording_detected,
             vol_debounce,
@@ -778,8 +822,9 @@ impl ActionCenterPanel {
             "Off".to_string()
         };
         self.coffee_tile.set_state(enabled, &sub, None);
+        self.coffee_off_btn.set_visible(enabled);
         for (dur, btn) in &self.coffee_dur_btns {
-            if *dur == selected {
+            if enabled && *dur == selected {
                 btn.add_css_class("active");
             } else {
                 btn.remove_css_class("active");
@@ -793,6 +838,25 @@ impl ActionCenterPanel {
     }
 
     pub fn set_recording_ui(&self, _active: bool, _secs: u64) {}
+
+    pub fn open_subpage(&self, page: &str) {
+        self.stack.set_visible_child_name(page);
+        match page {
+            "sound" => self.refresh_sound(),
+            "wifi" => self.refresh_wifi(),
+            "bt" => self.refresh_bt(),
+            "display" => self.refresh_display(),
+            _ => {}
+        }
+    }
+
+    pub fn toggle_night_light(&self) -> Result<bool, String> {
+        let next = !self.night_ctrl.borrow_mut().is_enabled();
+        let on = self.night_ctrl.borrow_mut().set_enabled(next)?;
+        self.night_switch.set_state(on);
+        self.night_switch.set_active(on);
+        Ok(on)
+    }
 
     pub fn reset_power_confirms(&self) {
         self.stack.set_visible_child_name("main");

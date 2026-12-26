@@ -85,6 +85,8 @@ pub struct IslandPill {
     osd_pct: Rc<Cell<u8>>,
     osd_muted: Rc<Cell<bool>>,
     osd_gen: Rc<Cell<u64>>,
+    timer_active: Rc<Cell<bool>>,
+    timer_text: Rc<RefCell<String>>,
     eq_levels: Rc<RefCell<[f64; 3]>>,
 
     on_switch_ws: Rc<RefCell<Option<Rc<dyn Fn(String)>>>>,
@@ -549,6 +551,8 @@ impl IslandPill {
             osd_pct,
             osd_muted,
             osd_gen: Rc::new(Cell::new(0)),
+            timer_active: Rc::new(Cell::new(false)),
+            timer_text: Rc::new(RefCell::new("00:00".to_string())),
             eq_levels,
             on_switch_ws,
             on_drop_click: drop_dot_btn,
@@ -738,10 +742,39 @@ impl IslandPill {
     }
 
     pub fn sync_mode(&self, recording: bool, rec_mm_ss: &str, timer_active: bool, timer_mm_ss: &str) {
+        let active = if timer_active {
+            self.timer_active.set(true);
+            *self.timer_text.borrow_mut() = timer_mm_ss.to_string();
+            true
+        } else {
+            self.timer_active.get()
+        };
+        let t_txt = if timer_active {
+            timer_mm_ss.to_string()
+        } else {
+            self.timer_text.borrow().clone()
+        };
         let cur = self.stack.visible_child_name();
         if matches!(cur.as_deref(), Some("osd" | "toast" | "timer_done")) {
             return;
         }
+        self.sync_mode_inner(recording, rec_mm_ss, active, &t_txt);
+    }
+
+    pub fn set_timer_state(&self, active: bool, timer_mm_ss: &str) {
+        self.timer_active.set(active);
+        *self.timer_text.borrow_mut() = timer_mm_ss.to_string();
+        if active {
+            self.timer_time_label.set_label(timer_mm_ss);
+        }
+    }
+
+    pub fn sync_mode_force(&self, recording: bool, rec_mm_ss: &str, timer_active: bool, timer_mm_ss: &str) {
+        self.set_timer_state(timer_active, timer_mm_ss);
+        self.sync_mode_inner(recording, rec_mm_ss, timer_active, timer_mm_ss);
+    }
+
+    fn sync_mode_inner(&self, recording: bool, rec_mm_ss: &str, timer_active: bool, timer_mm_ss: &str) {
         if recording {
             self.rec_time_label.set_label(rec_mm_ss);
             self.stack.set_visible_child_name("recording");
@@ -818,7 +851,6 @@ impl IslandPill {
             if this.osd_gen.get() != token {
                 return;
             }
-            this.stack.set_visible_child_name("idle");
             restore(&this);
         });
     }

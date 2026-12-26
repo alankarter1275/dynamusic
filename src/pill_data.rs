@@ -86,6 +86,22 @@ impl CountdownTimer {
         }
     }
 
+    pub fn add_secs(&mut self, secs: u64, now: Instant) {
+        let extra = Duration::from_secs(secs);
+        if let Some(end) = self.end_at {
+            let base = if end > now { end } else { now };
+            self.end_at = Some(base + extra);
+            self.total += extra;
+            self.last_reported_secs = None;
+        } else if let Some(rem) = self.remaining_paused {
+            self.remaining_paused = Some(rem + extra);
+            self.total += extra;
+            self.last_reported_secs = None;
+        } else {
+            self.start(secs, "Timer", now);
+        }
+    }
+
     pub fn reset(&mut self) {
         self.total = Duration::ZERO;
         self.remaining_paused = None;

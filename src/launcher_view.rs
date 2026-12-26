@@ -1,6 +1,6 @@
 //! Island v2 Launcher, `>` Command Mode, Calculator, Converter, Battery/Power
-//! profile switcher, Power Menu + Confirm, Timer Setup, and on-demand Weather
-//! (`12`, `17`, `18`, `19`, `20`, `21`, `07`, `37`, `38`, `41`, `43`).
+//! profile switcher, Power Menu + Confirm, Timer Setup / Active Timer, and
+//! on-demand Weather (`12`, `17`, `18`, `19`, `20`, `21`, `07`, `37`, `38`, `41`, `43`).
 
 use crate::config::CommandsConfig;
 use crate::island_widgets::{action_btn, chip_btn, empty_state, panel_header, ActionStyle};
@@ -18,6 +18,7 @@ use gtk4::{
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub const LAUNCHER_MODE_CLASSES: &[&str] = &[
     "launcher-card-mode",
@@ -29,11 +30,19 @@ pub const LAUNCHER_MODE_CLASSES: &[&str] = &[
     "calc-card-mode",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchMode {
+    Normal,
+    Calc,
+    Convert,
+}
+
 #[derive(Clone)]
 pub struct LauncherPanel {
     pub container: GtkBox,
     stack: Stack,
     entry: Entry,
+    search_mode: Rc<Cell<SearchMode>>,
     scroll: ScrolledWindow,
     results_box: GtkBox,
     calc_card: GtkBox,
@@ -49,9 +58,15 @@ pub struct LauncherPanel {
     confirm_title: Label,
     confirm_go_btn: Button,
     pending_power: Rc<RefCell<Option<String>>>,
+    timer_setup_box: GtkBox,
+    timer_active_box: GtkBox,
     timer_big_lbl: Label,
+    timer_active_lbl: Label,
+    timer_pause_btn: Button,
     timer_selected_secs: Rc<Cell<u64>>,
     timer_preset_btns: Vec<(u64, Button)>,
+    timer_ui_gen: Rc<Cell<u64>>,
+    countdown: Rc<RefCell<pill_data::CountdownTimer>>,
     weather_content: GtkBox,
     weather_loaded: Rc<Cell<bool>>,
 
@@ -66,8 +81,10 @@ pub struct LauncherPanel {
     on_close: Rc<dyn Fn()>,
     on_toast: Rc<dyn Fn(&str, bool)>,
     on_open_room: Rc<dyn Fn(&'static str)>,
+    on_open_action_subpage: Rc<dyn Fn(&'static str)>,
     on_start_timer: Rc<dyn Fn(u64)>,
-    on_toggle_coffee: Rc<dyn Fn()>,
+    on_timer_sync: Rc<dyn Fn()>,
+    on_toggle_night_light: Rc<dyn Fn()>,
     on_toggle_dnd: Rc<dyn Fn()>,
     on_record: Rc<dyn Fn(bool)>,
     on_copied: Rc<dyn Fn()>,
@@ -77,11 +94,14 @@ impl LauncherPanel {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         commands: CommandsConfig,
+        countdown: Rc<RefCell<pill_data::CountdownTimer>>,
         on_close: Rc<dyn Fn()>,
         on_toast: Rc<dyn Fn(&str, bool)>,
         on_open_room: Rc<dyn Fn(&'static str)>,
+        on_open_action_subpage: Rc<dyn Fn(&'static str)>,
         on_start_timer: Rc<dyn Fn(u64)>,
-        on_toggle_coffee: Rc<dyn Fn()>,
+        on_timer_sync: Rc<dyn Fn()>,
+        on_toggle_night_light: Rc<dyn Fn()>,
         on_toggle_dnd: Rc<dyn Fn()>,
         on_record: Rc<dyn Fn(bool)>,
         on_copied: Rc<dyn Fn()>,
@@ -126,7 +146,7 @@ impl LauncherPanel {
         let calc_val_lbl = Label::new(Some(""));
         calc_val_lbl.add_css_class("iv2-big-result-val");
         calc_val_lbl.set_halign(Align::Start);
-        let calc_hint = Label::new(Some("↵ to copy"));
+        let calc_hint = Label::new(Some("↵ to copy · Esc to close"));
         calc_hint.add_css_class("iv2-sub");
         calc_hint.set_halign(Align::Start);
         calc_card.append(&calc_expr_lbl);
@@ -142,7 +162,7 @@ impl LauncherPanel {
         let conv_val_lbl = Label::new(Some(""));
         conv_val_lbl.add_css_class("iv2-big-result-val");
         conv_val_lbl.set_halign(Align::Start);
-        let conv_hint = Label::new(Some("↵ to copy"));
+        let conv_hint = Label::new(Some("↵ to copy · Esc to close"));
         conv_hint.add_css_class("iv2-sub");
         conv_hint.set_halign(Align::Start);
         conv_card.append(&conv_expr_lbl);
@@ -202,9 +222,12 @@ impl LauncherPanel {
         // ====================================================================
         let power_page = GtkBox::new(Orientation::Vertical, 0);
         power_page.add_css_class("iv2-power-panel");
+        power_page.set_vexpand(true);
+        power_page.set_valign(Align::Center);
         let power_grid = Grid::new();
         power_grid.set_column_homogeneous(true);
         power_grid.set_column_spacing(8);
+        power_grid.set_valign(Align::Center);
 
         let pending_power: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let confirm_title = Label::new(Some("Power off?"));
@@ -227,7 +250,7 @@ impl LauncherPanel {
                 b.add_css_class("selected");
             }
             b.set_can_focus(false);
-            let col = GtkBox::new(Orientation::Vertical, 8);
+            let col = GtkBox::new(Orientation::Vertical, 6);
             col.set_halign(Align::Center);
             col.set_valign(Align::Center);
             let icon_l = Label::new(Some(ico));
@@ -293,7 +316,7 @@ impl LauncherPanel {
         stack.add_named(&confirm_page, Some("power_confirm"));
 
         // ====================================================================
-        // Page 5: Timer Setup (38-timer-set.png)
+        // Page 5: Timer Setup + Active Timer Controls (38-timer-set.png)
         // ====================================================================
         let timer_page = GtkBox::new(Orientation::Vertical, 12);
         timer_page.add_css_class("iv2-panel");
@@ -303,6 +326,9 @@ impl LauncherPanel {
             move || st_tb.set_visible_child_name("search"),
             false,
         );
+
+        // Setup sub-view
+        let timer_setup_box = GtkBox::new(Orientation::Vertical, 12);
         let timer_big_lbl = Label::new(Some("05:00"));
         timer_big_lbl.add_css_class("iv2-timer-big");
         timer_big_lbl.set_halign(Align::Center);
@@ -318,11 +344,38 @@ impl LauncherPanel {
         }
         let start_timer_btn = action_btn("Start", ActionStyle::Primary);
         start_timer_btn.set_hexpand(true);
+        timer_setup_box.append(&timer_big_lbl);
+        timer_setup_box.append(&preset_row);
+        timer_setup_box.append(&start_timer_btn);
+
+        // Active countdown sub-view (Pause/Resume, +1 min, +5 min, Stop)
+        let timer_active_box = GtkBox::new(Orientation::Vertical, 12);
+        timer_active_box.set_visible(false);
+        let timer_active_lbl = Label::new(Some("00:00"));
+        timer_active_lbl.add_css_class("iv2-timer-big");
+        timer_active_lbl.set_halign(Align::Center);
+
+        let timer_add_row = GtkBox::new(Orientation::Horizontal, 8);
+        timer_add_row.set_halign(Align::Center);
+        let add_1m_btn = chip_btn("+1 min", false);
+        let add_5m_btn = chip_btn("+5 min", false);
+        timer_add_row.append(&add_1m_btn);
+        timer_add_row.append(&add_5m_btn);
+
+        let timer_ctrl_row = GtkBox::new(Orientation::Horizontal, 8);
+        timer_ctrl_row.set_homogeneous(true);
+        let timer_pause_btn = action_btn("Pause", ActionStyle::Control);
+        let timer_stop_btn = action_btn("Stop", ActionStyle::Danger);
+        timer_ctrl_row.append(&timer_pause_btn);
+        timer_ctrl_row.append(&timer_stop_btn);
+
+        timer_active_box.append(&timer_active_lbl);
+        timer_active_box.append(&timer_add_row);
+        timer_active_box.append(&timer_ctrl_row);
 
         timer_page.append(&t_hdr);
-        timer_page.append(&timer_big_lbl);
-        timer_page.append(&preset_row);
-        timer_page.append(&start_timer_btn);
+        timer_page.append(&timer_setup_box);
+        timer_page.append(&timer_active_box);
         stack.add_named(&timer_page, Some("timer"));
 
         // ====================================================================
@@ -347,6 +400,7 @@ impl LauncherPanel {
             container,
             stack,
             entry,
+            search_mode: Rc::new(Cell::new(SearchMode::Normal)),
             scroll,
             results_box,
             calc_card,
@@ -362,9 +416,15 @@ impl LauncherPanel {
             confirm_title,
             confirm_go_btn,
             pending_power,
+            timer_setup_box,
+            timer_active_box,
             timer_big_lbl,
+            timer_active_lbl,
+            timer_pause_btn,
             timer_selected_secs,
             timer_preset_btns,
+            timer_ui_gen: Rc::new(Cell::new(0)),
+            countdown,
             weather_content,
             weather_loaded: Rc::new(Cell::new(false)),
             apps: Rc::new(RefCell::new(Vec::new())),
@@ -377,8 +437,10 @@ impl LauncherPanel {
             on_close,
             on_toast,
             on_open_room,
+            on_open_action_subpage,
             on_start_timer,
-            on_toggle_coffee,
+            on_timer_sync,
+            on_toggle_night_light,
             on_toggle_dnd,
             on_record,
             on_copied,
@@ -388,6 +450,11 @@ impl LauncherPanel {
         {
             let p = panel.clone();
             panel.stack.connect_visible_child_name_notify(move |_| {
+                if p.stack.visible_child_name().as_deref() == Some("timer") {
+                    p.refresh_timer_view();
+                } else {
+                    p.stop_timer_ui_tick();
+                }
                 p.emit_subpage_mode();
             });
         }
@@ -429,6 +496,49 @@ impl LauncherPanel {
             });
         }
 
+        // Wire Active Timer controls (+1m, +5m, Pause/Resume, Stop)
+        {
+            let p = panel.clone();
+            add_1m_btn.connect_clicked(move |_| {
+                p.countdown.borrow_mut().add_secs(60, Instant::now());
+                p.refresh_timer_view();
+                (p.on_timer_sync)();
+            });
+        }
+        {
+            let p = panel.clone();
+            add_5m_btn.connect_clicked(move |_| {
+                p.countdown.borrow_mut().add_secs(300, Instant::now());
+                p.refresh_timer_view();
+                (p.on_timer_sync)();
+            });
+        }
+        {
+            let p = panel.clone();
+            panel.timer_pause_btn.connect_clicked(move |_| {
+                let now = Instant::now();
+                let mut cd = p.countdown.borrow_mut();
+                if cd.is_running() {
+                    cd.pause(now);
+                } else {
+                    cd.resume(now);
+                }
+                drop(cd);
+                p.refresh_timer_view();
+                (p.on_timer_sync)();
+            });
+        }
+        {
+            let p = panel.clone();
+            timer_stop_btn.connect_clicked(move |_| {
+                p.countdown.borrow_mut().reset();
+                p.stop_timer_ui_tick();
+                (p.on_timer_sync)();
+                p.refresh_timer_view();
+                (p.on_close)();
+            });
+        }
+
         // Wire Battery / Power profile buttons (TLP 1.11)
         for (prof, btn) in panel.bat_btns.clone() {
             let p = panel.clone();
@@ -454,28 +564,62 @@ impl LauncherPanel {
             let p = panel.clone();
             panel.entry.connect_changed(move |ent| {
                 let q = ent.text().to_string();
-                let trimmed = q.trim();
-                // Support both "> 24*7" and plain "24*7"
-                let expr_q = trimmed.strip_prefix('>').map(str::trim).unwrap_or(trimmed);
-                let show_big = if let Some(conv) = eval_conversion(expr_q) {
-                    p.conv_expr_lbl.set_label(expr_q);
-                    p.conv_val_lbl.set_label(&conv.display);
-                    p.conv_card.set_visible(true);
-                    p.calc_card.set_visible(false);
-                    true
-                } else if let Some(calc) = eval_calculator(expr_q) {
-                    p.calc_expr_lbl.set_label(&calc.expression);
-                    p.calc_val_lbl.set_label(&calc.display);
-                    p.calc_card.set_visible(true);
-                    p.conv_card.set_visible(false);
-                    true
-                } else {
-                    p.calc_card.set_visible(false);
-                    p.conv_card.set_visible(false);
-                    false
-                };
-                p.scroll.set_visible(!show_big);
-                p.update_results(&q);
+                let mode = p.search_mode.get();
+                let expr_q = strip_math_prefix(&q);
+
+                match mode {
+                    SearchMode::Calc => {
+                        p.scroll.set_visible(false);
+                        p.conv_card.set_visible(false);
+                        p.calc_card.set_visible(true);
+                        if expr_q.is_empty() {
+                            p.calc_expr_lbl.set_label("Calculator");
+                            p.calc_val_lbl.set_label("—");
+                        } else if let Some(calc) = eval_calculator(expr_q) {
+                            p.calc_expr_lbl.set_label(&calc.expression);
+                            p.calc_val_lbl.set_label(&calc.display);
+                        } else {
+                            p.calc_expr_lbl.set_label(expr_q);
+                            p.calc_val_lbl.set_label("…");
+                        }
+                    }
+                    SearchMode::Convert => {
+                        p.scroll.set_visible(false);
+                        p.calc_card.set_visible(false);
+                        p.conv_card.set_visible(true);
+                        if expr_q.is_empty() {
+                            p.conv_expr_lbl.set_label("Unit Converter");
+                            p.conv_val_lbl.set_label("—");
+                        } else if let Some(conv) = eval_conversion(expr_q) {
+                            p.conv_expr_lbl.set_label(expr_q);
+                            p.conv_val_lbl.set_label(&conv.display);
+                        } else {
+                            p.conv_expr_lbl.set_label(expr_q);
+                            p.conv_val_lbl.set_label("…");
+                        }
+                    }
+                    SearchMode::Normal => {
+                        let show_big = if let Some(conv) = eval_conversion(expr_q) {
+                            p.conv_expr_lbl.set_label(expr_q);
+                            p.conv_val_lbl.set_label(&conv.display);
+                            p.conv_card.set_visible(true);
+                            p.calc_card.set_visible(false);
+                            true
+                        } else if let Some(calc) = eval_calculator(expr_q) {
+                            p.calc_expr_lbl.set_label(&calc.expression);
+                            p.calc_val_lbl.set_label(&calc.display);
+                            p.calc_card.set_visible(true);
+                            p.conv_card.set_visible(false);
+                            true
+                        } else {
+                            p.calc_card.set_visible(false);
+                            p.conv_card.set_visible(false);
+                            false
+                        };
+                        p.scroll.set_visible(!show_big);
+                        p.update_results(&q);
+                    }
+                }
                 p.emit_subpage_mode();
             });
         }
@@ -522,7 +666,10 @@ impl LauncherPanel {
                 self.set_power_selected(0);
                 self.stack.set_visible_child_name("power");
             }
-            "timer" => self.stack.set_visible_child_name("timer"),
+            "timer" => {
+                self.stack.set_visible_child_name("timer");
+                self.refresh_timer_view();
+            }
             "battery" => {
                 self.refresh_battery();
                 self.stack.set_visible_child_name("battery");
@@ -534,6 +681,9 @@ impl LauncherPanel {
                 }
             }
             _ => {
+                self.search_mode.set(SearchMode::Normal);
+                self.entry
+                    .set_placeholder_text(Some("Search apps, math, or > for commands…"));
                 self.calc_card.set_visible(false);
                 self.conv_card.set_visible(false);
                 self.scroll.set_visible(true);
@@ -549,9 +699,94 @@ impl LauncherPanel {
         self.emit_subpage_mode();
     }
 
+    fn enter_math_mode(&self, mode: SearchMode) {
+        self.search_mode.set(mode);
+        self.scroll.set_visible(false);
+        match mode {
+            SearchMode::Calc => {
+                self.entry
+                    .set_placeholder_text(Some("Type math (e.g. 24*7, 15% of 480)…"));
+                self.conv_card.set_visible(false);
+                self.calc_expr_lbl.set_label("Calculator");
+                self.calc_val_lbl.set_label("—");
+                self.calc_card.set_visible(true);
+            }
+            SearchMode::Convert => {
+                self.entry
+                    .set_placeholder_text(Some("Type conversion (e.g. 12 km to mi, 70 f to c)…"));
+                self.calc_card.set_visible(false);
+                self.conv_expr_lbl.set_label("Unit Converter");
+                self.conv_val_lbl.set_label("—");
+                self.conv_card.set_visible(true);
+            }
+            SearchMode::Normal => {}
+        }
+        self.entry.set_text("");
+        self.emit_subpage_mode();
+        let ent = self.entry.clone();
+        glib::idle_add_local_once(move || {
+            ent.grab_focus();
+        });
+    }
+
+    fn refresh_timer_view(&self) {
+        let now = Instant::now();
+        let (active, running, rem) = {
+            let cd = self.countdown.borrow();
+            (cd.is_active(), cd.is_running(), cd.remaining_secs(now))
+        };
+        if active {
+            self.timer_setup_box.set_visible(false);
+            self.timer_active_box.set_visible(true);
+            self.timer_active_lbl
+                .set_label(&pill_data::format_timer(rem));
+            self.timer_pause_btn
+                .set_label(if running { "Pause" } else { "Resume" });
+            self.ensure_timer_ui_tick();
+        } else {
+            self.stop_timer_ui_tick();
+            self.timer_active_box.set_visible(false);
+            self.timer_setup_box.set_visible(true);
+            self.timer_big_lbl
+                .set_label(&pill_data::format_timer(self.timer_selected_secs.get()));
+        }
+    }
+
+    fn ensure_timer_ui_tick(&self) {
+        let tok = self.timer_ui_gen.get().wrapping_add(1);
+        self.timer_ui_gen.set(tok);
+        let p = self.clone();
+        glib::timeout_add_local(Duration::from_millis(500), move || {
+            if p.timer_ui_gen.get() != tok
+                || p.stack.visible_child_name().as_deref() != Some("timer")
+            {
+                return glib::ControlFlow::Break;
+            }
+            let now = Instant::now();
+            let (active, running, rem) = {
+                let cd = p.countdown.borrow();
+                (cd.is_active(), cd.is_running(), cd.remaining_secs(now))
+            };
+            if !active {
+                p.refresh_timer_view();
+                return glib::ControlFlow::Break;
+            }
+            p.timer_active_lbl
+                .set_label(&pill_data::format_timer(rem));
+            p.timer_pause_btn
+                .set_label(if running { "Pause" } else { "Resume" });
+            glib::ControlFlow::Continue
+        });
+    }
+
+    fn stop_timer_ui_tick(&self) {
+        self.timer_ui_gen.set(self.timer_ui_gen.get().wrapping_add(1));
+    }
+
     /// Drop list row widgets and loaded app icon textures while collapsed so
     /// resting RAM stays tight.
     pub fn clear_rows(&self) {
+        self.stop_timer_ui_tick();
         while let Some(c) = self.results_box.first_child() {
             self.results_box.remove(&c);
         }
@@ -560,7 +795,9 @@ impl LauncherPanel {
     }
 
     pub fn move_selection(&self, delta: isize) {
-        if self.stack.visible_child_name().as_deref() != Some("search") {
+        if self.stack.visible_child_name().as_deref() != Some("search")
+            || self.search_mode.get() != SearchMode::Normal
+        {
             return;
         }
         let next_widget = {
@@ -652,7 +889,9 @@ impl LauncherPanel {
         glib::spawn_future_local(async move {
             if let Ok(list) = rx.recv().await {
                 *p.apps.borrow_mut() = list;
-                if p.stack.visible_child_name().as_deref() == Some("search") {
+                if p.stack.visible_child_name().as_deref() == Some("search")
+                    && p.search_mode.get() == SearchMode::Normal
+                {
                     let q = p.entry.text().to_string();
                     p.update_results(&q);
                 }
@@ -725,8 +964,8 @@ impl LauncherPanel {
             return;
         }
 
-        let icon_theme = gtk4::gdk::Display::default()
-            .map(|d| gtk4::IconTheme::for_display(&d));
+        let icon_theme =
+            gtk4::gdk::Display::default().map(|d| gtk4::IconTheme::for_display(&d));
 
         for (i, item) in visible.iter().enumerate() {
             let (icon_widget, title, sub): (gtk4::Widget, String, String) = match item {
@@ -804,8 +1043,7 @@ impl LauncherPanel {
 
     pub fn activate_selected(&self) {
         let q = self.entry.text().to_string();
-        let trimmed = q.trim();
-        let expr_q = trimmed.strip_prefix('>').map(str::trim).unwrap_or(trimmed);
+        let expr_q = strip_math_prefix(&q);
         if let Some(conv) = eval_conversion(expr_q) {
             copy_text(&conv.display);
             (self.on_close)();
@@ -816,6 +1054,9 @@ impl LauncherPanel {
             copy_text(&calc.display);
             (self.on_close)();
             (self.on_copied)();
+            return;
+        }
+        if self.search_mode.get() != SearchMode::Normal {
             return;
         }
 
@@ -850,25 +1091,29 @@ impl LauncherPanel {
                     self.set_power_selected(0);
                     self.stack.set_visible_child_name("power");
                 }
-                CommandAction::Timer => self.stack.set_visible_child_name("timer"),
+                CommandAction::Timer => {
+                    self.stack.set_visible_child_name("timer");
+                    self.refresh_timer_view();
+                }
                 CommandAction::Weather => {
                     self.stack.set_visible_child_name("weather");
                     if !self.weather_loaded.get() {
                         self.fetch_weather();
                     }
                 }
-                CommandAction::Calculator => self.entry.set_text("> "),
-                CommandAction::Convert => self.entry.set_text("> "),
+                CommandAction::Calculator => self.enter_math_mode(SearchMode::Calc),
+                CommandAction::Convert => self.enter_math_mode(SearchMode::Convert),
                 CommandAction::Lock => {
                     (self.on_close)();
                     let _ = system::spawn_power_action("lock");
                 }
-                CommandAction::CoffeeToggle => {
-                    (self.on_toggle_coffee)();
-                    (self.on_close)();
-                }
+                CommandAction::CoffeeToggle => (self.on_open_action_subpage)("coffee"),
                 CommandAction::DndToggle => {
                     (self.on_toggle_dnd)();
+                    (self.on_close)();
+                }
+                CommandAction::NightLightToggle => {
+                    (self.on_toggle_night_light)();
                     (self.on_close)();
                 }
                 CommandAction::RecordFull => {
@@ -882,11 +1127,10 @@ impl LauncherPanel {
                 CommandAction::ClipboardText => (self.on_open_room)("clipboard_text"),
                 CommandAction::ClipboardImage => (self.on_open_room)("clipboard_image"),
                 CommandAction::DropTray => (self.on_open_room)("drop_tray"),
-                CommandAction::Wifi
-                | CommandAction::Bluetooth
-                | CommandAction::Sound
-                | CommandAction::Display
-                | CommandAction::NightLightToggle => (self.on_open_room)("action_center"),
+                CommandAction::Wifi => (self.on_open_action_subpage)("wifi"),
+                CommandAction::Bluetooth => (self.on_open_action_subpage)("bt"),
+                CommandAction::Sound => (self.on_open_action_subpage)("sound"),
+                CommandAction::Display => (self.on_open_action_subpage)("display"),
                 CommandAction::Calendar => (self.on_open_room)("calendar"),
                 CommandAction::ThemePicker => {
                     (self.on_toast)("Theme picker lands in Stage 5!", false);
@@ -996,6 +1240,21 @@ impl LauncherPanel {
                 }
             }
         });
+    }
+}
+
+fn strip_math_prefix(q: &str) -> &str {
+    let trimmed = q.trim();
+    if let Some(rest) = trimmed.strip_prefix('>') {
+        let rest = rest.trim();
+        for pfx in ["calc ", "convert "] {
+            if rest.len() >= pfx.len() && rest[..pfx.len()].eq_ignore_ascii_case(pfx) {
+                return rest[pfx.len()..].trim();
+            }
+        }
+        rest
+    } else {
+        trimmed
     }
 }
 

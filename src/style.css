@@ -128,8 +128,8 @@ entry:focus-visible {
 }
 
 #morph_box.expanded.power-card-mode {
-    min-width: 460px;
-    min-height: 128px;
+    min-width: 468px;
+    min-height: 120px;
     border-radius: 36px;
 }
 
@@ -836,7 +836,7 @@ button.island-drop-badge:hover {
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
 #main_container.calc-card-mode { min-width: 430px; min-height: 210px; }
-#main_container.power-card-mode { min-width: 460px; min-height: 128px; }
+#main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
 #main_container.timer-card-mode { min-width: 430px; min-height: 256px; }
@@ -1269,7 +1269,7 @@ button.iv2-list-row.selected {
 }
 
 .iv2-power-panel {
-    padding: 16px 18px;
+    padding: 14px;
 }
 
 button.iv2-mode-btn {
@@ -1285,8 +1285,8 @@ button.iv2-power-tile {
     border: none;
     box-shadow: none;
     border-radius: 22px;
-    min-height: 96px;
-    padding: 8px 4px;
+    min-height: 92px;
+    padding: 0px;
     transition: background-color 140ms ease, border-radius 120ms ease;
 }
 button.iv2-power-tile:hover {

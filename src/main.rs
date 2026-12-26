@@ -335,6 +335,7 @@ struct RuntimeCtx {
     rec_active: Rc<Cell<bool>>,
     rec_secs: Rc<Cell<u64>>,
     rec_timer_running: Rc<Cell<bool>>,
+    countdown: Rc<RefCell<pill_data::CountdownTimer>>,
     player: player_view::PlayerHandles,
     latest_snap: Rc<RefCell<Option<MpdSnapshot>>>,
     cmd_tx: async_channel::Sender<BackendCommand>,
@@ -381,6 +382,45 @@ fn ensure_recording_timer(ctx: &RuntimeCtx) {
     });
 }
 
+fn format_short_dur(secs: u64) -> String {
+    if secs >= 3600 && secs % 3600 == 0 {
+        format!("{}h", secs / 3600)
+    } else if secs >= 60 && secs % 60 == 0 {
+        format!("{}m", secs / 60)
+    } else if secs >= 60 {
+        format!("{}m {}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+fn show_ctx_pill_toast(
+    widgets: &AppWidgets,
+    rec_active: &Rc<Cell<bool>>,
+    rec_secs: &Rc<Cell<u64>>,
+    countdown: &Rc<RefCell<pill_data::CountdownTimer>>,
+    icon: &str,
+    text: &str,
+    extra: Option<&str>,
+    is_danger: bool,
+) {
+    let ra = rec_active.clone();
+    let rs = rec_secs.clone();
+    let cd = countdown.clone();
+    widgets
+        .island_pill
+        .show_pill_toast(icon, text, extra, is_danger, move |pill| {
+            let active = cd.borrow().is_active();
+            let rem = cd.borrow().remaining_secs(std::time::Instant::now());
+            pill.sync_mode_force(
+                ra.get(),
+                &system::format_elapsed_mm_ss(rs.get()),
+                active,
+                &pill_data::format_timer(rem),
+            );
+        });
+}
+
 fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Result<bool, String> {
     let active = ctx.coffee.borrow_mut().set_enabled(enable)?;
     let tok = ctx.coffee_timer_gen.get().wrapping_add(1);
@@ -406,7 +446,16 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
                     let _ = c.coffee.borrow_mut().set_enabled(false);
                     c.coffee_remaining_secs.set(None);
                     c.action_center.set_coffee_ui(false, None, None);
-                    c.widgets.toast.show("Coffee mode ended", false);
+                    show_ctx_pill_toast(
+                        &c.widgets,
+                        &c.rec_active,
+                        &c.rec_secs,
+                        &c.countdown,
+                        "󰅶",
+                        "Coffee mode ended",
+                        None,
+                        false,
+                    );
                     return glib::ControlFlow::Break;
                 }
                 c.coffee_remaining_secs.set(Some(next));
@@ -415,17 +464,30 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
                 glib::ControlFlow::Continue
             });
         }
-        ctx.widgets.toast.show(
-            &match duration {
-                Some(s) => format!("Coffee mode on ({}m)", s / 60),
-                None => "Coffee mode enabled".to_string(),
-            },
+        let extra = duration.map(format_short_dur);
+        show_ctx_pill_toast(
+            &ctx.widgets,
+            &ctx.rec_active,
+            &ctx.rec_secs,
+            &ctx.countdown,
+            "󰅶",
+            "Coffee mode on",
+            extra.as_deref().or(Some("∞")),
             false,
         );
     } else {
         ctx.coffee_remaining_secs.set(None);
         ctx.action_center.set_coffee_ui(false, None, None);
-        ctx.widgets.toast.show("Coffee mode disabled", false);
+        show_ctx_pill_toast(
+            &ctx.widgets,
+            &ctx.rec_active,
+            &ctx.rec_secs,
+            &ctx.countdown,
+            "󰅶",
+            "Coffee mode off",
+            None,
+            false,
+        );
     }
     Ok(active)
 }
@@ -433,7 +495,10 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
 fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
     ctx.dnd_enabled.set(enable);
     ctx.action_center.set_dnd_ui(enable);
-    let toast = ctx.widgets.toast.clone();
+    let widgets = ctx.widgets.clone();
+    let rec_active = ctx.rec_active.clone();
+    let rec_secs = ctx.rec_secs.clone();
+    let countdown = ctx.countdown.clone();
     let ac = ctx.action_center.clone();
     let dnd_ref = ctx.dnd_enabled.clone();
     let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
@@ -444,14 +509,20 @@ fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
         if let Ok(Err(err)) = rx.recv().await {
             dnd_ref.set(!enable);
             ac.set_dnd_ui(!enable);
-            toast.show(&err, true);
+            widgets.toast.show(&err, true);
         } else {
-            toast.show(
+            show_ctx_pill_toast(
+                &widgets,
+                &rec_active,
+                &rec_secs,
+                &countdown,
+                if enable { "󰂛" } else { "󰂚" },
                 if enable {
-                    "Do Not Disturb enabled"
+                    "Do Not Disturb on"
                 } else {
-                    "Do Not Disturb disabled"
+                    "Do Not Disturb off"
                 },
+                None,
                 false,
             );
         }
@@ -1187,18 +1258,13 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
 
     let countdown = Rc::new(RefCell::new(pill_data::CountdownTimer::new()));
     let timer_tick_running = Rc::new(Cell::new(false));
-    let start_timer_cb: Rc<dyn Fn(u64)> = {
+    let ensure_countdown_loop: Rc<dyn Fn()> = {
         let cd = countdown.clone();
         let running = timer_tick_running.clone();
         let w_t = widgets.clone();
         let ra_t = rec_active.clone();
         let rs_t = rec_secs.clone();
-        Rc::new(move |secs| {
-            let now = std::time::Instant::now();
-            cd.borrow_mut().start(secs, "Timer", now);
-            let txt = pill_data::format_timer(secs);
-            w_t.island_pill
-                .sync_mode(ra_t.get(), &system::format_elapsed_mm_ss(rs_t.get()), true, &txt);
+        Rc::new(move || {
             if running.replace(true) {
                 return;
             }
@@ -1213,6 +1279,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 match ev {
                     pill_data::TimerEvent::Finished => {
                         run_r.set(false);
+                        w_r.island_pill.set_timer_state(false, "00:00");
                         w_r.island_pill.show_timer_finished();
                         glib::ControlFlow::Break
                     }
@@ -1238,6 +1305,48 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             });
         })
     };
+    let start_timer_cb: Rc<dyn Fn(u64)> = {
+        let cd = countdown.clone();
+        let w_t = widgets.clone();
+        let ra_t = rec_active.clone();
+        let rs_t = rec_secs.clone();
+        let ens = ensure_countdown_loop.clone();
+        Rc::new(move |secs| {
+            let now = std::time::Instant::now();
+            cd.borrow_mut().start(secs, "Timer", now);
+            let txt = pill_data::format_timer(secs);
+            w_t.island_pill.sync_mode_force(
+                ra_t.get(),
+                &system::format_elapsed_mm_ss(rs_t.get()),
+                true,
+                &txt,
+            );
+            ens();
+        })
+    };
+    let sync_timer_cb: Rc<dyn Fn()> = {
+        let cd = countdown.clone();
+        let w_t = widgets.clone();
+        let ra_t = rec_active.clone();
+        let rs_t = rec_secs.clone();
+        let ens = ensure_countdown_loop.clone();
+        Rc::new(move || {
+            let now = std::time::Instant::now();
+            let (active, running, rem) = {
+                let c = cd.borrow();
+                (c.is_active(), c.is_running(), c.remaining_secs(now))
+            };
+            w_t.island_pill.sync_mode_force(
+                ra_t.get(),
+                &system::format_elapsed_mm_ss(rs_t.get()),
+                active,
+                &pill_data::format_timer(rem),
+            );
+            if running {
+                ens();
+            }
+        })
+    };
     {
         let cd = countdown.clone();
         let w_d = widgets.clone();
@@ -1245,8 +1354,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let rs_d = rec_secs.clone();
         widgets.island_pill.timer_dismiss_btn.connect_clicked(move |_| {
             cd.borrow_mut().reset();
-            w_d.island_pill.stack.set_visible_child_name("idle");
-            w_d.island_pill.sync_mode(
+            w_d.island_pill.sync_mode_force(
                 ra_d.get(),
                 &system::format_elapsed_mm_ss(rs_d.get()),
                 false,
@@ -1266,11 +1374,33 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 wc_open.open_room(r);
             }
         });
-        let cf_slot = coffee_state_slot.clone();
-        let on_coffee: Rc<dyn Fn()> = Rc::new(move || {
-            if let Some(cb) = cf_slot.borrow().as_ref() {
-                cb(true, None);
-            }
+        let wc_ac = win_ctrl.clone();
+        let ac_sub = action_center.clone();
+        let on_open_action_subpage: Rc<dyn Fn(&'static str)> = Rc::new(move |sub| {
+            ac_sub.open_subpage(sub);
+            wc_ac.open_room(Room::ActionCenter);
+        });
+        let ac_nl = action_center.clone();
+        let w_nl = widgets.clone();
+        let ra_nl = rec_active.clone();
+        let rs_nl = rec_secs.clone();
+        let cd_nl = countdown.clone();
+        let on_night_light: Rc<dyn Fn()> = Rc::new(move || match ac_nl.toggle_night_light() {
+            Ok(on) => show_ctx_pill_toast(
+                &w_nl,
+                &ra_nl,
+                &rs_nl,
+                &cd_nl,
+                "󰖔",
+                if on {
+                    "Night light on"
+                } else {
+                    "Night light off"
+                },
+                None,
+                false,
+            ),
+            Err(err) => w_nl.toast.show(&err, true),
         });
         let dnd_slot = dnd_state_slot.clone();
         let dnd_flag = dnd_enabled.clone();
@@ -1294,28 +1424,27 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let rs_cp = rec_secs.clone();
         let cd_cp = countdown.clone();
         let on_copied: Rc<dyn Fn()> = Rc::new(move || {
-            let ra = ra_cp.clone();
-            let rs = rs_cp.clone();
-            let cd = cd_cp.clone();
-            w_cp.island_pill
-                .show_pill_toast("󰄬", "Copied", None, false, move |pill| {
-                    let active = cd.borrow().is_active();
-                    let rem = cd.borrow().remaining_secs(std::time::Instant::now());
-                    pill.sync_mode(
-                        ra.get(),
-                        &system::format_elapsed_mm_ss(rs.get()),
-                        active,
-                        &pill_data::format_timer(rem),
-                    );
-                });
+            show_ctx_pill_toast(
+                &w_cp,
+                &ra_cp,
+                &rs_cp,
+                &cd_cp,
+                "󰄬",
+                "Copied",
+                None,
+                false,
+            );
         });
         launcher_view::LauncherPanel::new(
             cfg.commands.clone(),
+            countdown.clone(),
             on_close,
             on_toast,
             on_open_room,
+            on_open_action_subpage,
             start_timer_cb,
-            on_coffee,
+            sync_timer_cb,
+            on_night_light,
             on_dnd,
             on_rec,
             on_copied,
@@ -1357,6 +1486,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         rec_active: rec_active.clone(),
         rec_secs: rec_secs.clone(),
         rec_timer_running: rec_timer_running.clone(),
+        countdown: countdown.clone(),
         player: player.clone(),
         latest_snap: latest_snap.clone(),
         cmd_tx: cmd_tx.clone(),
@@ -1425,6 +1555,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     });
 
     // Update visualizer activity, tick wake, and queue cleanup on window transitions.
+    let lp_skip_default = Rc::new(Cell::new(false));
     {
         let wc = win_ctrl.clone();
         let st = state.clone();
@@ -1439,6 +1570,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let cp_win = clipboard_panel.clone();
         let cal_win = calendar_panel.clone();
         let lp_win = launcher_panel.clone();
+        let lp_skip = lp_skip_default.clone();
         let ra_win = rec_active.clone();
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
@@ -1502,7 +1634,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
-                    if entered_lp {
+                    if entered_lp && !lp_skip.replace(false) {
                         lp_win.open_mode("search");
                     }
                 } else {
@@ -1658,6 +1790,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let snap_ref = latest_snap.clone();
         let dt_open = drop_tray.clone();
         let ctx_pill_rec = ctx.clone();
+        let lp_pill = launcher_panel.clone();
+        let lp_skip_pill = lp_skip_default.clone();
+        let cd_pill = countdown.clone();
         open_gesture.connect_pressed(move |gesture, _, x, y| {
             if wc.is_expanded() {
                 return;
@@ -1670,6 +1805,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         || picked.is_ancestor(&w.rec_pill_stop_btn)
                         || picked == w.island_pill.on_drop_click
                         || picked.is_ancestor(&w.island_pill.on_drop_click)
+                        || picked == w.island_pill.timer_dismiss_btn
+                        || picked.is_ancestor(&w.island_pill.timer_dismiss_btn)
                         || picked == w.island_pill.ws_area
                         || picked.is_ancestor(&w.island_pill.ws_area)
                     {
@@ -1680,6 +1817,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             gesture.set_state(gtk4::EventSequenceState::Claimed);
             if ctx_pill_rec.rec_active.get() {
                 let _ = trigger_recording(&ctx_pill_rec, RecordMode::Full, false);
+            } else if cd_pill.borrow().is_active() {
+                lp_skip_pill.set(true);
+                lp_pill.open_mode("timer");
+                wc.open_room(Room::Launcher);
             } else if dt_open.count() > 0 {
                 wc.open_room(Room::DropTray);
             } else {
