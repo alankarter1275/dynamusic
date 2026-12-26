@@ -120,6 +120,9 @@ impl ClipboardPanel {
 
         let title_label = Label::new(Some("Text"));
         title_label.add_css_class("iv2-card-title");
+        title_label.set_width_chars(6);
+        title_label.set_xalign(0.0);
+        title_label.set_size_request(76, -1);
 
         let seg_box = GtkBox::new(Orientation::Horizontal, 2);
         seg_box.add_css_class("iv2-clip-seg");
@@ -133,7 +136,7 @@ impl ClipboardPanel {
         seg_box.append(&btn_history);
         seg_box.append(&btn_pinned);
 
-        let tab_hint = Label::new(Some("Tab"));
+        let tab_hint = Label::new(Some("Tab · ⇧Tab"));
         tab_hint.add_css_class("iv2-meta");
 
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
@@ -141,6 +144,8 @@ impl ClipboardPanel {
 
         let count_label = Label::new(Some("0 / 0"));
         count_label.add_css_class("iv2-meta");
+        count_label.set_width_chars(9);
+        count_label.set_xalign(1.0);
 
         let wipe_btn = Button::with_label("Wipe");
         wipe_btn.add_css_class("iv2-chip");
@@ -494,6 +499,11 @@ impl ClipboardPanel {
                 let ctrl = mask.contains(ModifierType::CONTROL_MASK);
                 let shift = mask.contains(ModifierType::SHIFT_MASK);
                 match keyval {
+                    Key::Escape => {
+                        if p.handle_key(keyval, mask, true) {
+                            return glib::Propagation::Stop;
+                        }
+                    }
                     Key::Left | Key::Right if !ctrl && !shift => {
                         if p.handle_key(keyval, mask, true) {
                             return glib::Propagation::Stop;
@@ -604,12 +614,10 @@ impl ClipboardPanel {
                 self.rebuild_grid();
                 self.refresh_from_disk();
             }
-            if self.kind.get() == ClipKind::Text {
-                let ent = self.search_entry.clone();
-                glib::idle_add_local_once(move || {
-                    ent.grab_focus();
-                });
-            }
+            let ent = self.search_entry.clone();
+            glib::idle_add_local_once(move || {
+                ent.grab_focus();
+            });
         } else {
             self.release_ephemeral_ui();
         }
@@ -621,6 +629,29 @@ impl ClipboardPanel {
             ClipSource::Pinned => ClipSource::History,
         };
         self.set_source(next);
+    }
+
+    pub fn toggle_kind(&self) {
+        let next = match self.kind.get() {
+            ClipKind::Text => ClipKind::Image,
+            ClipKind::Image => ClipKind::Text,
+        };
+        self.kind.set(next);
+        self.arm_wipe(false);
+        self.close_quicklook();
+        self.cancel_edit();
+        self.smooth_scroll.snap(0.0);
+        self.search_entry.set_text("");
+        self.selected_order.borrow_mut().clear();
+        self.all_items.borrow_mut().clear();
+        self.visible_items.borrow_mut().clear();
+        self.sync_chrome();
+        self.rebuild_grid();
+        self.refresh_from_disk();
+        let ent = self.search_entry.clone();
+        glib::idle_add_local_once(move || {
+            ent.grab_focus();
+        });
     }
 
     pub fn release_ephemeral_ui(&self) {
@@ -689,8 +720,16 @@ impl ClipboardPanel {
         }
 
         match keyval {
-            Key::Tab | Key::ISO_Left_Tab => {
-                self.toggle_source();
+            Key::ISO_Left_Tab => {
+                self.toggle_kind();
+                true
+            }
+            Key::Tab => {
+                if mask.contains(ModifierType::SHIFT_MASK) {
+                    self.toggle_kind();
+                } else {
+                    self.toggle_source();
+                }
                 true
             }
             Key::Escape => {
@@ -814,9 +853,15 @@ impl ClipboardPanel {
         let is_img = self.kind.get() == ClipKind::Image;
         self.title_label
             .set_label(if is_img { "Images" } else { "Text" });
-        self.search_entry.set_visible(!is_img);
+        // Keep the search slot visible in both modes so switching Text <-> Images
+        // with Shift+Tab keeps the grid, header, and dock locked in place.
+        self.search_entry.set_visible(true);
         self.search_entry
-            .set_placeholder_text(Some(if is_img { "Search images" } else { "Search text" }));
+            .set_placeholder_text(Some(if is_img {
+                "Search images (size, format)…"
+            } else {
+                "Search text"
+            }));
         self.dock_ql_btn.set_visible(is_img);
         self.dock_ocr_btn.set_visible(is_img);
         self.suppress_toggles.set(true);
@@ -928,7 +973,7 @@ impl ClipboardPanel {
             return;
         }
         let adj = self.scroll.vadjustment();
-        let row_h = 174.0_f64; // 164px card + 10px spacing
+        let row_h = 148.0_f64; // 138px card + 10px spacing
         let top = adj.value();
         let page = adj.page_size().max(350.0);
         let first_row = (top / row_h).floor().max(0.0) as usize;
@@ -994,7 +1039,7 @@ impl ClipboardPanel {
         let card = Button::new();
         card.add_css_class("iv2-clip-card");
         card.set_can_focus(false);
-        card.set_size_request(-1, if item.kind == ClipKind::Image { 164 } else { 138 });
+        card.set_size_request(-1, 138);
 
         let overlay = Overlay::new();
         let body = GtkBox::new(Orientation::Vertical, 6);
@@ -1009,12 +1054,12 @@ impl ClipboardPanel {
             let pic_frame = GtkBox::new(Orientation::Vertical, 0);
             pic_frame.add_css_class("iv2-clip-thumb");
             pic_frame.set_overflow(Overflow::Hidden);
-            pic_frame.set_size_request(-1, 124);
+            pic_frame.set_size_request(-1, 100);
             pic_frame.set_vexpand(true);
             let pic = Picture::new();
             pic.set_content_fit(ContentFit::Cover);
             pic.set_can_shrink(true);
-            pic.set_size_request(-1, 124);
+            pic.set_size_request(-1, 100);
             pic_frame.append(&pic);
             body.append(&pic_frame);
 
