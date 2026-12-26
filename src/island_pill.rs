@@ -13,7 +13,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerMotion, GestureClick,
-    Label, Orientation, Picture, Stack, StackTransitionType,
+    Label, Orientation, Overlay, Picture, Stack, StackTransitionType,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -58,7 +58,7 @@ pub struct IslandPill {
     pub clock_label: Label,
     pub music_chip: GtkBox,
     music_art_pic: Picture,
-    music_art_fallback: GtkBox,
+    music_art_fallback: Overlay,
     music_title: Label,
     music_eq: DrawingArea,
     wifi_icon: Label,
@@ -260,18 +260,25 @@ impl IslandPill {
         music_chip.set_valign(Align::Center);
         music_chip.set_visible(false);
 
-        let music_art_fallback = GtkBox::new(Orientation::Horizontal, 0);
+        let music_art_fallback = Overlay::new();
         music_art_fallback.add_css_class("island-music-art");
         music_art_fallback.set_size_request(30, 30);
         music_art_fallback.set_valign(Align::Center);
+        music_art_fallback.set_halign(Align::Center);
         music_art_fallback.set_overflow(gtk4::Overflow::Hidden);
+        // Fixed 30x30 base child guarantees Overlay never inflates the 44px pill
+        // regardless of the incoming album cover art's natural resolution.
+        let art_spacer = GtkBox::new(Orientation::Horizontal, 0);
+        art_spacer.set_size_request(30, 30);
+        music_art_fallback.set_child(Some(&art_spacer));
 
         let music_art_pic = Picture::new();
         music_art_pic.set_content_fit(ContentFit::Cover);
         music_art_pic.set_can_shrink(true);
-        music_art_pic.set_size_request(30, 30);
+        music_art_pic.set_halign(Align::Fill);
+        music_art_pic.set_valign(Align::Fill);
         music_art_pic.set_visible(false);
-        music_art_fallback.append(&music_art_pic);
+        music_art_fallback.add_overlay(&music_art_pic);
 
         let music_title = Label::new(Some(""));
         music_title.add_css_class("island-music-title");
