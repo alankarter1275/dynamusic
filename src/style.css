@@ -150,7 +150,7 @@ entry:focus-visible {
 
 #morph_box.expanded.convert-app-mode {
     min-width: 446px;
-    min-height: 364px;
+    min-height: 353px;
     border-radius: 36px;
 }
 #morph_box.expanded.convert-app-mode .iv2-panel {
@@ -882,7 +882,7 @@ button.island-drop-badge:hover {
 #main_container.calendar-card-mode { min-width: 430px; min-height: 334px; }
 #main_container.launcher-card-mode { min-width: 430px; min-height: 410px; }
 #main_container.calc-card-mode { min-width: 430px; min-height: 216px; }
-#main_container.convert-app-mode { min-width: 446px; min-height: 364px; }
+#main_container.convert-app-mode { min-width: 446px; min-height: 353px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }

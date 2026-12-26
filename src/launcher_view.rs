@@ -43,6 +43,7 @@ pub struct LauncherPanel {
     pub container: GtkBox,
     stack: Stack,
     entry: Entry,
+    calc_back_btn: Button,
     search_mode: Rc<Cell<SearchMode>>,
     scroll: ScrolledWindow,
     results_box: GtkBox,
@@ -125,10 +126,16 @@ impl LauncherPanel {
         let search_page = GtkBox::new(Orientation::Vertical, 12);
         search_page.add_css_class("iv2-panel");
 
+        let search_row = GtkBox::new(Orientation::Horizontal, 8);
+        search_row.set_valign(Align::Center);
+        let calc_back_btn = crate::island_widgets::round_btn("‹", "Back (Alt+Esc)");
+        calc_back_btn.set_visible(false);
         let entry = Entry::new();
         entry.add_css_class("iv2-search-field");
         entry.set_placeholder_text(Some("Search apps, math, or > for commands…"));
         entry.set_hexpand(true);
+        search_row.append(&calc_back_btn);
+        search_row.append(&entry);
 
         let results_box = GtkBox::new(Orientation::Vertical, 4);
         let scroll = ScrolledWindow::new();
@@ -170,7 +177,7 @@ impl LauncherPanel {
         conv_card.append(&conv_val_lbl);
         conv_card.append(&conv_hint);
 
-        search_page.append(&entry);
+        search_page.append(&search_row);
         search_page.append(&calc_card);
         search_page.append(&conv_card);
         search_page.append(&scroll);
@@ -606,6 +613,7 @@ impl LauncherPanel {
             container,
             stack,
             entry,
+            calc_back_btn,
             search_mode: Rc::new(Cell::new(SearchMode::Normal)),
             scroll,
             results_box,
@@ -839,6 +847,12 @@ impl LauncherPanel {
         }
         {
             let p = panel.clone();
+            panel.calc_back_btn.connect_clicked(move |_| {
+                p.go_back();
+            });
+        }
+        {
+            let p = panel.clone();
             panel.entry.connect_activate(move |_| p.activate_selected());
         }
 
@@ -851,6 +865,53 @@ impl LauncherPanel {
 
     pub fn active_subpage(&self) -> Option<String> {
         self.stack.visible_child_name().map(|s| s.to_string())
+    }
+
+    /// Navigate back one level inside the launcher (used by `Alt+Esc` and
+    /// the calculator back button). Returns `true` if handled.
+    pub fn go_back(&self) -> bool {
+        let sub = self.stack.visible_child_name();
+        match sub.as_deref() {
+            Some("power_confirm") => {
+                self.stack.set_visible_child_name("power");
+                true
+            }
+            Some("power" | "battery" | "timer" | "weather" | "converter") => {
+                self.search_mode.set(SearchMode::Normal);
+                self.calc_back_btn.set_visible(false);
+                self.calc_card.set_visible(false);
+                self.conv_card.set_visible(false);
+                self.scroll.set_visible(true);
+                self.entry
+                    .set_placeholder_text(Some("Search apps, math, or > for commands…"));
+                self.stack.set_visible_child_name("search");
+                self.emit_subpage_mode();
+                let ent = self.entry.clone();
+                glib::idle_add_local_once(move || {
+                    ent.grab_focus();
+                    ent.set_position(-1);
+                });
+                true
+            }
+            _ if self.search_mode.get() != SearchMode::Normal => {
+                self.search_mode.set(SearchMode::Normal);
+                self.calc_back_btn.set_visible(false);
+                self.calc_card.set_visible(false);
+                self.conv_card.set_visible(false);
+                self.scroll.set_visible(true);
+                self.entry
+                    .set_placeholder_text(Some("Search apps, math, or > for commands…"));
+                self.entry.set_text(">");
+                self.emit_subpage_mode();
+                let ent = self.entry.clone();
+                glib::idle_add_local_once(move || {
+                    ent.grab_focus();
+                    ent.set_position(-1);
+                });
+                true
+            }
+            _ => false,
+        }
     }
 
     fn current_mode_class(&self) -> &'static str {
@@ -897,6 +958,7 @@ impl LauncherPanel {
             }
             _ => {
                 self.search_mode.set(SearchMode::Normal);
+                self.calc_back_btn.set_visible(false);
                 self.entry
                     .set_placeholder_text(Some("Search apps, math, or > for commands…"));
                 self.calc_card.set_visible(false);
@@ -916,6 +978,7 @@ impl LauncherPanel {
 
     fn enter_math_mode(&self, mode: SearchMode) {
         self.search_mode.set(mode);
+        self.calc_back_btn.set_visible(true);
         self.scroll.set_visible(false);
         match mode {
             SearchMode::Calc => {

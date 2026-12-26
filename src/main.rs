@@ -1881,11 +1881,20 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let pl = player.clone();
         let cp_key = clipboard_panel.clone();
         let lp_key = launcher_panel.clone();
+        let ac_key = action_center.clone();
         let playing_flag = is_mpd_playing.clone();
         let tx = cmd_tx.clone();
         key_ctrl.connect_key_pressed(move |_, keyval, _, mask| {
             if !wc.is_expanded() {
                 return Propagation::Proceed;
+            }
+
+            if keyval == Key::Escape && mask.contains(ModifierType::ALT_MASK) {
+                match wc.active_room() {
+                    Room::Launcher if lp_key.go_back() => return Propagation::Stop,
+                    Room::ActionCenter if ac_key.go_back() => return Propagation::Stop,
+                    _ => {}
+                }
             }
 
             let entry_focused = is_entry_focused(&w.window);

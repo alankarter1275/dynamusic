@@ -917,6 +917,21 @@ impl ActionCenterPanel {
         self.stack.set_visible_child_name("main");
     }
 
+    /// Navigate back one level inside Control centre (used by `Alt+Esc`).
+    pub fn go_back(&self) -> bool {
+        match self.stack.visible_child_name().as_deref() {
+            Some("wifi_pw") => {
+                self.stack.set_visible_child_name("wifi");
+                true
+            }
+            Some("sound" | "wifi" | "bt" | "display" | "coffee") => {
+                self.stack.set_visible_child_name("main");
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn refresh_sound(&self) {
         let p = self.clone();
         spawn_task(
