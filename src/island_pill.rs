@@ -509,13 +509,17 @@ impl IslandPill {
         rec_root.append(&rec_rev);
         let slot_rec = ActivitySlot { root: rec_root, revealer: rec_rev };
 
-        // Slot: Timer (clock icon + smoothly revealed "Timer 04:59")
+        // Slot: Timer (exact 34x34 Cairo stopwatch icon + smoothly revealed "Timer 04:59")
         let (timer_root, timer_rev) = make_slot("is-timer");
-        let timer_ico = Label::new(Some("󰔛"));
-        timer_ico.add_css_class("island-act-ico-timer");
-        timer_ico.set_size_request(34, 34);
+        let timer_ico = DrawingArea::new();
+        timer_ico.set_content_width(34);
+        timer_ico.set_content_height(34);
         timer_ico.set_halign(Align::Center);
         timer_ico.set_valign(Align::Center);
+        timer_ico.set_draw_func(|_, cr, w, h| {
+            let pal = crate::theme::active_palette();
+            draw_stopwatch_icon(cr, w as f64 / 2.0, h as f64 / 2.0, pal.accent);
+        });
         let timer_rev_inner = GtkBox::new(Orientation::Horizontal, 6);
         timer_rev_inner.add_css_class("island-act-inner");
         timer_rev_inner.set_valign(Align::Center);
@@ -532,13 +536,17 @@ impl IslandPill {
         timer_root.append(&timer_rev);
         let slot_timer = ActivitySlot { root: timer_root, revealer: timer_rev };
 
-        // Slot: Timer finished ("Time is up" + Dismiss pill button)
+        // Slot: Timer finished (exact 34x34 circle with Cairo stopwatch + "Time is up" + Dismiss)
         let (done_root, done_rev) = make_slot("is-done");
-        let done_ico = Label::new(Some("󰔛"));
-        done_ico.add_css_class("island-done-text");
-        done_ico.set_size_request(24, 30);
+        let done_ico = DrawingArea::new();
+        done_ico.set_content_width(34);
+        done_ico.set_content_height(34);
         done_ico.set_halign(Align::Center);
         done_ico.set_valign(Align::Center);
+        done_ico.set_draw_func(|_, cr, w, h| {
+            let pal = crate::theme::active_palette();
+            draw_stopwatch_icon(cr, w as f64 / 2.0, h as f64 / 2.0, pal.on_accent);
+        });
         let done_rev_inner = GtkBox::new(Orientation::Horizontal, 8);
         done_rev_inner.add_css_class("island-act-inner-done");
         done_rev_inner.set_valign(Align::Center);
@@ -1392,6 +1400,31 @@ impl IslandPill {
             restore(&this);
         });
     }
+}
+
+fn draw_stopwatch_icon(cr: &cairo::Context, cx: f64, cy: f64, rgb: (f64, f64, f64)) {
+    let r = 6.2;
+    let body_y = cy + 1.0;
+    cr.set_source_rgb(rgb.0, rgb.1, rgb.2);
+    cr.set_line_width(1.7);
+    cr.set_line_cap(cairo::LineCap::Round);
+    cr.set_line_join(cairo::LineJoin::Round);
+    // Main dial circle
+    cr.new_sub_path();
+    cr.arc(cx, body_y, r, 0.0, std::f64::consts::TAU);
+    let _ = cr.stroke();
+    // Top crown stem & bar
+    cr.move_to(cx, body_y - r - 0.5);
+    cr.line_to(cx, body_y - r - 2.6);
+    cr.move_to(cx - 2.4, body_y - r - 2.6);
+    cr.line_to(cx + 2.4, body_y - r - 2.6);
+    let _ = cr.stroke();
+    // Minute hand pointing gently up-right
+    cr.move_to(cx, body_y);
+    cr.line_to(cx + 2.6, body_y - 2.6);
+    cr.move_to(cx, body_y);
+    cr.line_to(cx, body_y - 3.6);
+    let _ = cr.stroke();
 }
 
 fn lerp(a: f64, b: f64, t: f64) -> f64 {

@@ -725,7 +725,7 @@ button.island-ws-dot.urgent {
     background-color: @accent;
 }
 .island-act-slot.is-done.expanded {
-    padding: 0px 6px 0px 8px;
+    padding: 0px 6px 0px 2px;
 }
 .island-act-slot.is-tray {
     min-width: 0px;
@@ -747,12 +747,6 @@ button.island-ws-dot.urgent {
 }
 .island-act-inner-tray {
     padding-left: 6px;
-}
-.island-act-ico-timer {
-    color: @accent;
-    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
-    font-size: 15px;
-    padding: 0px 1px 1px 0px;
 }
 
 button.island-live-side {
