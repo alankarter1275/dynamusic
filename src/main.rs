@@ -438,6 +438,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
         ctx.coffee_duration_preset.set(duration);
         ctx.coffee_remaining_secs.set(duration);
         ctx.action_center.set_coffee_ui(true, duration, duration);
+        ctx.widgets.island_pill.set_coffee_active(true);
         if let Some(_secs) = duration {
             let c = ctx.clone();
             glib::timeout_add_local(Duration::from_secs(1), move || {
@@ -454,6 +455,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
                     let _ = c.coffee.borrow_mut().set_enabled(false);
                     c.coffee_remaining_secs.set(None);
                     c.action_center.set_coffee_ui(false, None, None);
+                    c.widgets.island_pill.set_coffee_active(false);
                     show_ctx_pill_toast(
                         &c.widgets,
                         &c.rec_active,
@@ -486,6 +488,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
     } else {
         ctx.coffee_remaining_secs.set(None);
         ctx.action_center.set_coffee_ui(false, None, None);
+        ctx.widgets.island_pill.set_coffee_active(false);
         show_ctx_pill_toast(
             &ctx.widgets,
             &ctx.rec_active,
@@ -504,6 +507,7 @@ fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
     ctx.dnd_enabled.set(enable);
     ctx.notif_store.borrow_mut().set_dnd(enable);
     ctx.action_center.set_dnd_ui(enable);
+    ctx.widgets.island_pill.set_dnd_active(enable);
     let widgets = ctx.widgets.clone();
     let rec_active = ctx.rec_active.clone();
     let rec_secs = ctx.rec_secs.clone();
@@ -518,6 +522,7 @@ fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
         if let Ok(Err(err)) = rx.recv().await {
             dnd_ref.set(!enable);
             ac.set_dnd_ui(!enable);
+            widgets.island_pill.set_dnd_active(!enable);
             widgets.toast.show(&err, true);
         } else {
             show_ctx_pill_toast(
@@ -1490,16 +1495,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     {
         let cd = countdown.clone();
         let w_d = widgets.clone();
-        let ra_d = rec_active.clone();
-        let rs_d = rec_secs.clone();
         widgets.island_pill.timer_dismiss_btn.connect_clicked(move |_| {
             cd.borrow_mut().reset();
-            w_d.island_pill.sync_mode_force(
-                ra_d.get(),
-                &system::format_elapsed_mm_ss(rs_d.get()),
-                false,
-                "00:00",
-            );
+            w_d.island_pill.dismiss_timer_done();
         });
     }
 
@@ -2077,7 +2075,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let wc = win_ctrl.clone();
         let qp = q_panel.clone();
         let snap_ref = latest_snap.clone();
-        let dt_open = drop_tray.clone();
         let ctx_pill_rec = ctx.clone();
         let lp_pill = launcher_panel.clone();
         let lp_skip_pill = lp_skip_default.clone();
@@ -2092,51 +2089,59 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         || picked.is_ancestor(&w.drop_badge_btn)
                         || picked == w.rec_pill_stop_btn
                         || picked.is_ancestor(&w.rec_pill_stop_btn)
-                        || picked == w.island_pill.on_drop_click
-                        || picked.is_ancestor(&w.island_pill.on_drop_click)
                         || picked == w.island_pill.timer_dismiss_btn
                         || picked.is_ancestor(&w.island_pill.timer_dismiss_btn)
                         || picked == w.island_pill.ws_area
                         || picked.is_ancestor(&w.island_pill.ws_area)
+                        || w.island_pill.is_side_chip(&picked)
                     {
+                        return;
+                    }
+                    if w.island_pill.is_front_chip(&picked) {
+                        gesture.set_state(gtk4::EventSequenceState::Claimed);
+                        match w.island_pill.active_front_activity() {
+                            Some(island_pill::LiveActivity::Music) => {
+                                prepare_music_page(&w, &st, &wc, &qp, &snap_ref);
+                                wc.open_room(Room::Music);
+                            }
+                            Some(island_pill::LiveActivity::Recording) => {
+                                let _ = trigger_recording(&ctx_pill_rec, RecordMode::Full, false);
+                            }
+                            Some(island_pill::LiveActivity::Timer) => {
+                                lp_skip_pill.set(true);
+                                lp_pill.open_mode("timer");
+                                wc.open_room(Room::Launcher);
+                            }
+                            Some(island_pill::LiveActivity::TimerDone) => {
+                                cd_pill.borrow_mut().reset();
+                                w.island_pill.dismiss_timer_done();
+                            }
+                            Some(island_pill::LiveActivity::Tray) => {
+                                wc.open_room(Room::DropTray);
+                            }
+                            None => {}
+                        }
                         return;
                     }
                 }
             }
             gesture.set_state(gtk4::EventSequenceState::Claimed);
-            if ctx_pill_rec.rec_active.get() {
-                let _ = trigger_recording(&ctx_pill_rec, RecordMode::Full, false);
-            } else if cd_pill.borrow().is_active() {
-                lp_skip_pill.set(true);
-                lp_pill.open_mode("timer");
-                wc.open_room(Room::Launcher);
-            } else if dt_open.count() > 0 {
-                wc.open_room(Room::DropTray);
-            } else {
-                // Zone routing inside the single unified pill:
-                // clock -> Calendar, music chip -> Music, Wi-Fi/battery -> Control centre
-                let target = gesture
-                    .widget()
-                    .and_then(|wid| wid.pick(x, y, gtk4::PickFlags::DEFAULT))
-                    .map(|picked| {
-                        if picked == w.island_pill.clock_label
-                            || picked.is_ancestor(&w.island_pill.clock_label)
-                        {
-                            Room::Extras
-                        } else if picked == w.island_pill.music_chip
-                            || picked.is_ancestor(&w.island_pill.music_chip)
-                        {
-                            Room::Music
-                        } else {
-                            Room::ActionCenter
-                        }
-                    })
-                    .unwrap_or(Room::ActionCenter);
-                if target == Room::Music {
-                    prepare_music_page(&w, &st, &wc, &qp, &snap_ref);
-                }
-                wc.open_room(target);
-            }
+            // Zone routing on the always-visible idle pill:
+            // clock -> Calendar, Wi-Fi/Coffee/DND/battery/bar -> Control centre
+            let target = gesture
+                .widget()
+                .and_then(|wid| wid.pick(x, y, gtk4::PickFlags::DEFAULT))
+                .map(|picked| {
+                    if picked == w.island_pill.clock_label
+                        || picked.is_ancestor(&w.island_pill.clock_label)
+                    {
+                        Room::Extras
+                    } else {
+                        Room::ActionCenter
+                    }
+                })
+                .unwrap_or(Room::ActionCenter);
+            wc.open_room(target);
         });
         widgets.morph_box.add_controller(open_gesture);
 

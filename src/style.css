@@ -551,15 +551,15 @@ button.island-ws-dot.urgent {
 
 .island-music-art {
     background-color: @warm;
-    border-radius: 15px;
-    min-width: 30px;
-    min-height: 30px;
+    border-radius: 13px;
+    min-width: 26px;
+    min-height: 26px;
 }
 
 .island-music-title {
     color: @text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
 }
 
@@ -567,6 +567,124 @@ button.island-ws-dot.urgent {
     color: @text;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 15px;
+}
+
+.island-status-icon {
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 14px;
+    color: @text_dim;
+}
+.island-status-icon.coffee {
+    color: @pin;
+}
+.island-status-icon.dnd {
+    color: @accent_text;
+}
+
+/* Live Activities carousel (`00-live-activities.png` & `00-pill-states-more.png`) */
+.island-live-front {
+    min-width: 176px;
+    min-height: 36px;
+    border-radius: 18px;
+    padding: 0px 10px;
+    background-color: @surface;
+    transition: background-color 140ms ease;
+}
+.island-live-front.is-music {
+    background-color: @surface;
+}
+.island-live-front.is-rec {
+    background-color: #36201D;
+}
+.island-live-front.is-rec-hover {
+    background-color: @danger_bg;
+}
+.island-live-front.is-timer {
+    background-color: @surface_high;
+}
+.island-live-front.is-done {
+    background-color: @accent;
+}
+.island-live-front.is-tray {
+    background-color: @selected;
+}
+
+.island-live-inner {
+    padding: 0px;
+}
+
+button.island-live-side {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0px;
+    border: none;
+    box-shadow: none;
+    border-radius: 17px;
+    background: none;
+    background-image: none;
+    background-color: @surface;
+    opacity: 0.85;
+    transition: opacity 120ms ease, background-color 120ms ease;
+}
+button.island-live-side:hover {
+    opacity: 1.0;
+}
+button.island-live-side.is-music {
+    background-color: #2B201B;
+    color: @warm;
+}
+button.island-live-side.is-rec {
+    background-color: #36201D;
+    color: @danger;
+}
+button.island-live-side.is-timer {
+    background-color: @selected;
+    color: @accent;
+}
+button.island-live-side.is-done {
+    background-color: @accent;
+    color: @on_accent;
+}
+button.island-live-side.is-tray {
+    background-color: @selected;
+    color: @accent_text;
+}
+.island-live-side-ico {
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 13px;
+}
+
+.island-done-text {
+    color: @on_accent;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+}
+button.island-done-dismiss {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: @on_accent;
+    font-size: 16px;
+    font-weight: 700;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0px;
+    border-radius: 11px;
+}
+button.island-done-dismiss:hover {
+    background-color: alpha(@on_accent, 0.16);
+}
+.island-tray-ico {
+    color: @accent_text;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 14px;
+}
+.island-tray-text {
+    color: @accent_text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
 }
 
 .island-battery-pct {
@@ -852,8 +970,18 @@ search-entry.iv2-search-field:focus-within,
 .island-rec-dot {
     background-color: @danger;
     border-radius: 5px;
+    min-width: 9px;
+    min-height: 9px;
+}
+.island-rec-dot.stop-square {
+    background-color: @danger_fg;
+    border-radius: 2px;
     min-width: 10px;
     min-height: 10px;
+}
+.island-live-front.is-rec-hover .island-rec-word {
+    color: @danger_fg;
+    font-weight: 700;
 }
 
 .island-rec-word {

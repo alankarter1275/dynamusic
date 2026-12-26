@@ -1,19 +1,24 @@
-//! Single integrated 44px Dynamic Island v2 pill (`design/screens/00-pill-states.png`).
+//! Single integrated 44px Dynamic Island v2 pill (`design/screens/00-live-activities.png`).
 //!
-//! States rendered on one unified pill surface (never split into separate pills):
-//! - Idle: workspaces + clock + Wi-Fi (only when connected) + battery
-//! - Idle, music playing: workspaces + clock + warm music chip + Wi-Fi + battery
-//! - OSD (volume/brightness): icon + 150x8 thin bar + percentage (auto-hides)
-//! - Recording: danger dot + "Recording" + MM:SS (click pill to stop)
-//! - Timer: "Timer" + accent MM:SS
+//! Layout inside one unified pill surface (never split into separate pills):
+//! - Left (always visible): workspace dots + clock
+//! - Middle (live activities carousel): Music, Recording, Timer, TimerDone, Drop Tray
+//!   - 0 active: hidden
+//!   - 1 active: front capsule (`176x36`)
+//!   - 2 active: newest in front, 1st tucked on the left as a `34px` circle (`8px` behind)
+//!   - 3+ active: newest in front, 1st tucked left, 2nd tucked right; cycles in a loop
+//!   - Two-finger horizontal swipe, scroll wheel, or clicking a side circle cycles activities
+//! - Right (always visible): Coffee mode (when on), DND (when on), Wi-Fi (when connected), battery
+//! - Transient OSD (volume/brightness) and quick pill toasts take over temporarily, then return.
 
 use crate::pill_data::{BatteryInfo, WorkspaceInfo};
 use gtk4::cairo;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerMotion, GestureClick,
-    Label, Orientation, Overlay, Picture, Stack, StackTransitionType,
+    Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerMotion,
+    EventControllerScroll, EventControllerScrollFlags, GestureClick, Label, Orientation, Overlay,
+    Picture, Stack, StackTransitionType,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -26,7 +31,113 @@ const WS_DOT_GAP: f64 = 6.0;
 const WS_DOT_H: f64 = 8.0;
 const WS_DOT_EXTRA: f64 = WS_DOT_ACTIVE - WS_DOT_SMALL; // 10.0
 
-// Workspace dots pull colours dynamically from `crate::theme::active_palette()`.
+const SIDE_CHIP_SIZE: i32 = 34;
+const SIDE_CHIP_TUCK: i32 = 8;
+const SWIPE_THRESHOLD: f64 = 18.0;
+const SWIPE_COOLDOWN_MS: u128 = 260;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OsdKind {
+    Volume,
+    Brightness,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LiveActivity {
+    Music,
+    Recording,
+    Timer,
+    TimerDone,
+    Tray,
+}
+
+/// Pure carousel state implementing the user's exact tucking rule:
+/// - 1 active: `(None, Some(a), None)`
+/// - 2 active: `(Some(first), Some(second), None)` — 1st tucked LEFT, 2nd in front
+/// - 3 active: inserting 3rd places it between 1st & 2nd -> `(Some(first), Some(third), Some(second))`
+/// - Cycling loops cleanly in both directions.
+#[derive(Debug, Clone, Default)]
+pub struct ActivityOrder {
+    order: Vec<LiveActivity>,
+    active_idx: usize,
+}
+
+impl ActivityOrder {
+    pub fn set_active(&mut self, act: LiveActivity, active: bool) -> bool {
+        let pos = self.order.iter().position(|&a| a == act);
+        if active {
+            if pos.is_some() {
+                return false;
+            }
+            if self.order.is_empty() {
+                self.order.push(act);
+                self.active_idx = 0;
+            } else if self.order.len() == 1 {
+                self.order.push(act);
+                self.active_idx = 1;
+            } else {
+                // Insert right at active_idx so previous left stays left and previous front shifts right.
+                let insert_at = self.active_idx.min(self.order.len());
+                self.order.insert(insert_at, act);
+                self.active_idx = insert_at;
+            }
+            true
+        } else {
+            let Some(i) = pos else {
+                return false;
+            };
+            self.order.remove(i);
+            if self.order.is_empty() {
+                self.active_idx = 0;
+            } else if i < self.active_idx {
+                self.active_idx -= 1;
+            } else if self.active_idx >= self.order.len() {
+                self.active_idx = 0;
+            }
+            true
+        }
+    }
+
+    pub fn replace_and_focus(&mut self, old: LiveActivity, new: LiveActivity) {
+        self.set_active(old, false);
+        self.set_active(new, true);
+        if let Some(p) = self.order.iter().position(|&a| a == new) {
+            self.active_idx = p;
+        }
+    }
+
+    pub fn step(&mut self, delta: i32) -> bool {
+        let n = self.order.len();
+        if n <= 1 || delta == 0 {
+            return false;
+        }
+        let step = delta.rem_euclid(n as i32) as usize;
+        self.active_idx = (self.active_idx + step) % n;
+        true
+    }
+
+    pub fn slots(&self) -> (Option<LiveActivity>, Option<LiveActivity>, Option<LiveActivity>) {
+        match self.order.len() {
+            0 => (None, None, None),
+            1 => (None, Some(self.order[0]), None),
+            2 => {
+                let front = self.order[self.active_idx];
+                let left = self.order[1 - self.active_idx];
+                (Some(left), Some(front), None)
+            }
+            n => {
+                let front = self.order[self.active_idx];
+                let left = self.order[(self.active_idx + n - 1) % n];
+                let right = self.order[(self.active_idx + 1) % n];
+                (Some(left), Some(front), Some(right))
+            }
+        }
+    }
+
+    pub fn front(&self) -> Option<LiveActivity> {
+        self.order.get(self.active_idx).copied()
+    }
+}
 
 #[derive(Clone)]
 struct WsDotState {
@@ -41,56 +152,71 @@ struct WsDotState {
     target_scale: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OsdKind {
-    Volume,
-    Brightness,
-}
-
 #[derive(Clone)]
 pub struct IslandPill {
     pub stack: Stack,
     pub ws_area: DrawingArea,
     ws_dots: Rc<RefCell<Vec<WsDotState>>>,
-    ws_anim_start: Rc<Cell<Option<Instant>>>,
     ws_anim_gen: Rc<Cell<u64>>,
     ws_hover_idx: Rc<Cell<Option<usize>>>,
     pub clock_label: Label,
+
+    // Live activities carousel (middle slot)
+    live_overlay: Overlay,
+    left_chip: Button,
+    left_chip_icon: Label,
+    front_chip: GtkBox,
+    front_stack: Stack,
+    right_chip: Button,
+    right_chip_icon: Label,
     pub music_chip: GtkBox,
     music_art_pic: Picture,
     music_art_fallback: Overlay,
     music_title: Label,
     music_eq: DrawingArea,
+    rec_word_lbl: Label,
+    rec_time_label: Label,
+    rec_dot: GtkBox,
+    rec_hovered: Rc<Cell<bool>>,
+    timer_time_label: Label,
+    pub timer_dismiss_btn: Button,
+    tray_label: Label,
+    pub on_drop_click: Button,
+
+    // Live activity data + carousel state
+    activities: Rc<RefCell<ActivityOrder>>,
+    music_playing: Rc<Cell<bool>>,
+    music_title_txt: Rc<RefCell<String>>,
+    rec_active: Rc<Cell<bool>>,
+    rec_text: Rc<RefCell<String>>,
+    timer_active: Rc<Cell<bool>>,
+    timer_done: Rc<Cell<bool>>,
+    timer_text: Rc<RefCell<String>>,
+    tray_count: Rc<Cell<usize>>,
+    eq_levels: Rc<RefCell<[f64; 3]>>,
+
+    // Right status icons (visible only when active/connected)
+    coffee_icon: Label,
+    dnd_icon: Label,
     wifi_icon: Label,
     battery_box: GtkBox,
     battery_bar: DrawingArea,
     battery_pct: Label,
-    battery_bolt: Label,
-    drop_dot_btn: Button,
-    drop_count_label: Label,
 
-    rec_time_label: Label,
-    timer_time_label: Label,
-    pub timer_dismiss_btn: Button,
-
+    // Transient OSD / pill toast
     osd_icon: Label,
     osd_bar: DrawingArea,
     osd_pct_label: Label,
     toast_icon: Label,
     toast_text: Label,
     toast_extra: Label,
-
     battery_state: Rc<Cell<u8>>,
     battery_charging: Rc<Cell<bool>>,
     osd_pct: Rc<Cell<u8>>,
     osd_muted: Rc<Cell<bool>>,
     osd_gen: Rc<Cell<u64>>,
-    timer_active: Rc<Cell<bool>>,
-    timer_text: Rc<RefCell<String>>,
-    eq_levels: Rc<RefCell<[f64; 3]>>,
 
     on_switch_ws: Rc<RefCell<Option<Rc<dyn Fn(String)>>>>,
-    pub on_drop_click: Button,
 }
 
 impl IslandPill {
@@ -98,7 +224,7 @@ impl IslandPill {
         let stack = Stack::new();
         stack.add_css_class("island-pill-stack");
         stack.set_transition_type(StackTransitionType::Crossfade);
-        stack.set_transition_duration(140);
+        stack.set_transition_duration(120);
         stack.set_hhomogeneous(false);
         stack.set_vhomogeneous(false);
         stack.set_halign(Align::Center);
@@ -106,7 +232,7 @@ impl IslandPill {
         stack.set_size_request(-1, 44);
 
         // ------------------------------------------------------------------
-        // Page 1: IDLE (with optional middle Music chip when playing)
+        // Page 1: ALWAYS-VISIBLE OUTER PILL (left • live carousel • right)
         // ------------------------------------------------------------------
         let idle_row = GtkBox::new(Orientation::Horizontal, 14);
         idle_row.add_css_class("island-pill-row");
@@ -115,7 +241,6 @@ impl IslandPill {
         idle_row.set_size_request(-1, 44);
 
         let ws_dots: Rc<RefCell<Vec<WsDotState>>> = Rc::new(RefCell::new(Vec::new()));
-        let ws_anim_start: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
         let ws_anim_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let ws_hover_idx: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
         let on_switch_ws: Rc<RefCell<Option<Rc<dyn Fn(String)>>>> = Rc::new(RefCell::new(None));
@@ -134,8 +259,6 @@ impl IslandPill {
                     return;
                 }
                 let cy = (h as f64 - WS_DOT_H) / 2.0;
-                // Normalize animated weights so total strip width is constant during
-                // switches (zero pill shake), while newly opened dots smoothly grow in.
                 let weight_sum: f64 = dots.iter().map(|d| d.cur_w.max(0.0)).sum();
                 let hovered = hover_r.get();
                 let mut x = 0.0_f64;
@@ -163,14 +286,20 @@ impl IslandPill {
                     let b = lerp(base_rgb.2, pal.accent.2, frac);
                     if dot_w > 0.5 {
                         cr.set_source_rgba(r, g, b, d.cur_scale.clamp(0.0, 1.0));
-                        draw_round_rect(cr, x, dot_y.max(cy - 1.0), dot_w, dot_h, (dot_h / 2.0).min(4.0));
+                        draw_round_rect(
+                            cr,
+                            x,
+                            dot_y.max(cy - 1.0),
+                            dot_w,
+                            dot_h,
+                            (dot_h / 2.0).min(4.0),
+                        );
                         let _ = cr.fill();
                         x += dot_w + WS_DOT_GAP * d.cur_scale.clamp(0.0, 1.0);
                     }
                 }
             });
         }
-        // Click any dot slot to switch workspace.
         {
             let click = GestureClick::new();
             click.set_button(1);
@@ -208,7 +337,6 @@ impl IslandPill {
             });
             ws_area.add_controller(click);
         }
-        // Subtle hover highlight on dots (no layout shift).
         {
             let motion = EventControllerMotion::new();
             let dots_r = ws_dots.clone();
@@ -254,22 +382,78 @@ impl IslandPill {
         clock_label.add_css_class("island-clock");
         clock_label.set_valign(Align::Center);
 
-        // Music-in-pill chip (shown ONLY while MPD is playing)
+        // ------------------------------------------------------------------
+        // Live Activities Carousel (00-live-activities.png)
+        // Side 34px circles tucked 8px underneath the 176x36 front capsule.
+        // ------------------------------------------------------------------
+        let live_overlay = Overlay::new();
+        live_overlay.set_valign(Align::Center);
+        live_overlay.set_halign(Align::Center);
+        live_overlay.set_visible(false);
+
+        let sides_row = GtkBox::new(Orientation::Horizontal, 0);
+        sides_row.set_valign(Align::Center);
+        sides_row.set_halign(Align::Fill);
+
+        let left_chip = Button::new();
+        left_chip.add_css_class("island-live-side");
+        left_chip.set_size_request(SIDE_CHIP_SIZE, SIDE_CHIP_SIZE);
+        left_chip.set_valign(Align::Center);
+        left_chip.set_halign(Align::Start);
+        left_chip.set_can_focus(false);
+        left_chip.set_visible(false);
+        let left_chip_icon = Label::new(Some(""));
+        left_chip_icon.add_css_class("island-live-side-ico");
+        left_chip.set_child(Some(&left_chip_icon));
+
+        let sides_spacer = GtkBox::new(Orientation::Horizontal, 0);
+        sides_spacer.set_hexpand(true);
+
+        let right_chip = Button::new();
+        right_chip.add_css_class("island-live-side");
+        right_chip.set_size_request(SIDE_CHIP_SIZE, SIDE_CHIP_SIZE);
+        right_chip.set_valign(Align::Center);
+        right_chip.set_halign(Align::End);
+        right_chip.set_can_focus(false);
+        right_chip.set_visible(false);
+        let right_chip_icon = Label::new(Some(""));
+        right_chip_icon.add_css_class("island-live-side-ico");
+        right_chip.set_child(Some(&right_chip_icon));
+
+        sides_row.append(&left_chip);
+        sides_row.append(&sides_spacer);
+        sides_row.append(&right_chip);
+        live_overlay.set_child(Some(&sides_row));
+
+        let front_chip = GtkBox::new(Orientation::Horizontal, 0);
+        front_chip.add_css_class("island-live-front");
+        front_chip.set_size_request(176, 36);
+        front_chip.set_valign(Align::Center);
+        front_chip.set_halign(Align::Center);
+
+        let front_stack = Stack::new();
+        front_stack.set_transition_type(StackTransitionType::Crossfade);
+        front_stack.set_transition_duration(120);
+        front_stack.set_hhomogeneous(false);
+        front_stack.set_vhomogeneous(false);
+        front_stack.set_hexpand(true);
+        front_stack.set_halign(Align::Fill);
+        front_stack.set_valign(Align::Center);
+
+        // Front page: Music
         let music_chip = GtkBox::new(Orientation::Horizontal, 8);
-        music_chip.add_css_class("island-music-chip");
+        music_chip.add_css_class("island-live-inner");
+        music_chip.set_halign(Align::Center);
         music_chip.set_valign(Align::Center);
-        music_chip.set_visible(false);
 
         let music_art_fallback = Overlay::new();
         music_art_fallback.add_css_class("island-music-art");
-        music_art_fallback.set_size_request(30, 30);
+        music_art_fallback.set_size_request(26, 26);
         music_art_fallback.set_valign(Align::Center);
         music_art_fallback.set_halign(Align::Center);
         music_art_fallback.set_overflow(gtk4::Overflow::Hidden);
-        // Fixed 30x30 base child guarantees Overlay never inflates the 44px pill
-        // regardless of the incoming album cover art's natural resolution.
         let art_spacer = GtkBox::new(Orientation::Horizontal, 0);
-        art_spacer.set_size_request(30, 30);
+        art_spacer.set_size_request(26, 26);
         music_art_fallback.set_child(Some(&art_spacer));
 
         let music_art_pic = Picture::new();
@@ -283,13 +467,13 @@ impl IslandPill {
         let music_title = Label::new(Some(""));
         music_title.add_css_class("island-music-title");
         music_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        music_title.set_max_width_chars(16);
+        music_title.set_max_width_chars(12);
         music_title.set_valign(Align::Center);
 
         let eq_levels = Rc::new(RefCell::new([0.45_f64, 0.95_f64, 0.65_f64]));
         let music_eq = DrawingArea::new();
         music_eq.set_content_width(15);
-        music_eq.set_content_height(18);
+        music_eq.set_content_height(16);
         music_eq.set_valign(Align::Center);
         {
             let lvls = eq_levels.clone();
@@ -306,10 +490,102 @@ impl IslandPill {
                 }
             });
         }
-
         music_chip.append(&music_art_fallback);
         music_chip.append(&music_title);
         music_chip.append(&music_eq);
+
+        // Front page: Recording (hover -> crimson "Stop recording")
+        let rec_page = GtkBox::new(Orientation::Horizontal, 7);
+        rec_page.add_css_class("island-live-inner");
+        rec_page.set_halign(Align::Center);
+        rec_page.set_valign(Align::Center);
+        let rec_dot = GtkBox::new(Orientation::Horizontal, 0);
+        rec_dot.add_css_class("island-rec-dot");
+        rec_dot.set_size_request(9, 9);
+        rec_dot.set_valign(Align::Center);
+        let rec_word_lbl = Label::new(Some("Recording"));
+        rec_word_lbl.add_css_class("island-rec-word");
+        rec_word_lbl.set_valign(Align::Center);
+        let rec_time_label = Label::new(Some("00:00"));
+        rec_time_label.add_css_class("island-rec-time");
+        rec_time_label.set_valign(Align::Center);
+        rec_page.append(&rec_dot);
+        rec_page.append(&rec_word_lbl);
+        rec_page.append(&rec_time_label);
+
+        // Front page: Timer
+        let timer_page = GtkBox::new(Orientation::Horizontal, 7);
+        timer_page.add_css_class("island-live-inner");
+        timer_page.set_halign(Align::Center);
+        timer_page.set_valign(Align::Center);
+        let timer_ico = Label::new(Some("󰔛"));
+        timer_ico.add_css_class("island-timer-word");
+        timer_ico.set_valign(Align::Center);
+        let timer_lbl = Label::new(Some("Timer"));
+        timer_lbl.add_css_class("island-timer-word");
+        timer_lbl.set_valign(Align::Center);
+        let timer_time_label = Label::new(Some("00:00"));
+        timer_time_label.add_css_class("island-timer-time");
+        timer_time_label.set_valign(Align::Center);
+        timer_page.append(&timer_ico);
+        timer_page.append(&timer_lbl);
+        timer_page.append(&timer_time_label);
+
+        // Front page: Timer finished ("Time is up ×")
+        let done_page = GtkBox::new(Orientation::Horizontal, 8);
+        done_page.add_css_class("island-live-inner");
+        done_page.set_halign(Align::Center);
+        done_page.set_valign(Align::Center);
+        let done_lbl = Label::new(Some("Time is up"));
+        done_lbl.add_css_class("island-done-text");
+        done_lbl.set_valign(Align::Center);
+        let timer_dismiss_btn = Button::with_label("×");
+        timer_dismiss_btn.add_css_class("island-done-dismiss");
+        timer_dismiss_btn.set_can_focus(false);
+        timer_dismiss_btn.set_valign(Align::Center);
+        done_page.append(&done_lbl);
+        done_page.append(&timer_dismiss_btn);
+
+        // Front page: Drop Tray
+        let tray_page = GtkBox::new(Orientation::Horizontal, 7);
+        tray_page.add_css_class("island-live-inner");
+        tray_page.set_halign(Align::Center);
+        tray_page.set_valign(Align::Center);
+        let tray_ico = Label::new(Some("󰇚"));
+        tray_ico.add_css_class("island-tray-ico");
+        tray_ico.set_valign(Align::Center);
+        let tray_label = Label::new(Some("0 files"));
+        tray_label.add_css_class("island-tray-text");
+        tray_label.set_valign(Align::Center);
+        tray_page.append(&tray_ico);
+        tray_page.append(&tray_label);
+
+        front_stack.add_named(&music_chip, Some("music"));
+        front_stack.add_named(&rec_page, Some("recording"));
+        front_stack.add_named(&timer_page, Some("timer"));
+        front_stack.add_named(&done_page, Some("timer_done"));
+        front_stack.add_named(&tray_page, Some("tray"));
+        front_chip.append(&front_stack);
+
+        live_overlay.add_overlay(&front_chip);
+        live_overlay.set_measure_overlay(&front_chip, true);
+
+        // Hidden dummy button preserved for legacy `on_drop_click` bindings if any.
+        let on_drop_click = Button::new();
+        on_drop_click.set_visible(false);
+
+        // Right-side status icons (visible only when active/connected)
+        let coffee_icon = Label::new(Some("󰅶"));
+        coffee_icon.add_css_class("island-status-icon");
+        coffee_icon.add_css_class("coffee");
+        coffee_icon.set_valign(Align::Center);
+        coffee_icon.set_visible(false);
+
+        let dnd_icon = Label::new(Some("󰂛"));
+        dnd_icon.add_css_class("island-status-icon");
+        dnd_icon.add_css_class("dnd");
+        dnd_icon.set_valign(Align::Center);
+        dnd_icon.set_visible(false);
 
         let wifi_icon = Label::new(Some("󰤨"));
         wifi_icon.add_css_class("island-wifi-icon");
@@ -336,7 +612,6 @@ impl IslandPill {
                 let low = pct_u < 20 && !chg;
 
                 let pal = crate::theme::active_palette();
-                // Outline + right nub (dim, or danger below 20%)
                 if low {
                     cr.set_source_rgb(pal.danger.0, pal.danger.1, pal.danger.2);
                 } else {
@@ -348,7 +623,6 @@ impl IslandPill {
                 draw_round_rect(cr, 29.0, 6.5, 2.0, 5.0, 1.0);
                 let _ = cr.fill();
 
-                // Level fill (accent, or danger below 20%)
                 if low {
                     cr.set_source_rgb(pal.danger.0, pal.danger.1, pal.danger.2);
                 } else {
@@ -360,8 +634,6 @@ impl IslandPill {
                     let _ = cr.fill();
                 }
 
-                // Charging bolt centered inside the battery icon with dark gap cutout
-                // (no separate bolt beside the percentage).
                 if chg {
                     let cx = 14.0_f64;
                     let bolt = [
@@ -380,13 +652,11 @@ impl IslandPill {
                         }
                         cr.close_path();
                     };
-                    // Dark island cutout ring around bolt
                     trace(cr);
                     cr.set_source_rgb(pal.island.0, pal.island.1, pal.island.2);
                     cr.set_line_width(3.0);
                     cr.set_line_join(cairo::LineJoin::Round);
                     let _ = cr.stroke_preserve();
-                    // Bright crisp bolt fill
                     cr.set_source_rgb(pal.text.0, pal.text.1, pal.text.2);
                     let _ = cr.fill();
                 }
@@ -396,103 +666,19 @@ impl IslandPill {
         let battery_pct = Label::new(Some(""));
         battery_pct.add_css_class("island-battery-pct");
         battery_pct.set_valign(Align::Center);
-
-        let battery_bolt = Label::new(Some(""));
-        battery_bolt.set_visible(false);
-
         battery_box.append(&battery_bar);
         battery_box.append(&battery_pct);
 
-        let drop_dot_btn = Button::new();
-        drop_dot_btn.add_css_class("island-drop-badge");
-        drop_dot_btn.set_can_focus(false);
-        drop_dot_btn.set_valign(Align::Center);
-        drop_dot_btn.set_visible(false);
-        drop_dot_btn.set_tooltip_text(Some("Open Drop Tray"));
-
-        let drop_inner = GtkBox::new(Orientation::Horizontal, 6);
-        drop_inner.set_valign(Align::Center);
-        let stack_ico = DrawingArea::new();
-        stack_ico.set_content_width(28);
-        stack_ico.set_content_height(18);
-        stack_ico.set_valign(Align::Center);
-        stack_ico.set_draw_func(|_, cr, _, _| {
-            let sheets: [(f64, (f64, f64, f64)); 3] = [
-                (1.0, (1.0, 0.835, 0.604)),   // #FFD59A amber
-                (8.5, (0.659, 0.796, 0.886)), // #A8CBE2 sky
-                (16.0, (1.0, 0.706, 0.671)),  // #FFB4AB pink
-            ];
-            for (x, (r, g, b)) in sheets {
-                draw_round_rect(cr, x, 1.5, 11.0, 15.0, 2.5);
-                cr.set_source_rgb(r, g, b);
-                let _ = cr.fill_preserve();
-                cr.set_source_rgb(0.043, 0.063, 0.055);
-                cr.set_line_width(1.2);
-                let _ = cr.stroke();
-            }
-        });
-        let drop_count_label = Label::new(Some("0"));
-        drop_count_label.add_css_class("island-drop-count");
-        drop_count_label.set_valign(Align::Center);
-        drop_inner.append(&stack_ico);
-        drop_inner.append(&drop_count_label);
-        drop_dot_btn.set_child(Some(&drop_inner));
-
         idle_row.append(&ws_area);
         idle_row.append(&clock_label);
-        idle_row.append(&music_chip);
-        idle_row.append(&drop_dot_btn);
+        idle_row.append(&live_overlay);
+        idle_row.append(&coffee_icon);
+        idle_row.append(&dnd_icon);
         idle_row.append(&wifi_icon);
         idle_row.append(&battery_box);
 
         // ------------------------------------------------------------------
-        // Page 2: RECORDING (no stop button — clicking pill stops it)
-        // ------------------------------------------------------------------
-        let rec_row = GtkBox::new(Orientation::Horizontal, 10);
-        rec_row.add_css_class("island-pill-row");
-        rec_row.set_halign(Align::Center);
-        rec_row.set_valign(Align::Center);
-        rec_row.set_size_request(-1, 44);
-
-        let rec_dot = GtkBox::new(Orientation::Horizontal, 0);
-        rec_dot.add_css_class("island-rec-dot");
-        rec_dot.set_size_request(10, 10);
-        rec_dot.set_valign(Align::Center);
-
-        let rec_lbl = Label::new(Some("Recording"));
-        rec_lbl.add_css_class("island-rec-word");
-        rec_lbl.set_valign(Align::Center);
-
-        let rec_time_label = Label::new(Some("00:00"));
-        rec_time_label.add_css_class("island-rec-time");
-        rec_time_label.set_valign(Align::Center);
-
-        rec_row.append(&rec_dot);
-        rec_row.append(&rec_lbl);
-        rec_row.append(&rec_time_label);
-
-        // ------------------------------------------------------------------
-        // Page 3: TIMER
-        // ------------------------------------------------------------------
-        let timer_row = GtkBox::new(Orientation::Horizontal, 10);
-        timer_row.add_css_class("island-pill-row");
-        timer_row.set_halign(Align::Center);
-        timer_row.set_valign(Align::Center);
-        timer_row.set_size_request(-1, 44);
-
-        let timer_lbl = Label::new(Some("Timer"));
-        timer_lbl.add_css_class("island-timer-word");
-        timer_lbl.set_valign(Align::Center);
-
-        let timer_time_label = Label::new(Some("00:00"));
-        timer_time_label.add_css_class("island-timer-time");
-        timer_time_label.set_valign(Align::Center);
-
-        timer_row.append(&timer_lbl);
-        timer_row.append(&timer_time_label);
-
-        // ------------------------------------------------------------------
-        // Page 4: OSD (plain thin 150x8 bar, radius 4, no handle)
+        // Page 2: OSD (plain thin 150x8 bar, radius 4, no handle)
         // ------------------------------------------------------------------
         let osd_row = GtkBox::new(Orientation::Horizontal, 12);
         osd_row.add_css_class("island-pill-row");
@@ -517,11 +703,9 @@ impl IslandPill {
                 let wf = w as f64;
                 let hf = h as f64;
                 let pal = crate::theme::active_palette();
-                // Track
                 cr.set_source_rgb(pal.control.0, pal.control.1, pal.control.2);
                 draw_round_rect(cr, 0.0, 0.0, wf, hf, 4.0);
                 let _ = cr.fill();
-                // Fill (accent) unless muted
                 if !muted_r.get() {
                     let fill_w = wf * (pct_r.get().min(100) as f64 / 100.0);
                     if fill_w > 0.0 {
@@ -542,7 +726,7 @@ impl IslandPill {
         osd_row.append(&osd_pct_label);
 
         // ------------------------------------------------------------------
-        // Page 5: TRANSIENT PILL TOAST (Mic muted, Copied, BT connected)
+        // Page 3: TRANSIENT PILL TOAST (Mic muted, Copied, BT connected)
         // ------------------------------------------------------------------
         let toast_row = GtkBox::new(Orientation::Horizontal, 10);
         toast_row.add_css_class("island-pill-row");
@@ -567,59 +751,54 @@ impl IslandPill {
         toast_row.append(&toast_text);
         toast_row.append(&toast_extra);
 
-        // ------------------------------------------------------------------
-        // Page 6: TIMER FINISHED ("Time is up" + Dismiss)
-        // ------------------------------------------------------------------
-        let done_row = GtkBox::new(Orientation::Horizontal, 12);
-        done_row.add_css_class("island-pill-row");
-        done_row.add_css_class("island-done-row");
-        done_row.set_halign(Align::Center);
-        done_row.set_valign(Align::Center);
-        done_row.set_size_request(-1, 44);
-
-        let done_lbl = Label::new(Some("Time is up"));
-        done_lbl.add_css_class("island-timer-time");
-        done_lbl.set_valign(Align::Center);
-
-        let timer_dismiss_btn = Button::with_label("Dismiss");
-        timer_dismiss_btn.add_css_class("iv2-pill-dismiss");
-        timer_dismiss_btn.set_can_focus(false);
-        timer_dismiss_btn.set_valign(Align::Center);
-
-        done_row.append(&done_lbl);
-        done_row.append(&timer_dismiss_btn);
-
         stack.add_named(&idle_row, Some("idle"));
-        stack.add_named(&rec_row, Some("recording"));
-        stack.add_named(&timer_row, Some("timer"));
         stack.add_named(&osd_row, Some("osd"));
         stack.add_named(&toast_row, Some("toast"));
-        stack.add_named(&done_row, Some("timer_done"));
         stack.set_visible_child_name("idle");
 
-        Self {
+        let pill = Self {
             stack,
             ws_area,
             ws_dots,
-            ws_anim_start,
             ws_anim_gen,
             ws_hover_idx,
             clock_label,
+            live_overlay,
+            left_chip,
+            left_chip_icon,
+            front_chip,
+            front_stack,
+            right_chip,
+            right_chip_icon,
             music_chip,
             music_art_pic,
             music_art_fallback,
             music_title,
             music_eq,
+            rec_word_lbl,
+            rec_time_label,
+            rec_dot,
+            rec_hovered: Rc::new(Cell::new(false)),
+            timer_time_label,
+            timer_dismiss_btn,
+            tray_label,
+            on_drop_click,
+            activities: Rc::new(RefCell::new(ActivityOrder::default())),
+            music_playing: Rc::new(Cell::new(false)),
+            music_title_txt: Rc::new(RefCell::new(String::new())),
+            rec_active: Rc::new(Cell::new(false)),
+            rec_text: Rc::new(RefCell::new("00:00".to_string())),
+            timer_active: Rc::new(Cell::new(false)),
+            timer_done: Rc::new(Cell::new(false)),
+            timer_text: Rc::new(RefCell::new("00:00".to_string())),
+            tray_count: Rc::new(Cell::new(0)),
+            eq_levels,
+            coffee_icon,
+            dnd_icon,
             wifi_icon,
             battery_box,
             battery_bar,
             battery_pct,
-            battery_bolt,
-            drop_dot_btn: drop_dot_btn.clone(),
-            drop_count_label,
-            rec_time_label,
-            timer_time_label,
-            timer_dismiss_btn,
             osd_icon,
             osd_bar,
             osd_pct_label,
@@ -631,11 +810,100 @@ impl IslandPill {
             osd_pct,
             osd_muted,
             osd_gen: Rc::new(Cell::new(0)),
-            timer_active: Rc::new(Cell::new(false)),
-            timer_text: Rc::new(RefCell::new("00:00".to_string())),
-            eq_levels,
             on_switch_ws,
-            on_drop_click: drop_dot_btn,
+        };
+
+        // Click side circles to bring neighbor to the middle.
+        {
+            let p = pill.clone();
+            pill.left_chip.connect_clicked(move |_| {
+                p.cycle(-1);
+            });
+        }
+        {
+            let p = pill.clone();
+            pill.right_chip.connect_clicked(move |_| {
+                p.cycle(1);
+            });
+        }
+
+        // Hovering Recording front capsule turns it crimson "■ Stop recording".
+        {
+            let motion = EventControllerMotion::new();
+            let p_enter = pill.clone();
+            motion.connect_enter(move |_, _, _| {
+                p_enter.rec_hovered.set(true);
+                p_enter.refresh_live_ui();
+            });
+            let p_leave = pill.clone();
+            motion.connect_leave(move |_| {
+                p_leave.rec_hovered.set(false);
+                p_leave.refresh_live_ui();
+            });
+            pill.front_chip.add_controller(motion);
+        }
+
+        // Two-finger horizontal swipe / scroll wheel cycles live activities (1 step per gesture).
+        {
+            let scroll = EventControllerScroll::new(
+                EventControllerScrollFlags::HORIZONTAL | EventControllerScrollFlags::VERTICAL,
+            );
+            let accum = Rc::new(Cell::new(0.0_f64));
+            let last_step = Rc::new(Cell::new(None::<Instant>));
+            let p = pill.clone();
+            scroll.connect_scroll(move |_, dx, dy| {
+                if p.activities.borrow().order.len() <= 1 {
+                    return glib::Propagation::Proceed;
+                }
+                let primary = if dx.abs() >= dy.abs() * 0.7 { dx } else { 0.0 };
+                if primary.abs() < 0.01 {
+                    return glib::Propagation::Proceed;
+                }
+                if let Some(prev) = last_step.get() {
+                    if prev.elapsed().as_millis() < SWIPE_COOLDOWN_MS {
+                        return glib::Propagation::Stop;
+                    }
+                }
+                let next = accum.get() + primary;
+                if next >= SWIPE_THRESHOLD || primary >= 0.8 {
+                    accum.set(0.0);
+                    last_step.set(Some(Instant::now()));
+                    p.cycle(1);
+                    return glib::Propagation::Stop;
+                } else if next <= -SWIPE_THRESHOLD || primary <= -0.8 {
+                    accum.set(0.0);
+                    last_step.set(Some(Instant::now()));
+                    p.cycle(-1);
+                    return glib::Propagation::Stop;
+                }
+                accum.set(next);
+                glib::Propagation::Stop
+            });
+            pill.live_overlay.add_controller(scroll);
+        }
+
+        pill
+    }
+
+    pub fn active_front_activity(&self) -> Option<LiveActivity> {
+        self.activities.borrow().front()
+    }
+
+    pub fn is_front_chip(&self, w: &gtk4::Widget) -> bool {
+        *w == *self.front_chip.upcast_ref::<gtk4::Widget>()
+            || w.is_ancestor(&self.front_chip)
+    }
+
+    pub fn is_side_chip(&self, w: &gtk4::Widget) -> bool {
+        *w == *self.left_chip.upcast_ref::<gtk4::Widget>()
+            || w.is_ancestor(&self.left_chip)
+            || *w == *self.right_chip.upcast_ref::<gtk4::Widget>()
+            || w.is_ancestor(&self.right_chip)
+    }
+
+    pub fn cycle(&self, delta: i32) {
+        if self.activities.borrow_mut().step(delta) {
+            self.refresh_live_ui();
         }
     }
 
@@ -645,6 +913,14 @@ impl IslandPill {
 
     pub fn set_clock(&self, hh_mm: &str) {
         self.clock_label.set_label(hh_mm);
+    }
+
+    pub fn set_coffee_active(&self, active: bool) {
+        self.coffee_icon.set_visible(active);
+    }
+
+    pub fn set_dnd_active(&self, active: bool) {
+        self.dnd_icon.set_visible(active);
     }
 
     pub fn set_wifi_connected(&self, connected: bool) {
@@ -659,13 +935,11 @@ impl IslandPill {
                 self.battery_state.set(bat.capacity);
                 self.battery_charging.set(plugged);
                 self.battery_pct.set_label(&format!("{}%", bat.capacity));
-                self.battery_bolt.set_visible(false);
                 if low {
                     self.battery_pct.add_css_class("low");
                 } else {
                     self.battery_pct.remove_css_class("low");
                 }
-                self.battery_pct.remove_css_class("charging");
                 self.battery_bar.queue_draw();
                 self.battery_box.set_visible(true);
             }
@@ -754,11 +1028,9 @@ impl IslandPill {
             return;
         }
 
-        // VSync-locked 200ms ease-in-out morph (synced to Sway's 60Hz frame clock).
         let token = self.ws_anim_gen.get().wrapping_add(1);
         self.ws_anim_gen.set(token);
         let start_us_cell = Rc::new(Cell::new(None::<i64>));
-
         let gen_r = self.ws_anim_gen.clone();
         let dots_r = self.ws_dots.clone();
 
@@ -776,7 +1048,6 @@ impl IslandPill {
             };
             let elapsed_ms = ((now_us - start_us) as f64 / 1000.0).max(0.0);
             let raw_t = (elapsed_ms / WS_ANIM_MS).clamp(0.0, 1.0);
-            // Smooth ease-out-cubic (snappier start, silky settle)
             let eased = 1.0 - (1.0 - raw_t).powi(3);
 
             let mut dots = dots_r.borrow_mut();
@@ -840,12 +1111,15 @@ impl IslandPill {
     }
 
     pub fn set_music(&self, playing: bool, title: &str) {
-        if playing && !title.trim().is_empty() {
-            self.music_title.set_label(title.trim());
-            self.music_chip.set_visible(true);
-        } else {
-            self.music_chip.set_visible(false);
+        let active = playing && !title.trim().is_empty();
+        self.music_playing.set(active);
+        if active {
+            let trimmed = title.trim();
+            *self.music_title_txt.borrow_mut() = trimmed.to_string();
+            self.music_title.set_label(trimmed);
         }
+        self.activities.borrow_mut().set_active(LiveActivity::Music, active);
+        self.refresh_live_ui();
     }
 
     pub fn set_music_art(&self, paintable: Option<&gtk4::gdk::Paintable>) {
@@ -868,62 +1142,143 @@ impl IslandPill {
             out[2] = bars.get(step * 2).copied().unwrap_or(out[1]).clamp(0.2, 1.0);
         }
         *self.eq_levels.borrow_mut() = out;
-        if self.music_chip.is_visible() {
+        if self.activities.borrow().front() == Some(LiveActivity::Music) {
             self.music_eq.queue_draw();
         }
     }
 
     pub fn set_drop_count(&self, count: usize) {
+        self.tray_count.set(count);
         if count > 0 {
-            self.drop_count_label.set_label(&format!("{count}"));
-            self.drop_dot_btn.set_visible(true);
-        } else {
-            self.drop_dot_btn.set_visible(false);
+            self.tray_label.set_label(&if count == 1 {
+                "1 file".to_string()
+            } else {
+                format!("{count} files")
+            });
         }
+        self.activities.borrow_mut().set_active(LiveActivity::Tray, count > 0);
+        self.refresh_live_ui();
     }
 
     pub fn sync_mode(&self, recording: bool, rec_mm_ss: &str, timer_active: bool, timer_mm_ss: &str) {
-        let active = if timer_active {
+        self.rec_active.set(recording);
+        *self.rec_text.borrow_mut() = rec_mm_ss.to_string();
+        if timer_active {
             self.timer_active.set(true);
+            self.timer_done.set(false);
             *self.timer_text.borrow_mut() = timer_mm_ss.to_string();
-            true
-        } else {
-            self.timer_active.get()
-        };
-        let t_txt = if timer_active {
-            timer_mm_ss.to_string()
-        } else {
-            self.timer_text.borrow().clone()
-        };
-        let cur = self.stack.visible_child_name();
-        if matches!(cur.as_deref(), Some("osd" | "toast" | "timer_done")) {
-            return;
         }
-        self.sync_mode_inner(recording, rec_mm_ss, active, &t_txt);
+        self.activities.borrow_mut().set_active(LiveActivity::Recording, recording);
+        self.activities.borrow_mut().set_active(LiveActivity::Timer, self.timer_active.get() && !self.timer_done.get());
+        self.activities.borrow_mut().set_active(LiveActivity::TimerDone, self.timer_done.get());
+        self.refresh_live_ui();
     }
 
     pub fn set_timer_state(&self, active: bool, timer_mm_ss: &str) {
         self.timer_active.set(active);
+        if active {
+            self.timer_done.set(false);
+        }
         *self.timer_text.borrow_mut() = timer_mm_ss.to_string();
         if active {
             self.timer_time_label.set_label(timer_mm_ss);
         }
+        self.activities.borrow_mut().set_active(LiveActivity::Timer, active);
+        if active {
+            self.activities.borrow_mut().set_active(LiveActivity::TimerDone, false);
+        }
+        self.refresh_live_ui();
+    }
+
+    pub fn dismiss_timer_done(&self) {
+        self.timer_done.set(false);
+        self.timer_active.set(false);
+        self.activities.borrow_mut().set_active(LiveActivity::TimerDone, false);
+        self.activities.borrow_mut().set_active(LiveActivity::Timer, false);
+        self.refresh_live_ui();
     }
 
     pub fn sync_mode_force(&self, recording: bool, rec_mm_ss: &str, timer_active: bool, timer_mm_ss: &str) {
+        self.timer_done.set(false);
         self.set_timer_state(timer_active, timer_mm_ss);
-        self.sync_mode_inner(recording, rec_mm_ss, timer_active, timer_mm_ss);
+        self.sync_mode(recording, rec_mm_ss, timer_active, timer_mm_ss);
+        self.stack.set_visible_child_name("idle");
     }
 
-    fn sync_mode_inner(&self, recording: bool, rec_mm_ss: &str, timer_active: bool, timer_mm_ss: &str) {
-        if recording {
-            self.rec_time_label.set_label(rec_mm_ss);
-            self.stack.set_visible_child_name("recording");
-        } else if timer_active {
-            self.timer_time_label.set_label(timer_mm_ss);
-            self.stack.set_visible_child_name("timer");
-        } else {
-            self.stack.set_visible_child_name("idle");
+    pub fn show_timer_finished(&self) {
+        self.timer_active.set(false);
+        self.timer_done.set(true);
+        self.activities.borrow_mut().replace_and_focus(LiveActivity::Timer, LiveActivity::TimerDone);
+        self.refresh_live_ui();
+        self.stack.set_visible_child_name("idle");
+    }
+
+    fn refresh_live_ui(&self) {
+        let (left, front, right) = self.activities.borrow().slots();
+        let Some(act) = front else {
+            self.live_overlay.set_visible(false);
+            return;
+        };
+        self.live_overlay.set_visible(true);
+
+        // Side circles tucked 8px underneath the front capsule
+        match left {
+            Some(l) => {
+                apply_side_chip(&self.left_chip, &self.left_chip_icon, l);
+                self.left_chip.set_visible(true);
+            }
+            None => self.left_chip.set_visible(false),
+        }
+        match right {
+            Some(r) => {
+                apply_side_chip(&self.right_chip, &self.right_chip_icon, r);
+                self.right_chip.set_visible(true);
+            }
+            None => self.right_chip.set_visible(false),
+        }
+        let m_left = if left.is_some() { SIDE_CHIP_SIZE - SIDE_CHIP_TUCK } else { 0 };
+        let m_right = if right.is_some() { SIDE_CHIP_SIZE - SIDE_CHIP_TUCK } else { 0 };
+        self.front_chip.set_margin_start(m_left);
+        self.front_chip.set_margin_end(m_right);
+        self.live_overlay.set_size_request(176 + m_left + m_right, 36);
+
+        // Front capsule state & tint
+        for cls in ["is-music", "is-rec", "is-rec-hover", "is-timer", "is-done", "is-tray"] {
+            self.front_chip.remove_css_class(cls);
+        }
+        match act {
+            LiveActivity::Music => {
+                self.front_chip.add_css_class("is-music");
+                self.front_stack.set_visible_child_name("music");
+            }
+            LiveActivity::Recording => {
+                let hovered = self.rec_hovered.get();
+                self.front_chip.add_css_class(if hovered { "is-rec-hover" } else { "is-rec" });
+                if hovered {
+                    self.rec_dot.add_css_class("stop-square");
+                    self.rec_word_lbl.set_label("Stop recording");
+                    self.rec_time_label.set_visible(false);
+                } else {
+                    self.rec_dot.remove_css_class("stop-square");
+                    self.rec_word_lbl.set_label("Recording");
+                    self.rec_time_label.set_label(&self.rec_text.borrow());
+                    self.rec_time_label.set_visible(true);
+                }
+                self.front_stack.set_visible_child_name("recording");
+            }
+            LiveActivity::Timer => {
+                self.front_chip.add_css_class("is-timer");
+                self.timer_time_label.set_label(&self.timer_text.borrow());
+                self.front_stack.set_visible_child_name("timer");
+            }
+            LiveActivity::TimerDone => {
+                self.front_chip.add_css_class("is-done");
+                self.front_stack.set_visible_child_name("timer_done");
+            }
+            LiveActivity::Tray => {
+                self.front_chip.add_css_class("is-tray");
+                self.front_stack.set_visible_child_name("tray");
+            }
         }
     }
 
@@ -979,11 +1334,6 @@ impl IslandPill {
         self.schedule_restore(1800, restore);
     }
 
-    pub fn show_timer_finished(&self) {
-        self.osd_gen.set(self.osd_gen.get().wrapping_add(1));
-        self.stack.set_visible_child_name("timer_done");
-    }
-
     fn schedule_restore(&self, ms: u64, restore: impl Fn(&IslandPill) + 'static) {
         let token = self.osd_gen.get().wrapping_add(1);
         self.osd_gen.set(token);
@@ -994,6 +1344,34 @@ impl IslandPill {
             }
             restore(&this);
         });
+    }
+}
+
+fn apply_side_chip(btn: &Button, ico: &Label, act: LiveActivity) {
+    for cls in ["is-music", "is-rec", "is-timer", "is-done", "is-tray"] {
+        btn.remove_css_class(cls);
+    }
+    match act {
+        LiveActivity::Music => {
+            btn.add_css_class("is-music");
+            ico.set_label("󰝚");
+        }
+        LiveActivity::Recording => {
+            btn.add_css_class("is-rec");
+            ico.set_label("●");
+        }
+        LiveActivity::Timer => {
+            btn.add_css_class("is-timer");
+            ico.set_label("󰔛");
+        }
+        LiveActivity::TimerDone => {
+            btn.add_css_class("is-done");
+            ico.set_label("󰔛");
+        }
+        LiveActivity::Tray => {
+            btn.add_css_class("is-tray");
+            ico.set_label("󰇚");
+        }
     }
 }
 
@@ -1010,4 +1388,49 @@ fn draw_round_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) 
     cr.arc(x + radius, y + h - radius, radius, 90.0 * deg, 180.0 * deg);
     cr.arc(x + radius, y + radius, radius, 180.0 * deg, 270.0 * deg);
     cr.close_path();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_activity_order_tucks_first_left_and_second_right() {
+        let mut ao = ActivityOrder::default();
+        assert_eq!(ao.slots(), (None, None, None));
+
+        ao.set_active(LiveActivity::Music, true);
+        assert_eq!(ao.slots(), (None, Some(LiveActivity::Music), None));
+
+        ao.set_active(LiveActivity::Timer, true);
+        assert_eq!(
+            ao.slots(),
+            (Some(LiveActivity::Music), Some(LiveActivity::Timer), None)
+        );
+
+        ao.set_active(LiveActivity::Tray, true);
+        assert_eq!(
+            ao.slots(),
+            (
+                Some(LiveActivity::Music),
+                Some(LiveActivity::Tray),
+                Some(LiveActivity::Timer)
+            )
+        );
+
+        // Cycle loop
+        assert!(ao.step(1));
+        assert_eq!(ao.front(), Some(LiveActivity::Timer));
+        assert!(ao.step(1));
+        assert_eq!(ao.front(), Some(LiveActivity::Music));
+        assert!(ao.step(1));
+        assert_eq!(ao.front(), Some(LiveActivity::Tray));
+
+        // Remove front cleanly promotes next remaining item
+        ao.set_active(LiveActivity::Tray, false);
+        assert_eq!(
+            ao.slots(),
+            (Some(LiveActivity::Music), Some(LiveActivity::Timer), None)
+        );
+    }
 }
