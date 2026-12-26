@@ -92,8 +92,8 @@ entry:focus-visible {
 }
 
 #morph_box.expanded.clipboard-mode {
-    min-width: 720px;
-    min-height: 440px;
+    min-width: 680px;
+    min-height: 492px;
     border-radius: 36px;
 }
 
@@ -720,9 +720,14 @@ switch.iv2-switch:checked slider {
     font-weight: 700;
 }
 
+entry.iv2-search-field,
+search-entry.iv2-search-field,
 .iv2-search-field {
     background-color: @surface;
-    border: 1px solid alpha(@fg_main, 0.14);
+    border: 1.5px solid alpha(@fg_main, 0.14);
+    outline: none;
+    outline-width: 0px;
+    box-shadow: none;
     border-radius: 22px;
     min-height: 44px;
     padding: 0px 16px;
@@ -730,8 +735,24 @@ switch.iv2-switch:checked slider {
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
     font-size: 14px;
 }
-.iv2-search-field:focus {
+entry.iv2-search-field:focus,
+entry.iv2-search-field:focus-within,
+search-entry.iv2-search-field:focus,
+search-entry.iv2-search-field:focus-within,
+.iv2-search-field:focus,
+.iv2-search-field:focus-within {
     border-color: @accent;
+    outline: none;
+    outline-width: 0px;
+    box-shadow: none;
+}
+.iv2-search-field > text,
+.iv2-search-field > text:focus {
+    outline: none;
+    outline-width: 0px;
+    box-shadow: none;
+    border: none;
+    background: transparent;
 }
 
 .iv2-coffee-custom-row button.iv2-action-btn {
@@ -879,7 +900,7 @@ button.island-drop-badge:hover {
 
 #main_container { min-width: 530px; min-height: 430px; opacity: 1.0; transition: opacity 220ms cubic-bezier(0.16, 1.0, 0.3, 1.0); padding: 0px; margin: 0px; }
 #main_container.floating-mode { min-width: 430px; min-height: 296px; }
-#main_container.clipboard-mode { min-width: 720px; min-height: 440px; }
+#main_container.clipboard-mode { min-width: 680px; min-height: 492px; }
 #main_container.compact-card-mode { min-width: 430px; min-height: 564px; }
 #main_container.coffee-card-mode { min-width: 430px; min-height: 222px; }
 #main_container.coffee-active-card-mode { min-width: 430px; min-height: 274px; }
@@ -1640,6 +1661,196 @@ button.iv2-drop-act:hover {
 }
 button.iv2-drop-act.danger {
     color: @danger;
+}
+
+/* --- STAGE 5C: CLIPBOARD 3-COLUMN SMART-CARD GRIDS (22 - 27 PNGs) --- */
+
+.iv2-clip-root {
+    padding: 0px;
+}
+
+.iv2-clip-panel {
+    padding: 18px;
+}
+
+.iv2-meta {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.iv2-clip-seg {
+    background-color: @surface;
+    border-radius: 18px;
+    padding: 3px;
+}
+
+button.iv2-clip-seg-btn {
+    background: transparent;
+    color: @text_dim;
+    border: none;
+    box-shadow: none;
+    border-radius: 15px;
+    min-height: 30px;
+    padding: 0px 14px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+}
+button.iv2-clip-seg-btn:hover {
+    color: @text;
+}
+button.iv2-clip-seg-btn:checked {
+    background-color: @accent;
+    color: @on_accent;
+}
+
+button.iv2-clip-wipe-trigger {
+    color: @text;
+    font-weight: 700;
+}
+
+.iv2-wipe-bar {
+    background-color: alpha(@danger_bg, 0.32);
+    border: 1px solid alpha(@danger, 0.45);
+    border-radius: 18px;
+    padding: 8px 12px;
+}
+
+button.iv2-wipe-confirm-btn {
+    background-color: @danger_bg;
+    color: @danger_fg;
+    border: none;
+    box-shadow: none;
+    border-radius: 14px;
+    min-height: 34px;
+    padding: 0px 16px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+button.iv2-clip-card {
+    background-color: @surface;
+    border: 2px solid transparent;
+    box-shadow: none;
+    border-radius: 22px;
+    padding: 12px;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+button.iv2-clip-card.img {
+    padding: 6px 6px 10px 6px;
+}
+button.iv2-clip-card:hover {
+    background-color: #212A27;
+}
+button.iv2-clip-card.focused,
+button.iv2-clip-card.marked {
+    border-color: @accent;
+    background-color: #17302A;
+}
+
+.iv2-clip-thumb {
+    border-radius: 16px;
+    background-color: @surface_high;
+}
+
+.iv2-clip-body {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 400;
+}
+
+.iv2-clip-cmd-prompt {
+    color: @text_faint;
+    font-family: 'JetBrainsMono Nerd Font Propo', monospace;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.iv2-clip-cmd-text {
+    color: @accent_text;
+    font-family: 'JetBrainsMono Nerd Font Propo', monospace;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.iv2-clip-fav {
+    background-color: #24384A;
+    color: #A8CBE2;
+    border-radius: 12px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 17px;
+}
+
+.iv2-clip-fav-file {
+    background-color: #3D2A22;
+    color: @warm;
+    border-radius: 12px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 17px;
+}
+
+.iv2-clip-num {
+    background-color: @accent;
+    color: @on_accent;
+    border-radius: 12px;
+    min-width: 24px;
+    min-height: 24px;
+    font-size: 12px;
+    font-weight: 700;
+    margin: -4px -4px 0px 0px;
+}
+
+.iv2-clip-dock {
+    background-color: #242D29;
+    border-radius: 28px;
+    padding: 6px;
+}
+
+button.iv2-clip-tl {
+    background-color: @control;
+    color: @text;
+    border: none;
+    box-shadow: none;
+    border-radius: 15px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 15px;
+}
+button.iv2-clip-tl:hover {
+    background-color: #3B4441;
+}
+button.iv2-clip-tl.danger {
+    color: @danger;
+}
+
+.iv2-ql-stage {
+    background-color: @surface;
+    border-radius: 22px;
+}
+.iv2-ql-badge {
+    background-color: alpha(@island, 0.85);
+    color: @text;
+    border-radius: 12px;
+    padding: 4px 10px;
+    margin: 10px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.iv2-ed-box {
+    background-color: @surface;
+    border-radius: 22px;
+}
+
+.iv2-danger-text {
+    color: @danger;
+    font-size: 18px;
 }
 
 /* --- SAVE QUEUE UI STYLING --- */

@@ -783,6 +783,110 @@ pub fn view_image_in_swayimg(paths: &ClipPaths, item: &ClipItem) -> Result<(), S
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextClipType {
+    Command,
+    Link,
+    File,
+    Colour,
+    Text,
+}
+
+/// Classifies a text clip preview for Island v2 smart-card styling.
+pub fn classify_text_clip(raw: &str) -> TextClipType {
+    let s = raw.trim();
+    if s.is_empty() {
+        return TextClipType::Text;
+    }
+    if parse_hex_color(s).is_some() {
+        return TextClipType::Colour;
+    }
+    if !s.contains('\n') && !s.contains(' ') {
+        let low = s.to_ascii_lowercase();
+        if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("www.") {
+            return TextClipType::Link;
+        }
+    }
+    if !s.contains('\n')
+        && (s.starts_with("~/")
+            || s.starts_with("file://")
+            || (s.starts_with('/') && s.len() > 1 && !s.starts_with("//")))
+    {
+        return TextClipType::File;
+    }
+    let first = s.split_whitespace().next().unwrap_or("");
+    let cmd_prefixes = [
+        "sudo", "git", "cargo", "pacman", "yay", "paru", "systemctl", "swaymsg", "sway",
+        "ls", "cd", "cp", "mv", "rm", "mkdir", "chmod", "chown", "cat", "grep", "rg", "fd",
+        "curl", "wget", "ssh", "scp", "rsync", "tar", "docker", "podman", "npm", "pnpm",
+        "node", "python", "python3", "pip", "echo", "export", "find", "magick", "ffmpeg",
+        "journalctl", "pkill", "kill", "wtype", "grim", "slurp", "iwctl", "bluetoothctl",
+        "pactl", "wpctl",
+    ];
+    if !s.contains('\n') && (s.starts_with("$ ") || cmd_prefixes.contains(&first)) {
+        return TextClipType::Command;
+    }
+    TextClipType::Text
+}
+
+pub fn parse_hex_color(s: &str) -> Option<(f64, f64, f64)> {
+    let h = s.trim().strip_prefix('#')?;
+    if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match h.len() {
+        3 => {
+            let r = u8::from_str_radix(&h[0..1], 16).ok()? * 17;
+            let g = u8::from_str_radix(&h[1..2], 16).ok()? * 17;
+            let b = u8::from_str_radix(&h[2..3], 16).ok()? * 17;
+            Some((r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0))
+        }
+        6 | 8 => {
+            let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+            Some((r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0))
+        }
+        _ => None,
+    }
+}
+
+pub fn split_link(url: &str) -> (String, String) {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    if let Some((host, rest)) = without_scheme.split_once('/') {
+        (host.to_string(), format!("/{rest}"))
+    } else {
+        (without_scheme.to_string(), String::new())
+    }
+}
+
+pub fn split_file_path(path: &str) -> (String, String) {
+    let p = path.trim().strip_prefix("file://").unwrap_or(path.trim());
+    let home = std::env::var("HOME").unwrap_or_default();
+    let display = if !home.is_empty() && p.starts_with(&home) {
+        format!("~{}", &p[home.len()..])
+    } else {
+        p.to_string()
+    };
+    if let Some((dir, name)) = display.rsplit_once('/') {
+        if !name.is_empty() {
+            return (
+                name.to_string(),
+                if dir.is_empty() {
+                    "/".to_string()
+                } else {
+                    dir.to_string()
+                },
+            );
+        }
+    }
+    (display, String::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -841,5 +945,24 @@ mod tests {
             ("image/gif", "gif")
         );
         assert_eq!(detect_image_mime_and_ext(b"unknown"), ("image/png", "png"));
+    }
+
+    #[test]
+    fn test_classify_text_clip() {
+        assert_eq!(classify_text_clip("sudo swaymsg reload"), TextClipType::Command);
+        assert_eq!(classify_text_clip("$ cargo test"), TextClipType::Command);
+        assert_eq!(classify_text_clip("https://github.com/pythops/impala"), TextClipType::Link);
+        assert_eq!(classify_text_clip("~/Videos/Recording.mp4"), TextClipType::File);
+        assert_eq!(classify_text_clip("#5EDBB8"), TextClipType::Colour);
+        assert_eq!(classify_text_clip("#abc"), TextClipType::Colour);
+        assert_eq!(classify_text_clip("Meeting moved to Monday."), TextClipType::Text);
+        assert_eq!(
+            split_link("https://github.com/pythops/impala"),
+            ("github.com".into(), "/pythops/impala".into())
+        );
+        assert_eq!(
+            split_file_path("~/Videos/Recording.mp4"),
+            ("Recording.mp4".into(), "~/Videos".into())
+        );
     }
 }

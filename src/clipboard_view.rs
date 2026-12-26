@@ -1,20 +1,35 @@
-use crate::clipboard_backend::{self, ClipItem, ClipKind, ClipPaths, ClipSource};
+//! Island v2 Clipboard Manager (`22`–`27`):
+//! - Separate Text & Images menus (`History | Pinned` segmented pill toggle)
+//! - 3-column smart-card grid (`Command`, `Link`, `File`, `Colour`, `Text`, `Image`)
+//! - Rock-solid `↑ / ↓ / ← / →` grid navigation + auto-scroll
+//! - Numbered multi-select (`1`, `2`, `3`) via `Alt+Arrow` or `Ctrl+Space`
+//! - Floating bottom action dock (Copy / Copy all, Edit, Quick Look, OCR, Pin, Save, Merge, Delete)
+//! - Full-card Image Quick Look (`Space`) with `← / →` flip
+//! - Full-focus inline Text Editor (`Alt+E`, `Ctrl+S` save & copy)
+//! - Inline Wipe confirmation bar (`Keep` / red `Wipe`).
+
+use crate::clipboard_backend::{
+    self, classify_text_clip, parse_hex_color, split_file_path, split_link, ClipItem, ClipKind,
+    ClipPaths, ClipSource, TextClipType,
+};
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
 use gtk4::gdk::{Key, ModifierType, Texture};
-use gtk4::gdk_pixbuf::PixbufLoader;
+use gtk4::gdk_pixbuf::{Colorspace, Pixbuf, PixbufLoader};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, Label, ListBox, ListBoxRow, Orientation, Paned,
-    PolicyType, ScrolledWindow, SearchEntry, SelectionMode, Stack, TextView, ToggleButton,
-    WrapMode,
+    Align, Box as GtkBox, Button, ContentFit, DrawingArea, Grid, Label, Orientation, Overflow,
+    Overlay, Picture, PolicyType, ScrolledWindow, SearchEntry, Stack, StackTransitionType,
+    TextView, ToggleButton, WrapMode,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
-const MAX_VISIBLE_ROWS: usize = 250;
+const MAX_VISIBLE_CARDS: usize = 120;
+const GRID_COLS: usize = 3;
+const MAX_CONCURRENT_THUMBS: usize = 2;
 
 #[derive(Clone)]
 pub struct ClipboardPanel {
@@ -24,37 +39,55 @@ pub struct ClipboardPanel {
     source: Rc<Cell<ClipSource>>,
     is_open: Rc<Cell<bool>>,
     is_editing: Rc<Cell<bool>>,
+    is_quicklook: Rc<Cell<bool>>,
     wipe_armed: Rc<Cell<bool>>,
-    help_visible: Rc<Cell<bool>>,
-    all_items: Rc<RefCell<Vec<ClipItem>>>,
-    visible_items: Rc<RefCell<Vec<ClipItem>>>,
-    selected_ids: Rc<RefCell<HashSet<String>>>,
-    focused_item: Rc<RefCell<Option<ClipItem>>>,
-    editing_item: Rc<RefCell<Option<ClipItem>>>,
-    preview_gen: Rc<Cell<u64>>,
-    list_gen: Rc<Cell<u64>>,
-    scroll_gen: Rc<Cell<u64>>,
     suppress_toggles: Rc<Cell<bool>>,
 
-    main_stack: Stack,
-    btn_text: ToggleButton,
-    btn_image: ToggleButton,
+    all_items: Rc<RefCell<Vec<ClipItem>>>,
+    visible_items: Rc<RefCell<Vec<ClipItem>>>,
+    card_buttons: Rc<RefCell<Vec<Button>>>,
+    card_badges: Rc<RefCell<Vec<Label>>>,
+    selected_order: Rc<RefCell<Vec<String>>>,
+    focus_idx: Rc<Cell<usize>>,
+    editing_item: Rc<RefCell<Option<ClipItem>>>,
+    list_gen: Rc<Cell<u64>>,
+    ql_gen: Rc<Cell<u64>>,
+    img_slots: Rc<RefCell<Vec<(Picture, ClipItem, bool)>>>,
+    thumb_queue: Rc<RefCell<VecDeque<(usize, u64)>>>,
+    thumb_in_flight: Rc<Cell<usize>>,
+
+    root_stack: Stack,
+    title_label: Label,
     btn_history: ToggleButton,
     btn_pinned: ToggleButton,
     count_label: Label,
+    wipe_bar: GtkBox,
     search_entry: SearchEntry,
-    list_scroll: ScrolledWindow,
-    list_box: ListBox,
-    preview_stack: Stack,
-    preview_text: Label,
-    preview_empty: Label,
+    scroll: ScrolledWindow,
+    grid: Grid,
+    empty_box: GtkBox,
+    empty_title: Label,
+    empty_sub: Label,
+
+    // Floating dock
+    dock_single: GtkBox,
+    dock_multi: GtkBox,
+    dock_copy_btn: Button,
+    dock_edit_btn: Button,
+    dock_ql_btn: Button,
+    dock_ocr_btn: Button,
+    dock_pin_btn: Button,
+    dock_save_btn: Button,
+    dock_del_btn: Button,
+
+    // Quick look
+    ql_picture: Picture,
+    ql_meta_lbl: Label,
+    ql_count_lbl: Label,
+
+    // Inline editor
     editor_view: TextView,
-    editor_header_label: Label,
-    preview_pic: gtk4::Picture,
-    preview_texture: Rc<RefCell<Option<Texture>>>,
-    status_bar: Label,
-    confirm_bar: GtkBox,
-    confirm_label: Label,
+    editor_meta_lbl: Label,
 
     on_toast: Rc<dyn Fn(&str, bool)>,
     on_close: Rc<dyn Fn()>,
@@ -62,589 +95,487 @@ pub struct ClipboardPanel {
 
 impl ClipboardPanel {
     pub fn new(on_toast: Rc<dyn Fn(&str, bool)>, on_close: Rc<dyn Fn()>) -> Self {
-        let paths = ClipPaths::from_home();
-        let kind = Rc::new(Cell::new(ClipKind::Text));
-        let source = Rc::new(Cell::new(ClipSource::History));
-        let is_open = Rc::new(Cell::new(false));
-        let is_editing = Rc::new(Cell::new(false));
-        let wipe_armed = Rc::new(Cell::new(false));
-        let help_visible = Rc::new(Cell::new(false));
-        let all_items = Rc::new(RefCell::new(Vec::new()));
-        let visible_items = Rc::new(RefCell::new(Vec::new()));
-        let selected_ids = Rc::new(RefCell::new(HashSet::new()));
-        let focused_item = Rc::new(RefCell::new(None));
-        let editing_item = Rc::new(RefCell::new(None));
-        let preview_gen = Rc::new(Cell::new(0_u64));
-        let list_gen = Rc::new(Cell::new(0_u64));
-        let scroll_gen = Rc::new(Cell::new(0_u64));
-        let suppress_toggles = Rc::new(Cell::new(false));
-        let preview_texture = Rc::new(RefCell::new(None));
-
-        let container = GtkBox::new(Orientation::Vertical, 6);
-        container.add_css_class("clipboard-panel");
+        let container = GtkBox::new(Orientation::Vertical, 0);
+        container.add_css_class("iv2-clip-root");
         container.set_hexpand(true);
         container.set_vexpand(true);
 
-        let browse_box = GtkBox::new(Orientation::Vertical, 6);
-        browse_box.set_hexpand(true);
-        browse_box.set_vexpand(true);
+        let root_stack = Stack::new();
+        root_stack.set_transition_type(StackTransitionType::Crossfade);
+        root_stack.set_transition_duration(140);
+        root_stack.set_hexpand(true);
+        root_stack.set_vexpand(true);
+        container.append(&root_stack);
 
-        // Minimal 1-line header
-        let header = GtkBox::new(Orientation::Horizontal, 6);
+        // ====================================================================
+        // Page 1: Main 3-column smart-card browser (22, 23, 24, 27)
+        // ====================================================================
+        let browse_page = GtkBox::new(Orientation::Vertical, 12);
+        browse_page.add_css_class("iv2-clip-panel");
 
-        let kind_box = GtkBox::new(Orientation::Horizontal, 2);
-        let btn_text = ToggleButton::with_label("󰈔 Text");
-        btn_text.add_css_class("clip-chip-btn");
-        btn_text.set_active(true);
-        btn_text.set_can_focus(false);
-        let btn_image = ToggleButton::with_label("󰋩 Images");
-        btn_image.add_css_class("clip-chip-btn");
-        btn_image.set_can_focus(false);
-        kind_box.append(&btn_text);
-        kind_box.append(&btn_image);
+        // Header row: "Text" / "Images" | [History | Pinned] | Tab ... 3/216 | Wipe
+        let header = GtkBox::new(Orientation::Horizontal, 10);
+        header.set_valign(Align::Center);
 
-        let src_box = GtkBox::new(Orientation::Horizontal, 2);
+        let title_label = Label::new(Some("Text"));
+        title_label.add_css_class("iv2-card-title");
+
+        let seg_box = GtkBox::new(Orientation::Horizontal, 2);
+        seg_box.add_css_class("iv2-clip-seg");
         let btn_history = ToggleButton::with_label("History");
-        btn_history.add_css_class("clip-chip-btn");
+        btn_history.add_css_class("iv2-clip-seg-btn");
         btn_history.set_active(true);
         btn_history.set_can_focus(false);
-        let btn_pinned = ToggleButton::with_label("󰐃 Pinned");
-        btn_pinned.add_css_class("clip-chip-btn");
+        let btn_pinned = ToggleButton::with_label("Pinned");
+        btn_pinned.add_css_class("iv2-clip-seg-btn");
         btn_pinned.set_can_focus(false);
-        src_box.append(&btn_history);
-        src_box.append(&btn_pinned);
+        seg_box.append(&btn_history);
+        seg_box.append(&btn_pinned);
+
+        let tab_hint = Label::new(Some("Tab"));
+        tab_hint.add_css_class("iv2-meta");
 
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
 
-        let count_label = Label::new(Some("0"));
-        count_label.add_css_class("clip-count-label");
+        let count_label = Label::new(Some("0 / 0"));
+        count_label.add_css_class("iv2-meta");
 
-        header.append(&kind_box);
-        header.append(&src_box);
+        let wipe_btn = Button::with_label("Wipe");
+        wipe_btn.add_css_class("iv2-chip");
+        wipe_btn.add_css_class("iv2-clip-wipe-trigger");
+        wipe_btn.set_can_focus(false);
+
+        header.append(&title_label);
+        header.append(&seg_box);
+        header.append(&tab_hint);
         header.append(&spacer);
         header.append(&count_label);
+        header.append(&wipe_btn);
 
-        // Search input (Text mode)
+        // Inline Wipe confirmation bar (27-wipe-confirmation.png)
+        let wipe_bar = GtkBox::new(Orientation::Horizontal, 10);
+        wipe_bar.add_css_class("iv2-wipe-bar");
+        wipe_bar.set_visible(false);
+        let wipe_ico = Label::new(Some("󰩹"));
+        wipe_ico.add_css_class("iv2-danger-text");
+        let wipe_txt_col = GtkBox::new(Orientation::Vertical, 1);
+        wipe_txt_col.set_hexpand(true);
+        let wipe_t = Label::new(Some("Wipe history?"));
+        wipe_t.add_css_class("iv2-tile-title");
+        wipe_t.set_halign(Align::Start);
+        let wipe_s = Label::new(Some("Pinned clips are kept."));
+        wipe_s.add_css_class("iv2-meta");
+        wipe_s.set_halign(Align::Start);
+        wipe_txt_col.append(&wipe_t);
+        wipe_txt_col.append(&wipe_s);
+        let wipe_keep_btn = Button::with_label("Keep");
+        wipe_keep_btn.add_css_class("iv2-drop-act");
+        wipe_keep_btn.set_can_focus(false);
+        let wipe_confirm_btn = Button::with_label("Wipe");
+        wipe_confirm_btn.add_css_class("iv2-wipe-confirm-btn");
+        wipe_confirm_btn.set_can_focus(false);
+        wipe_bar.append(&wipe_ico);
+        wipe_bar.append(&wipe_txt_col);
+        wipe_bar.append(&wipe_keep_btn);
+        wipe_bar.append(&wipe_confirm_btn);
+
+        // Search pill
         let search_entry = SearchEntry::new();
-        search_entry.add_css_class("clip-search");
-        search_entry.set_placeholder_text(Some("Search clipboard…"));
+        search_entry.add_css_class("iv2-search-field");
+        search_entry.set_placeholder_text(Some("Search text"));
         search_entry.set_hexpand(true);
 
-        // Split pane: list left, preview/editor right
-        let paned = Paned::new(Orientation::Horizontal);
-        paned.set_hexpand(true);
-        paned.set_vexpand(true);
-        paned.set_position(220);
-        paned.set_shrink_start_child(false);
-        paned.set_shrink_end_child(false);
+        // 3-column card grid inside ScrolledWindow
+        let scroll = ScrolledWindow::new();
+        scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
+        scroll.set_vexpand(true);
+        scroll.set_hexpand(true);
+        scroll.set_can_focus(false);
 
-        let list_scroll = ScrolledWindow::new();
-        list_scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
-        list_scroll.set_kinetic_scrolling(false);
-        list_scroll.set_overlay_scrolling(false);
-        list_scroll.set_hexpand(true);
-        list_scroll.set_vexpand(true);
-        list_scroll.set_can_focus(false);
+        let grid = Grid::new();
+        grid.set_column_homogeneous(true);
+        grid.set_column_spacing(10);
+        grid.set_row_spacing(10);
+        grid.set_margin_top(2);
+        grid.set_margin_bottom(2);
+        grid.set_margin_start(2);
+        grid.set_margin_end(2);
+        scroll.set_child(Some(&grid));
 
-        let list_box = ListBox::new();
-        list_box.add_css_class("clip-list");
-        list_box.set_selection_mode(SelectionMode::Single);
-        list_box.set_can_focus(false);
-        list_box.set_valign(Align::Start);
-        list_scroll.set_child(Some(&list_box));
+        // Empty state (42-empty-clipboard.png)
+        let empty_box = GtkBox::new(Orientation::Vertical, 4);
+        empty_box.set_halign(Align::Center);
+        empty_box.set_valign(Align::Center);
+        empty_box.set_vexpand(true);
+        empty_box.set_visible(false);
+        let empty_title = Label::new(Some("Nothing copied yet"));
+        empty_title.add_css_class("iv2-tile-title");
+        let empty_sub = Label::new(Some("Copied items appear here"));
+        empty_sub.add_css_class("iv2-sub");
+        empty_box.append(&empty_title);
+        empty_box.append(&empty_sub);
 
-        let preview_stack = Stack::new();
-        preview_stack.add_css_class("clip-preview-box");
-        preview_stack.set_hexpand(true);
-        preview_stack.set_vexpand(true);
+        // Floating bottom action dock (single vs multi-select)
+        let dock_wrap = GtkBox::new(Orientation::Horizontal, 0);
+        dock_wrap.set_halign(Align::Center);
 
-        let preview_empty = Label::new(Some("Select an item"));
-        preview_empty.add_css_class("drop-empty-label");
-        preview_empty.set_valign(Align::Center);
+        let dock_single = GtkBox::new(Orientation::Horizontal, 6);
+        dock_single.add_css_class("iv2-clip-dock");
+        let dock_copy_btn = Button::with_label("󰅌  Copy ↵");
+        dock_copy_btn.add_css_class("iv2-drop-go");
+        dock_copy_btn.set_can_focus(false);
+        let dock_edit_btn = dock_icon_btn("󰏫", "Edit (Alt+E)");
+        let dock_ql_btn = dock_icon_btn("󰊓", "Quick look (Space)");
+        let dock_ocr_btn = dock_icon_btn("󰊄", "OCR text (Alt+O)");
+        let dock_pin_btn = dock_icon_btn("󰐃", "Pin (Alt+P)");
+        let dock_save_btn = dock_icon_btn("󰇚", "Save (Alt+S)");
+        let dock_del_btn = dock_icon_btn("󰩹", "Delete (Del)");
+        dock_del_btn.add_css_class("danger");
+        dock_single.append(&dock_copy_btn);
+        dock_single.append(&dock_edit_btn);
+        dock_single.append(&dock_ocr_btn);
+        dock_single.append(&dock_ql_btn);
+        dock_single.append(&dock_pin_btn);
+        dock_single.append(&dock_save_btn);
+        dock_single.append(&dock_del_btn);
 
-        let text_scroll = ScrolledWindow::new();
-        text_scroll.set_policy(PolicyType::Automatic, PolicyType::Automatic);
-        let preview_text = Label::new(None);
-        preview_text.add_css_class("clip-preview-text");
-        preview_text.set_wrap(true);
-        preview_text.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
-        preview_text.set_xalign(0.0);
-        preview_text.set_yalign(0.0);
-        preview_text.set_selectable(true);
-        preview_text.set_margin_start(10);
-        preview_text.set_margin_end(10);
-        preview_text.set_margin_top(8);
-        preview_text.set_margin_bottom(8);
-        text_scroll.set_child(Some(&preview_text));
+        let dock_multi = GtkBox::new(Orientation::Horizontal, 6);
+        dock_multi.add_css_class("iv2-clip-dock");
+        dock_multi.set_visible(false);
+        let dock_copy_all = Button::with_label("Copy all");
+        dock_copy_all.add_css_class("iv2-drop-go");
+        dock_copy_all.set_can_focus(false);
+        let dock_save_each = Button::with_label("Save each");
+        dock_save_each.add_css_class("iv2-drop-act");
+        dock_save_each.set_can_focus(false);
+        let dock_merge_btn = Button::with_label("Merge");
+        dock_merge_btn.add_css_class("iv2-drop-act");
+        dock_merge_btn.set_can_focus(false);
+        let dock_multi_pin = dock_icon_btn("󰐃", "Pin selected");
+        let dock_multi_del = dock_icon_btn("󰩹", "Delete selected");
+        dock_multi_del.add_css_class("danger");
+        dock_multi.append(&dock_copy_all);
+        dock_multi.append(&dock_save_each);
+        dock_multi.append(&dock_merge_btn);
+        dock_multi.append(&dock_multi_pin);
+        dock_multi.append(&dock_multi_del);
 
-        // Built-in lightweight text editor (GTK4 TextView, zero extra RAM)
-        let editor_box = GtkBox::new(Orientation::Vertical, 4);
-        let editor_header = GtkBox::new(Orientation::Horizontal, 6);
-        editor_header.add_css_class("clip-editor-header");
-        let editor_header_label = Label::new(Some("Editing  ·  Ctrl+S save  ·  Esc cancel"));
-        editor_header_label.add_css_class("clip-editor-hint");
-        editor_header_label.set_halign(Align::Start);
-        editor_header_label.set_hexpand(true);
-        let btn_cancel_edit = Button::with_label("Cancel");
-        btn_cancel_edit.add_css_class("clip-mini-btn");
-        btn_cancel_edit.set_can_focus(false);
-        let btn_save_edit = Button::with_label("Save");
-        btn_save_edit.add_css_class("clip-mini-btn");
-        btn_save_edit.add_css_class("accent");
-        btn_save_edit.set_can_focus(false);
-        editor_header.append(&editor_header_label);
-        editor_header.append(&btn_cancel_edit);
-        editor_header.append(&btn_save_edit);
+        dock_wrap.append(&dock_single);
+        dock_wrap.append(&dock_multi);
 
-        let editor_scroll = ScrolledWindow::new();
-        editor_scroll.set_policy(PolicyType::Automatic, PolicyType::Automatic);
-        editor_scroll.set_hexpand(true);
-        editor_scroll.set_vexpand(true);
-        editor_scroll.set_can_focus(true);
+        browse_page.append(&header);
+        browse_page.append(&wipe_bar);
+        browse_page.append(&search_entry);
+        browse_page.append(&empty_box);
+        browse_page.append(&scroll);
+        browse_page.append(&dock_wrap);
+        root_stack.add_named(&browse_page, Some("browse"));
+
+        // ====================================================================
+        // Page 2: Image Quick Look (25-image-quick-look-space.png)
+        // ====================================================================
+        let ql_page = GtkBox::new(Orientation::Vertical, 10);
+        ql_page.add_css_class("iv2-clip-panel");
+        let ql_stage = Overlay::new();
+        ql_stage.add_css_class("iv2-ql-stage");
+        ql_stage.set_vexpand(true);
+        ql_stage.set_hexpand(true);
+        ql_stage.set_overflow(Overflow::Hidden);
+        let ql_picture = Picture::new();
+        ql_picture.set_content_fit(ContentFit::Contain);
+        ql_picture.set_can_shrink(true);
+        ql_picture.set_hexpand(true);
+        ql_picture.set_vexpand(true);
+        let ql_count_lbl = Label::new(Some("1/1"));
+        ql_count_lbl.add_css_class("iv2-ql-badge");
+        ql_count_lbl.set_halign(Align::End);
+        ql_count_lbl.set_valign(Align::Start);
+        ql_stage.set_child(Some(&ql_picture));
+        ql_stage.add_overlay(&ql_count_lbl);
+
+        let ql_footer = GtkBox::new(Orientation::Horizontal, 10);
+        let ql_back_btn = Button::with_label("‹ Back");
+        ql_back_btn.add_css_class("iv2-drop-act");
+        ql_back_btn.set_can_focus(false);
+        let ql_meta_lbl = Label::new(Some(""));
+        ql_meta_lbl.add_css_class("iv2-sub");
+        ql_meta_lbl.set_hexpand(true);
+        ql_meta_lbl.set_halign(Align::Start);
+        let ql_hint = Label::new(Some("← → flip · Space back"));
+        ql_hint.add_css_class("iv2-meta");
+        ql_footer.append(&ql_back_btn);
+        ql_footer.append(&ql_meta_lbl);
+        ql_footer.append(&ql_hint);
+
+        ql_page.append(&ql_stage);
+        ql_page.append(&ql_footer);
+        root_stack.add_named(&ql_page, Some("quicklook"));
+
+        // ====================================================================
+        // Page 3: Built-in Text Editor (26-text-edit.png)
+        // ====================================================================
+        let edit_page = GtkBox::new(Orientation::Vertical, 10);
+        edit_page.add_css_class("iv2-clip-panel");
+        let ed_hdr = GtkBox::new(Orientation::Horizontal, 10);
+        let ed_ico = Label::new(Some("󰏫"));
+        ed_ico.add_css_class("iv2-accent-text");
+        let ed_tcol = GtkBox::new(Orientation::Vertical, 1);
+        ed_tcol.set_hexpand(true);
+        let ed_title = Label::new(Some("Edit clip"));
+        ed_title.add_css_class("iv2-card-title");
+        ed_title.set_halign(Align::Start);
+        let ed_sub = Label::new(Some("Saved as a new clip"));
+        ed_sub.add_css_class("iv2-meta");
+        ed_sub.set_halign(Align::Start);
+        ed_tcol.append(&ed_title);
+        ed_tcol.append(&ed_sub);
+        let editor_meta_lbl = Label::new(Some(""));
+        editor_meta_lbl.add_css_class("iv2-meta");
+        ed_hdr.append(&ed_ico);
+        ed_hdr.append(&ed_tcol);
+        ed_hdr.append(&editor_meta_lbl);
+
+        let ed_scroll = ScrolledWindow::new();
+        ed_scroll.add_css_class("iv2-ed-box");
+        ed_scroll.set_vexpand(true);
+        ed_scroll.set_hexpand(true);
         let editor_view = TextView::new();
         editor_view.add_css_class("clip-editor-view");
+        editor_view.set_wrap_mode(WrapMode::WordChar);
         editor_view.set_editable(true);
         editor_view.set_cursor_visible(true);
-        editor_view.set_focusable(true);
-        editor_view.set_can_focus(true);
-        editor_view.set_wrap_mode(WrapMode::WordChar);
-        editor_view.set_left_margin(14);
-        editor_view.set_right_margin(14);
-        editor_view.set_top_margin(10);
-        editor_view.set_bottom_margin(10);
-        editor_view.set_monospace(true);
-        editor_scroll.set_child(Some(&editor_view));
+        editor_view.set_left_margin(12);
+        editor_view.set_right_margin(12);
+        editor_view.set_top_margin(12);
+        editor_view.set_bottom_margin(12);
+        ed_scroll.set_child(Some(&editor_view));
 
-        editor_box.append(&editor_header);
-        editor_box.append(&editor_scroll);
+        let ed_foot = GtkBox::new(Orientation::Horizontal, 8);
+        ed_foot.set_halign(Align::End);
+        let ed_cancel_btn = Button::with_label("Cancel  Esc");
+        ed_cancel_btn.add_css_class("iv2-drop-act");
+        ed_cancel_btn.set_can_focus(false);
+        let ed_save_btn = Button::with_label("Save and copy  Ctrl+S");
+        ed_save_btn.add_css_class("iv2-drop-go");
+        ed_save_btn.set_can_focus(false);
+        ed_foot.append(&ed_cancel_btn);
+        ed_foot.append(&ed_save_btn);
 
-        // Native image preview
-        let pic_box = GtkBox::new(Orientation::Vertical, 0);
-        pic_box.set_valign(Align::Fill);
-        pic_box.set_halign(Align::Fill);
-        pic_box.set_hexpand(true);
-        pic_box.set_vexpand(true);
-        let preview_pic = gtk4::Picture::new();
-        preview_pic.set_content_fit(ContentFit::Contain);
-        preview_pic.set_can_shrink(true);
-        preview_pic.set_size_request(0, 0);
-        preview_pic.set_hexpand(true);
-        preview_pic.set_vexpand(true);
-        pic_box.append(&preview_pic);
+        edit_page.append(&ed_hdr);
+        edit_page.append(&ed_scroll);
+        edit_page.append(&ed_foot);
+        root_stack.add_named(&edit_page, Some("edit"));
 
-        preview_stack.add_named(&preview_empty, Some("empty"));
-        preview_stack.add_named(&text_scroll, Some("text"));
-        preview_stack.add_named(&pic_box, Some("image"));
-        preview_stack.set_visible_child_name("empty");
-
-        paned.set_start_child(Some(&list_scroll));
-        paned.set_end_child(Some(&preview_stack));
-
-        // Inline wipe-confirm strip (hidden unless Alt+Shift+D / D is pressed)
-        let confirm_bar = GtkBox::new(Orientation::Horizontal, 8);
-        confirm_bar.add_css_class("clip-confirm-bar");
-        confirm_bar.set_visible(false);
-        let confirm_label = Label::new(Some("Wipe unpinned history?  [y] Yes   [n / Esc] Cancel"));
-        confirm_label.add_css_class("clip-confirm-text");
-        confirm_label.set_halign(Align::Start);
-        confirm_label.set_hexpand(true);
-        let btn_confirm_yes = Button::with_label("Wipe");
-        btn_confirm_yes.add_css_class("clip-mini-btn");
-        btn_confirm_yes.add_css_class("danger");
-        btn_confirm_yes.set_can_focus(false);
-        let btn_confirm_no = Button::with_label("Cancel");
-        btn_confirm_no.add_css_class("clip-mini-btn");
-        btn_confirm_no.set_can_focus(false);
-        confirm_bar.append(&confirm_label);
-        confirm_bar.append(&btn_confirm_no);
-        confirm_bar.append(&btn_confirm_yes);
-
-        // Hidden by default — only appears when `?` is pressed.
-        let status_bar = Label::new(Some(""));
-        status_bar.add_css_class("clip-status-bar");
-        status_bar.set_halign(Align::Start);
-        status_bar.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        status_bar.set_visible(false);
-
-        browse_box.append(&header);
-        browse_box.append(&search_entry);
-        browse_box.append(&paned);
-        browse_box.append(&confirm_bar);
-        browse_box.append(&status_bar);
-
-        // Top-level stack flips straight to full-focus editor (hides header, search, and list)
-        let main_stack = Stack::new();
-        main_stack.set_hexpand(true);
-        main_stack.set_vexpand(true);
-        main_stack.add_named(&browse_box, Some("browse"));
-        main_stack.add_named(&editor_box, Some("editor"));
-        main_stack.set_visible_child_name("browse");
-
-        container.append(&main_stack);
+        root_stack.set_visible_child_name("browse");
 
         let panel = Self {
             container,
-            paths,
-            kind,
-            source,
-            is_open,
-            is_editing,
-            wipe_armed,
-            help_visible,
-            all_items,
-            visible_items,
-            selected_ids,
-            focused_item,
-            editing_item,
-            preview_gen,
-            list_gen,
-            scroll_gen,
-            suppress_toggles,
-            main_stack,
-            btn_text,
-            btn_image,
+            paths: ClipPaths::from_home(),
+            kind: Rc::new(Cell::new(ClipKind::Text)),
+            source: Rc::new(Cell::new(ClipSource::History)),
+            is_open: Rc::new(Cell::new(false)),
+            is_editing: Rc::new(Cell::new(false)),
+            is_quicklook: Rc::new(Cell::new(false)),
+            wipe_armed: Rc::new(Cell::new(false)),
+            suppress_toggles: Rc::new(Cell::new(false)),
+            all_items: Rc::new(RefCell::new(Vec::new())),
+            visible_items: Rc::new(RefCell::new(Vec::new())),
+            card_buttons: Rc::new(RefCell::new(Vec::new())),
+            card_badges: Rc::new(RefCell::new(Vec::new())),
+            selected_order: Rc::new(RefCell::new(Vec::new())),
+            focus_idx: Rc::new(Cell::new(0)),
+            editing_item: Rc::new(RefCell::new(None)),
+            list_gen: Rc::new(Cell::new(0)),
+            ql_gen: Rc::new(Cell::new(0)),
+            img_slots: Rc::new(RefCell::new(Vec::new())),
+            thumb_queue: Rc::new(RefCell::new(VecDeque::new())),
+            thumb_in_flight: Rc::new(Cell::new(0)),
+            root_stack,
+            title_label,
             btn_history,
             btn_pinned,
             count_label,
+            wipe_bar,
             search_entry,
-            list_scroll,
-            list_box,
-            preview_stack,
-            preview_text,
-            preview_empty,
+            scroll,
+            grid,
+            empty_box,
+            empty_title,
+            empty_sub,
+            dock_single,
+            dock_multi,
+            dock_copy_btn,
+            dock_edit_btn,
+            dock_ql_btn,
+            dock_ocr_btn,
+            dock_pin_btn,
+            dock_save_btn,
+            dock_del_btn,
+            ql_picture,
+            ql_meta_lbl,
+            ql_count_lbl,
             editor_view,
-            editor_header_label,
-            preview_pic,
-            preview_texture,
-            status_bar,
-            confirm_bar,
-            confirm_label,
+            editor_meta_lbl,
             on_toast,
             on_close,
         };
 
-        panel.wire_signals(btn_cancel_edit, btn_save_edit, btn_confirm_yes, btn_confirm_no);
-        panel.sync_chrome();
+        // Wire scroll-triggered lazy thumbnail loading
+        {
+            let p = panel.clone();
+            panel.scroll.vadjustment().connect_value_changed(move |_| {
+                p.queue_visible_thumbnails();
+            });
+        }
+
+        // Wire segmented tabs (History | Pinned)
+        {
+            let p = panel.clone();
+            panel.btn_history.connect_toggled(move |b| {
+                if p.suppress_toggles.get() {
+                    return;
+                }
+                if b.is_active() {
+                    p.set_source(ClipSource::History);
+                } else if p.source.get() == ClipSource::History {
+                    p.suppress_toggles.set(true);
+                    b.set_active(true);
+                    p.suppress_toggles.set(false);
+                }
+            });
+        }
+        {
+            let p = panel.clone();
+            panel.btn_pinned.connect_toggled(move |b| {
+                if p.suppress_toggles.get() {
+                    return;
+                }
+                if b.is_active() {
+                    p.set_source(ClipSource::Pinned);
+                } else if p.source.get() == ClipSource::Pinned {
+                    p.suppress_toggles.set(true);
+                    b.set_active(true);
+                    p.suppress_toggles.set(false);
+                }
+            });
+        }
+
+        // Wire Wipe bar
+        {
+            let p = panel.clone();
+            wipe_btn.connect_clicked(move |_| p.arm_wipe(true));
+        }
+        {
+            let p = panel.clone();
+            wipe_keep_btn.connect_clicked(move |_| p.arm_wipe(false));
+        }
+        {
+            let p = panel.clone();
+            wipe_confirm_btn.connect_clicked(move |_| p.execute_wipe());
+        }
+
+        // Wire live search
+        {
+            let p = panel.clone();
+            panel.search_entry.connect_search_changed(move |_| p.apply_filter());
+        }
+
+        // Wire dock buttons
+        {
+            let p = panel.clone();
+            panel.dock_copy_btn.connect_clicked(move |_| p.action_copy(true));
+        }
+        {
+            let p = panel.clone();
+            dock_copy_all.connect_clicked(move |_| p.action_copy(true));
+        }
+        {
+            let p = panel.clone();
+            panel.dock_edit_btn.connect_clicked(move |_| p.action_edit());
+        }
+        {
+            let p = panel.clone();
+            panel.dock_ql_btn.connect_clicked(move |_| p.open_quicklook());
+        }
+        {
+            let p = panel.clone();
+            panel.dock_ocr_btn.connect_clicked(move |_| p.action_ocr());
+        }
+        {
+            let p = panel.clone();
+            panel.dock_pin_btn.connect_clicked(move |_| p.action_pin());
+        }
+        {
+            let p = panel.clone();
+            dock_multi_pin.connect_clicked(move |_| p.action_pin());
+        }
+        {
+            let p = panel.clone();
+            panel.dock_save_btn.connect_clicked(move |_| p.action_save(false));
+        }
+        {
+            let p = panel.clone();
+            dock_save_each.connect_clicked(move |_| p.action_save(false));
+        }
+        {
+            let p = panel.clone();
+            dock_merge_btn.connect_clicked(move |_| p.action_save(true));
+        }
+        {
+            let p = panel.clone();
+            panel.dock_del_btn.connect_clicked(move |_| p.action_delete());
+        }
+        {
+            let p = panel.clone();
+            dock_multi_del.connect_clicked(move |_| p.action_delete());
+        }
+
+        // Wire Quick Look back
+        {
+            let p = panel.clone();
+            ql_back_btn.connect_clicked(move |_| p.close_quicklook());
+        }
+
+        // Wire Editor buttons
+        {
+            let p = panel.clone();
+            ed_cancel_btn.connect_clicked(move |_| p.cancel_edit());
+        }
+        {
+            let p = panel.clone();
+            ed_save_btn.connect_clicked(move |_| p.save_edit());
+        }
+
         panel
     }
 
-    fn wire_signals(
-        &self,
-        btn_cancel_edit: Button,
-        btn_save_edit: Button,
-        btn_confirm_yes: Button,
-        btn_confirm_no: Button,
-    ) {
-        {
-            let p = self.clone();
-            self.btn_text.connect_toggled(move |b| {
-                if p.suppress_toggles.get() {
-                    return;
-                }
-                if b.is_active() {
-                    p.switch_view(ClipKind::Text, p.source.get());
-                } else {
-                    p.sync_chrome();
-                }
-            });
-        }
-        {
-            let p = self.clone();
-            self.btn_image.connect_toggled(move |b| {
-                if p.suppress_toggles.get() {
-                    return;
-                }
-                if b.is_active() {
-                    p.switch_view(ClipKind::Image, p.source.get());
-                } else {
-                    p.sync_chrome();
-                }
-            });
-        }
-        {
-            let p = self.clone();
-            self.btn_history.connect_toggled(move |b| {
-                if p.suppress_toggles.get() {
-                    return;
-                }
-                if b.is_active() {
-                    p.switch_view(p.kind.get(), ClipSource::History);
-                } else {
-                    p.sync_chrome();
-                }
-            });
-        }
-        {
-            let p = self.clone();
-            self.btn_pinned.connect_toggled(move |b| {
-                if p.suppress_toggles.get() {
-                    return;
-                }
-                if b.is_active() {
-                    p.switch_view(p.kind.get(), ClipSource::Pinned);
-                } else {
-                    p.sync_chrome();
-                }
-            });
-        }
-
-        // Search filter & stop-search (Esc)
-        {
-            let p = self.clone();
-            self.search_entry.connect_search_changed(move |_| {
-                if p.is_open.get() {
-                    p.apply_filter();
-                }
-            });
-        }
-        {
-            let p = self.clone();
-            self.search_entry.connect_stop_search(move |e| {
-                if p.is_editing.get() {
-                    p.cancel_edit();
-                } else if p.wipe_armed.get() {
-                    p.set_wipe_armed(false);
-                } else if !e.text().is_empty() {
-                    e.set_text("");
-                } else {
-                    (p.on_close)();
-                }
-            });
-        }
-
-        // Built-in editor buttons
-        {
-            let p = self.clone();
-            btn_cancel_edit.connect_clicked(move |_| p.cancel_edit());
-        }
-        {
-            let p = self.clone();
-            btn_save_edit.connect_clicked(move |_| p.commit_edit());
-        }
-
-        // Confirm wipe buttons
-        {
-            let p = self.clone();
-            btn_confirm_yes.connect_clicked(move |_| p.execute_wipe());
-        }
-        {
-            let p = self.clone();
-            btn_confirm_no.connect_clicked(move |_| p.set_wipe_armed(false));
-        }
-
-        // Row selection -> preview
-        {
-            let p = self.clone();
-            self.list_box.connect_row_selected(move |_, row| {
-                if p.is_editing.get() {
-                    return;
-                }
-                let idx = row.map(|r| r.index() as usize);
-                let item = idx.and_then(|i| p.visible_items.borrow().get(i).cloned());
-                *p.focused_item.borrow_mut() = item.clone();
-                p.sync_status_bar();
-                p.load_preview(item);
-            });
-        }
-
-        // Double-click -> copy & close
-        {
-            let p = self.clone();
-            self.list_box.connect_row_activated(move |_, _| {
-                if !p.is_editing.get() {
-                    p.action_copy(true);
-                }
-            });
-        }
-    }
-
-    /// Central keyboard dispatcher for the Clipboard room.
-    /// Returns `true` if the key event was handled.
-    pub fn handle_key(&self, keyval: Key, mask: ModifierType, entry_focused: bool) -> bool {
-        let alt = mask.contains(ModifierType::ALT_MASK);
-        let ctrl = mask.contains(ModifierType::CONTROL_MASK);
-        let shift = mask.contains(ModifierType::SHIFT_MASK);
-
-        // 1. Inside built-in text editor: behave like a real editor.
-        if self.is_editing.get() {
-            if keyval == Key::Escape {
-                self.cancel_edit();
-                return true;
-            }
-            if (ctrl && matches!(keyval, Key::s | Key::S))
-                || (ctrl && matches!(keyval, Key::Return | Key::KP_Enter))
-            {
-                self.commit_edit();
-                return true;
-            }
-            return false;
-        }
-
-        // 2. Inline wipe confirmation dialog
-        if self.wipe_armed.get() {
-            match keyval {
-                Key::y | Key::Y | Key::Return | Key::KP_Enter => {
-                    self.execute_wipe();
-                    return true;
-                }
-                Key::n | Key::N | Key::Escape => {
-                    self.set_wipe_armed(false);
-                    return true;
-                }
-                _ => return true,
-            }
-        }
-
-        // 3. Global Clipboard shortcuts (both Text & Images)
-        if keyval == Key::Tab {
-            self.toggle_source();
-            return true;
-        }
-        if alt && keyval == Key::Down {
-            self.toggle_current_multi_select();
-            self.move_selection(1);
-            return true;
-        }
-        if alt && keyval == Key::Up {
-            self.toggle_current_multi_select();
-            self.move_selection(-1);
-            return true;
-        }
-        if keyval == Key::Down {
-            self.move_selection(1);
-            return true;
-        }
-        if keyval == Key::Up {
-            self.move_selection(-1);
-            return true;
-        }
-        if matches!(keyval, Key::Return | Key::KP_Enter) {
-            self.action_copy(!alt);
-            return true;
-        }
-        if alt && matches!(keyval, Key::a | Key::A) {
-            self.select_all();
-            return true;
-        }
-        if alt && matches!(keyval, Key::x | Key::X) {
-            self.deselect_all();
-            return true;
-        }
-        if alt && matches!(keyval, Key::p | Key::P) {
-            self.action_pin();
-            return true;
-        }
-        if alt && matches!(keyval, Key::e | Key::E) {
-            self.action_edit();
-            return true;
-        }
-        if (alt || ctrl) && matches!(keyval, Key::s | Key::S) {
-            self.action_save(false);
-            return true;
-        }
-        if alt && shift && matches!(keyval, Key::d | Key::D) {
-            self.prompt_wipe();
-            return true;
-        }
-        if alt && matches!(keyval, Key::d | Key::D) {
-            self.action_delete();
-            return true;
-        }
-        if (alt && keyval == Key::question) || (!entry_focused && keyval == Key::question) {
-            self.help_visible.set(!self.help_visible.get());
-            self.sync_status_bar();
-            return true;
-        }
-
-        // 4. Single-key vim-style shortcuts when NOT typing in search (especially Image mode)
-        if !entry_focused && !ctrl && !alt {
-            match keyval {
-                Key::j => {
-                    self.move_selection(1);
-                    return true;
-                }
-                Key::k => {
-                    self.move_selection(-1);
-                    return true;
-                }
-                Key::space => {
-                    self.toggle_current_multi_select();
-                    self.move_selection(1);
-                    return true;
-                }
-                Key::e => {
-                    self.action_edit();
-                    return true;
-                }
-                Key::p => {
-                    self.action_pin();
-                    return true;
-                }
-                Key::s => {
-                    self.action_save(false);
-                    return true;
-                }
-                Key::d => {
-                    self.action_delete();
-                    return true;
-                }
-                Key::D => {
-                    self.prompt_wipe();
-                    return true;
-                }
-                Key::t => {
-                    self.action_ocr();
-                    return true;
-                }
-                Key::o => {
-                    self.action_view();
-                    return true;
-                }
-                Key::q => {
-                    (self.on_close)();
-                    return true;
-                }
-                _ => {}
-            }
-        }
-
-        if keyval == Key::Escape {
-            if !self.search_entry.text().is_empty() && self.kind.get() == ClipKind::Text {
-                self.search_entry.set_text("");
-            } else {
-                (self.on_close)();
-            }
-            return true;
-        }
-
-        false
-    }
-
     pub fn set_open(&self, open: bool, kind: Option<ClipKind>) {
+        let kind_changed = kind.is_some_and(|k| self.kind.get() != k);
+        if let Some(k) = kind {
+            self.kind.set(k);
+        }
+        let was_open = self.is_open.replace(open);
         if open {
-            let target_kind = kind.unwrap_or(self.kind.get());
-            let changed_kind = self.kind.get() != target_kind;
-            let was_open = self.is_open.replace(true);
-            self.kind.set(target_kind);
-            if !was_open || changed_kind {
-                self.is_editing.set(false);
-                *self.editing_item.borrow_mut() = None;
-                self.set_wipe_armed(false);
-                self.selected_ids.borrow_mut().clear();
-                self.preview_pic.set_paintable(Option::<&Texture>::None);
-                *self.preview_texture.borrow_mut() = None;
-                self.preview_empty.set_text("Select an item");
-                self.sync_chrome();
-                self.reload();
-                if target_kind == ClipKind::Text {
-                    self.search_entry.grab_focus();
-                } else {
-                    self.list_box.grab_focus();
-                }
+            self.arm_wipe(false);
+            self.close_quicklook();
+            self.cancel_edit();
+            self.sync_chrome();
+            if !was_open || kind_changed || self.all_items.borrow().is_empty() {
+                self.search_entry.set_text("");
+                self.selected_order.borrow_mut().clear();
+                self.all_items.borrow_mut().clear();
+                self.visible_items.borrow_mut().clear();
+                self.rebuild_grid();
+                self.refresh_from_disk();
+            }
+            if self.kind.get() == ClipKind::Text {
+                let ent = self.search_entry.clone();
+                glib::idle_add_local_once(move || {
+                    ent.grab_focus();
+                });
             }
         } else {
-            self.is_open.set(false);
             self.release_ephemeral_ui();
         }
     }
@@ -654,513 +585,177 @@ impl ClipboardPanel {
             ClipSource::History => ClipSource::Pinned,
             ClipSource::Pinned => ClipSource::History,
         };
-        self.switch_view(self.kind.get(), next);
+        self.set_source(next);
     }
 
     pub fn release_ephemeral_ui(&self) {
+        self.ql_gen.set(self.ql_gen.get().wrapping_add(1));
         self.list_gen.set(self.list_gen.get().wrapping_add(1));
-        self.preview_gen.set(self.preview_gen.get().wrapping_add(1));
-        self.is_editing.set(false);
-        *self.editing_item.borrow_mut() = None;
-        self.set_wipe_armed(false);
-        self.all_items.borrow_mut().clear();
-        self.visible_items.borrow_mut().clear();
-        self.selected_ids.borrow_mut().clear();
-        *self.focused_item.borrow_mut() = None;
-        while let Some(child) = self.list_box.first_child() {
-            self.list_box.remove(&child);
+        while let Some(c) = self.grid.first_child() {
+            self.grid.remove(&c);
         }
-        self.preview_pic.set_paintable(Option::<&Texture>::None);
-        *self.preview_texture.borrow_mut() = None;
-        self.preview_text.set_text("");
-        self.editor_view.buffer().set_text("");
-        self.preview_empty.set_text("Select an item");
-        self.preview_stack.set_visible_child_name("empty");
-        self.main_stack.set_visible_child_name("browse");
-        if !self.search_entry.text().is_empty() {
-            self.search_entry.set_text("");
-        }
-        self.count_label.set_label("0");
+        self.card_buttons.borrow_mut().clear();
+        self.card_badges.borrow_mut().clear();
+        self.img_slots.borrow_mut().clear();
+        self.thumb_queue.borrow_mut().clear();
+        self.ql_picture.set_paintable(None::<&Texture>);
     }
 
-    fn switch_view(&self, kind: ClipKind, source: ClipSource) {
-        self.kind.set(kind);
-        self.source.set(source);
-        self.is_editing.set(false);
-        *self.editing_item.borrow_mut() = None;
-        self.set_wipe_armed(false);
-        self.selected_ids.borrow_mut().clear();
-        self.preview_pic.set_paintable(Option::<&Texture>::None);
-        *self.preview_texture.borrow_mut() = None;
-        self.preview_empty.set_text("Select an item");
-        self.preview_stack.set_visible_child_name("empty");
-        self.sync_chrome();
-        self.reload();
-        if kind == ClipKind::Text {
-            self.search_entry.grab_focus();
-        } else {
-            self.list_box.grab_focus();
-        }
-    }
+    pub fn handle_key(&self, keyval: Key, mask: ModifierType, _entry_focused: bool) -> bool {
+        let ctrl = mask.contains(ModifierType::CONTROL_MASK);
+        let alt = mask.contains(ModifierType::ALT_MASK);
 
-    fn sync_chrome(&self) {
-        self.suppress_toggles.set(true);
-        let kind = self.kind.get();
-        let src = self.source.get();
-        self.btn_text.set_active(kind == ClipKind::Text);
-        self.btn_image.set_active(kind == ClipKind::Image);
-        self.btn_history.set_active(src == ClipSource::History);
-        self.btn_pinned.set_active(src == ClipSource::Pinned);
-        self.suppress_toggles.set(false);
-
-        self.search_entry.set_visible(kind == ClipKind::Text);
-        self.sync_status_bar();
-    }
-
-    fn sync_status_bar(&self) {
-        let sel_count = self.selected_ids.borrow().len();
-        let total = self.visible_items.borrow().len();
-        let pos = self
-            .list_box
-            .selected_row()
-            .map(|r| (r.index() + 1).max(1) as usize)
-            .unwrap_or(0);
-        if total == 0 {
-            self.count_label.set_label("0");
-        } else if sel_count > 0 {
-            self.count_label
-                .set_label(&format!("{pos}/{total} ({sel_count})"));
-        } else {
-            self.count_label.set_label(&format!("{pos}/{total}"));
+        if self.is_editing.get() {
+            if keyval == Key::Escape {
+                self.cancel_edit();
+                return true;
+            }
+            if ctrl && matches!(keyval, Key::s | Key::S) {
+                self.save_edit();
+                return true;
+            }
+            return false;
         }
 
-        let is_img = self.kind.get() == ClipKind::Image;
-        let is_hist = self.source.get() == ClipSource::History;
+        if self.is_quicklook.get() {
+            match keyval {
+                Key::space | Key::Escape => {
+                    self.close_quicklook();
+                    return true;
+                }
+                Key::Left => {
+                    self.move_focus(-1);
+                    self.load_quicklook_current();
+                    return true;
+                }
+                Key::Right => {
+                    self.move_focus(1);
+                    self.load_quicklook_current();
+                    return true;
+                }
+                Key::Return | Key::KP_Enter => {
+                    self.action_copy(true);
+                    return true;
+                }
+                _ => return true,
+            }
+        }
 
-        let text = if self.help_visible.get() {
-            if is_img {
-                if is_hist {
-                    "↵ copy · Alt+↵ silent · j/k move · Space mark · e edit · t ocr · o view · p pin · s save · d del · D wipe · Tab pinned · ? hide"
+        if self.wipe_armed.get() {
+            if keyval == Key::Escape {
+                self.arm_wipe(false);
+                return true;
+            }
+            if matches!(keyval, Key::Return | Key::KP_Enter) {
+                self.execute_wipe();
+                return true;
+            }
+        }
+
+        match keyval {
+            Key::Tab | Key::ISO_Left_Tab => {
+                self.toggle_source();
+                true
+            }
+            Key::Escape => {
+                if !self.selected_order.borrow().is_empty() {
+                    self.selected_order.borrow_mut().clear();
+                    self.sync_badges_and_dock();
                 } else {
-                    "↵ copy · Alt+↵ silent · j/k move · Space mark · e edit · t ocr · o view · s save · d trash · Tab history · ? hide"
+                    (self.on_close)();
                 }
-            } else if is_hist {
-                "↵ copy · Alt+↵ silent · Alt+E edit · Alt+P pin · Alt+S note · Alt+D del · Alt+Shift+D wipe · Alt+↑/↓ mark · Tab pinned · ? hide"
-            } else {
-                "↵ copy · Alt+↵ silent · Alt+E edit · Alt+S note · Alt+D trash · Alt+↑/↓ mark · Tab history · ? hide"
+                true
             }
-        } else if is_img {
-            "↵ copy  ·  j/k move  ·  e edit  ·  t ocr  ·  o view  ·  p pin  ·  ? keys"
-        } else {
-            "↵ copy  ·  Tab pinned  ·  Alt+E edit  ·  Alt+P pin  ·  Alt+D del  ·  ? keys"
-        };
-        self.status_bar.set_visible(self.help_visible.get());
-        self.status_bar.set_label(text);
-    }
-
-    fn set_wipe_armed(&self, armed: bool) {
-        self.wipe_armed.set(armed);
-        self.confirm_bar.set_visible(armed);
-        if armed {
-            let what = match self.kind.get() {
-                ClipKind::Text => "text",
-                ClipKind::Image => "image",
-            };
-            self.confirm_label.set_label(&format!(
-                "Wipe all unpinned {what} history?   [y] Wipe   [n / Esc] Cancel"
-            ));
-        }
-    }
-
-    fn prompt_wipe(&self) {
-        if self.source.get() != ClipSource::History {
-            (self.on_toast)("Switch to History to wipe", false);
-            return;
-        }
-        self.set_wipe_armed(true);
-    }
-
-    fn execute_wipe(&self) {
-        self.set_wipe_armed(false);
-        let paths = self.paths.clone();
-        let kind = self.kind.get();
-        let p_done = self.clone();
-        spawn_bg(
-            move || clipboard_backend::wipe_history(&paths, kind).map(|_| "History wiped".to_string()),
-            move |res| match res {
-                Ok(msg) => {
-                    (p_done.on_toast)(&msg, false);
-                    p_done.reload();
+            Key::Up => {
+                if alt {
+                    self.toggle_select_current();
                 }
-                Err(err) => (p_done.on_toast)(&err, true),
-            },
-        );
-    }
-
-    fn reload(&self) {
-        let gen = self.list_gen.get().wrapping_add(1);
-        self.list_gen.set(gen);
-        let paths = self.paths.clone();
-        let kind = self.kind.get();
-        let src = self.source.get();
-        let p = self.clone();
-        let (tx, rx) = async_channel::bounded::<Vec<ClipItem>>(1);
-        std::thread::spawn(move || {
-            let _ = tx.send_blocking(clipboard_backend::list_items(&paths, kind, src));
-        });
-        glib::spawn_future_local(async move {
-            if let Ok(items) = rx.recv().await {
-                if p.list_gen.get() != gen || !p.is_open.get() {
-                    return;
+                self.move_focus(-(GRID_COLS as isize));
+                true
+            }
+            Key::Down => {
+                if alt {
+                    self.toggle_select_current();
                 }
-                *p.all_items.borrow_mut() = items;
-                p.apply_filter();
+                self.move_focus(GRID_COLS as isize);
+                true
             }
-        });
-    }
-
-    fn apply_filter(&self) {
-        let query = if self.kind.get() == ClipKind::Text {
-            self.search_entry.text().trim().to_string()
-        } else {
-            String::new()
-        };
-
-        let all = self.all_items.borrow();
-        let filtered: Vec<ClipItem> = if query.is_empty() {
-            all.iter().take(MAX_VISIBLE_ROWS).cloned().collect()
-        } else {
-            let matcher = SkimMatcherV2::default();
-            let mut scored: Vec<(i64, ClipItem)> = all
-                .iter()
-                .filter_map(|item| {
-                    matcher
-                        .fuzzy_match(&item.title, &query)
-                        .map(|score| (score, item.clone()))
-                })
-                .collect();
-            scored.sort_by(|a, b| b.0.cmp(&a.0));
-            scored
-                .into_iter()
-                .take(MAX_VISIBLE_ROWS)
-                .map(|(_, item)| item)
-                .collect()
-        };
-        drop(all);
-
-        *self.visible_items.borrow_mut() = filtered.clone();
-
-        while let Some(child) = self.list_box.first_child() {
-            self.list_box.remove(&child);
-        }
-
-        for item in &filtered {
-            self.list_box.append(&self.build_row(item));
-        }
-
-        if let Some(first_row) = self.list_box.row_at_index(0) {
-            self.list_box.select_row(Some(&first_row));
-            self.scroll_to_row(0);
-        } else {
-            *self.focused_item.borrow_mut() = None;
-            self.load_preview(None);
-        }
-        self.sync_status_bar();
-    }
-
-    fn build_row(&self, item: &ClipItem) -> ListBoxRow {
-        let row = ListBoxRow::new();
-        row.add_css_class("clip-row");
-        row.set_focusable(false);
-        row.set_can_focus(false);
-        let fixed_h = if item.meta.is_empty() { 30 } else { 42 };
-        row.set_size_request(-1, fixed_h);
-        if self.selected_ids.borrow().contains(&item.id) {
-            row.add_css_class("clip-marked");
-        }
-
-        let text_col = GtkBox::new(Orientation::Vertical, 1);
-        text_col.set_margin_start(10);
-        text_col.set_margin_end(8);
-        text_col.set_valign(Align::Center);
-        text_col.set_hexpand(true);
-
-        let title = Label::new(Some(&item.title));
-        title.add_css_class("clip-row-title");
-        title.set_halign(Align::Start);
-        title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        title.set_max_width_chars(24);
-        text_col.append(&title);
-
-        if !item.meta.is_empty() {
-            let meta = Label::new(Some(&item.meta));
-            meta.add_css_class("clip-row-meta");
-            meta.set_halign(Align::Start);
-            text_col.append(&meta);
-        }
-
-        row.set_child(Some(&text_col));
-        row
-    }
-
-    fn move_selection(&self, delta: i32) {
-        let count = self.visible_items.borrow().len() as i32;
-        if count == 0 {
-            return;
-        }
-        let cur = self.list_box.selected_row().map(|r| r.index()).unwrap_or(0);
-        let next = (cur + delta).clamp(0, count - 1);
-        if next == cur {
-            return;
-        }
-        if let Some(row) = self.list_box.row_at_index(next) {
-            self.list_box.select_row(Some(&row));
-            self.sync_status_bar();
-            self.scroll_to_row(next);
-        }
-    }
-
-    fn scroll_to_row(&self, idx: i32) {
-        let tok = self.scroll_gen.get().wrapping_add(1);
-        self.scroll_gen.set(tok);
-        let gen_ref = self.scroll_gen.clone();
-        let list = self.list_box.clone();
-        let scroll = self.list_scroll.clone();
-        glib::idle_add_local_once(move || {
-            if gen_ref.get() != tok {
-                return;
+            Key::Left => {
+                if alt {
+                    self.toggle_select_current();
+                }
+                self.move_focus(-1);
+                true
             }
-            let Some(row) = list.row_at_index(idx) else {
-                return;
-            };
-            let vadj = scroll.vadjustment();
-            let page = vadj.page_size();
-            if page <= 1.0 {
-                return;
+            Key::Right => {
+                if alt {
+                    self.toggle_select_current();
+                }
+                self.move_focus(1);
+                true
             }
-            let Some(bounds) = row.compute_bounds(&list) else {
-                return;
-            };
-            let row_top = bounds.y() as f64;
-            let row_h = (bounds.height() as f64).max(1.0);
-            let row_bot = row_top + row_h;
-            let margin = (row_h * 3.0).min((page - row_h).max(0.0) / 2.0);
-            let view_top = vadj.value();
-            let view_bot = view_top + page;
-            let max_val = (vadj.upper() - page).max(0.0);
-
-            if row_top - margin < view_top {
-                vadj.set_value((row_top - margin).clamp(0.0, max_val).round());
-            } else if row_bot + margin > view_bot {
-                vadj.set_value((row_bot + margin - page).clamp(0.0, max_val).round());
+            Key::space if ctrl => {
+                self.toggle_select_current();
+                true
             }
-        });
-    }
-
-    fn toggle_current_multi_select(&self) {
-        let Some(row) = self.list_box.selected_row() else {
-            return;
-        };
-        let idx = row.index() as usize;
-        let Some(item) = self.visible_items.borrow().get(idx).cloned() else {
-            return;
-        };
-        let mut sel = self.selected_ids.borrow_mut();
-        if sel.contains(&item.id) {
-            sel.remove(&item.id);
-            row.remove_css_class("clip-marked");
-        } else {
-            sel.insert(item.id);
-            row.add_css_class("clip-marked");
+            Key::space if self.kind.get() == ClipKind::Image && !self.search_entry.has_focus() => {
+                self.open_quicklook();
+                true
+            }
+            Key::Return | Key::KP_Enter => {
+                self.action_copy(true);
+                true
+            }
+            Key::Delete => {
+                self.action_delete();
+                true
+            }
+            Key::e | Key::E if alt => {
+                self.action_edit();
+                true
+            }
+            Key::p | Key::P if alt => {
+                self.action_pin();
+                true
+            }
+            Key::s | Key::S if alt || ctrl => {
+                self.action_save(false);
+                true
+            }
+            Key::o | Key::O if alt => {
+                self.action_ocr();
+                true
+            }
+            Key::m | Key::M if alt => {
+                self.action_save(true);
+                true
+            }
+            Key::w | Key::W if alt => {
+                self.arm_wipe(!self.wipe_armed.get());
+                true
+            }
+            _ => false,
         }
-        drop(sel);
-        self.sync_status_bar();
-    }
-
-    fn select_all(&self) {
-        let mut sel = self.selected_ids.borrow_mut();
-        let items = self.visible_items.borrow();
-        for (i, item) in items.iter().enumerate() {
-            sel.insert(item.id.clone());
-            if let Some(row) = self.list_box.row_at_index(i as i32) {
-                row.add_css_class("clip-marked");
-            }
-        }
-        drop(sel);
-        self.sync_status_bar();
-    }
-
-    fn deselect_all(&self) {
-        self.selected_ids.borrow_mut().clear();
-        let count = self.visible_items.borrow().len();
-        for i in 0..count {
-            if let Some(row) = self.list_box.row_at_index(i as i32) {
-                row.remove_css_class("clip-marked");
-            }
-        }
-        self.sync_status_bar();
-    }
-
-    fn load_preview(&self, item: Option<ClipItem>) {
-        let gen = self.preview_gen.get().wrapping_add(1);
-        self.preview_gen.set(gen);
-
-        let Some(item) = item else {
-            self.preview_pic.set_paintable(Option::<&Texture>::None);
-            *self.preview_texture.borrow_mut() = None;
-            self.preview_text.set_text("");
-            self.preview_stack.set_visible_child_name("empty");
-            return;
-        };
-
-        let paths = self.paths.clone();
-        let p = self.clone();
-        match item.kind {
-            ClipKind::Text => {
-                let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
-                std::thread::spawn(move || {
-                    let _ = tx.send_blocking(clipboard_backend::decode_text(&paths, &item));
-                });
-                glib::spawn_future_local(async move {
-                    if let Ok(res) = rx.recv().await {
-                        if p.preview_gen.get() != gen || !p.is_open.get() || p.is_editing.get() {
-                            return;
-                        }
-                        match res {
-                            Ok(text) => {
-                                p.preview_text.set_text(&text);
-                                p.preview_stack.set_visible_child_name("text");
-                            }
-                            Err(err) => {
-                                p.preview_empty.set_text(&err);
-                                p.preview_stack.set_visible_child_name("empty");
-                            }
-                        }
-                    }
-                });
-            }
-            ClipKind::Image => {
-                let (tx, rx) = async_channel::bounded::<Result<Vec<u8>, String>>(1);
-                std::thread::spawn(move || {
-                    let _ = tx.send_blocking(clipboard_backend::decode_bytes(&paths, &item));
-                });
-                glib::spawn_future_local(async move {
-                    if let Ok(res) = rx.recv().await {
-                        if p.preview_gen.get() != gen || !p.is_open.get() {
-                            return;
-                        }
-                        match res.and_then(|bytes| decode_texture_scaled(&bytes)) {
-                            Ok(tex) => {
-                                p.preview_pic.set_paintable(Some(&tex));
-                                *p.preview_texture.borrow_mut() = Some(tex);
-                                p.preview_stack.set_visible_child_name("image");
-                            }
-                            Err(err) => {
-                                p.preview_pic.set_paintable(Option::<&Texture>::None);
-                                *p.preview_texture.borrow_mut() = None;
-                                p.preview_empty.set_text(&err);
-                                p.preview_stack.set_visible_child_name("empty");
-                            }
-                        }
-                    }
-                });
-            }
-        }
-    }
-
-    fn target_items(&self) -> Vec<ClipItem> {
-        let sel = self.selected_ids.borrow();
-        if !sel.is_empty() {
-            let list: Vec<ClipItem> = self
-                .visible_items
-                .borrow()
-                .iter()
-                .filter(|item| sel.contains(&item.id))
-                .cloned()
-                .collect();
-            if !list.is_empty() {
-                return list;
-            }
-        }
-        self.focused_item.borrow().iter().cloned().collect()
     }
 
     pub fn action_copy(&self, close_after: bool) {
-        let items = self.target_items();
-        if items.is_empty() {
+        let targets = self.action_targets();
+        if targets.is_empty() {
             return;
         }
         let paths = self.paths.clone();
-        let p = self.clone();
-        spawn_bg(
-            move || clipboard_backend::copy_items(&paths, &items).map(|_| "Copied".to_string()),
+        let toast = self.on_toast.clone();
+        let close_cb = self.on_close.clone();
+        spawn_io(
+            move || clipboard_backend::copy_items(&paths, &targets),
             move |res| match res {
-                Ok(msg) => {
-                    (p.on_toast)(&msg, false);
+                Ok(()) => {
+                    toast("Copied", false);
                     if close_after {
-                        (p.on_close)();
+                        close_cb();
                     }
                 }
-                Err(err) => (p.on_toast)(&err, true),
-            },
-        );
-    }
-
-    fn action_pin(&self) {
-        if self.source.get() != ClipSource::History {
-            return;
-        }
-        let items = self.target_items();
-        if items.is_empty() {
-            return;
-        }
-        let paths = self.paths.clone();
-        let p = self.clone();
-        spawn_bg(
-            move || {
-                let (saved, dupes) = clipboard_backend::pin_items(&paths, &items)?;
-                Ok(if saved > 0 {
-                    format!("Pinned {saved} item(s)")
-                } else if dupes > 0 {
-                    "Already pinned".to_string()
-                } else {
-                    "Nothing pinned".to_string()
-                })
-            },
-            move |res| match res {
-                Ok(msg) => {
-                    p.deselect_all();
-                    (p.on_toast)(&msg, false);
-                }
-                Err(err) => (p.on_toast)(&err, true),
-            },
-        );
-    }
-
-    fn action_delete(&self) {
-        let items = self.target_items();
-        if items.is_empty() {
-            return;
-        }
-        let is_pinned = self.source.get() == ClipSource::Pinned;
-        let paths = self.paths.clone();
-        let p = self.clone();
-        spawn_bg(
-            move || {
-                let n = clipboard_backend::delete_items(&paths, &items)?;
-                Ok(if is_pinned {
-                    format!("Moved {n} item(s) to Trash")
-                } else {
-                    format!("Deleted {n} item(s)")
-                })
-            },
-            move |res| match res {
-                Ok(msg) => {
-                    p.selected_ids.borrow_mut().clear();
-                    (p.on_toast)(&msg, false);
-                    p.reload();
-                }
-                Err(err) => (p.on_toast)(&err, true),
+                Err(err) => toast(&err, true),
             },
         );
     }
@@ -1169,187 +764,842 @@ impl ClipboardPanel {
         self.action_save(false);
     }
 
-    fn action_save(&self, combined: bool) {
-        let items = self.target_items();
-        if items.is_empty() {
+    fn set_source(&self, src: ClipSource) {
+        if self.source.replace(src) == src {
             return;
         }
+        self.arm_wipe(false);
+        self.selected_order.borrow_mut().clear();
+        self.sync_chrome();
+        self.refresh_from_disk();
+    }
+
+    fn sync_chrome(&self) {
+        let is_img = self.kind.get() == ClipKind::Image;
+        self.title_label
+            .set_label(if is_img { "Images" } else { "Text" });
+        self.search_entry.set_visible(!is_img);
+        self.search_entry
+            .set_placeholder_text(Some(if is_img { "Search images" } else { "Search text" }));
+        self.dock_ql_btn.set_visible(is_img);
+        self.dock_ocr_btn.set_visible(is_img);
+        self.suppress_toggles.set(true);
+        self.btn_history
+            .set_active(self.source.get() == ClipSource::History);
+        self.btn_pinned
+            .set_active(self.source.get() == ClipSource::Pinned);
+        self.suppress_toggles.set(false);
+    }
+
+    fn refresh_from_disk(&self) {
+        let token = self.list_gen.get().wrapping_add(1);
+        self.list_gen.set(token);
         let paths = self.paths.clone();
-        let p = self.clone();
         let kind = self.kind.get();
-        let use_combined = combined || (kind == ClipKind::Text && items.len() > 1);
-        spawn_bg(
-            move || match kind {
-                ClipKind::Text => clipboard_backend::save_notes(&paths, &items, use_combined),
-                ClipKind::Image => clipboard_backend::save_image_to_screenshots(&paths, &items[0]),
-            },
-            move |res| match res {
-                Ok(msg) => (p.on_toast)(&msg, false),
-                Err(err) => (p.on_toast)(&err, true),
+        let src = self.source.get();
+        let p = self.clone();
+        spawn_io(
+            move || clipboard_backend::list_items(&paths, kind, src),
+            move |items| {
+                if p.list_gen.get() != token {
+                    return;
+                }
+                *p.all_items.borrow_mut() = items;
+                p.apply_filter();
             },
         );
     }
 
-    fn action_ocr(&self) {
-        let Some(item) = self.focused_item.borrow().clone() else {
-            return;
+    fn apply_filter(&self) {
+        let query = self.search_entry.text().to_string();
+        let q = query.trim();
+        let all = self.all_items.borrow();
+        let filtered: Vec<ClipItem> = if q.is_empty() {
+            all.iter().take(MAX_VISIBLE_CARDS).cloned().collect()
+        } else {
+            let matcher = SkimMatcherV2::default();
+            let mut scored: Vec<(i64, ClipItem)> = all
+                .iter()
+                .filter_map(|item| {
+                    let best = matcher
+                        .fuzzy_match(&item.title, q)
+                        .or_else(|| matcher.fuzzy_match(&item.meta, q));
+                    best.map(|s| (s, item.clone()))
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.cmp(&a.0));
+            scored
+                .into_iter()
+                .take(MAX_VISIBLE_CARDS)
+                .map(|(_, it)| it)
+                .collect()
         };
-        if item.kind != ClipKind::Image {
+        drop(all);
+
+        *self.visible_items.borrow_mut() = filtered;
+        self.focus_idx.set(0);
+        self.rebuild_grid();
+    }
+
+    fn rebuild_grid(&self) {
+        while let Some(c) = self.grid.first_child() {
+            self.grid.remove(&c);
+        }
+        self.card_buttons.borrow_mut().clear();
+        self.card_badges.borrow_mut().clear();
+        self.img_slots.borrow_mut().clear();
+        self.thumb_queue.borrow_mut().clear();
+
+        let items = self.visible_items.borrow().clone();
+        let is_empty = items.is_empty();
+        self.empty_box.set_visible(is_empty);
+        self.scroll.set_visible(!is_empty);
+        if is_empty {
+            self.empty_title.set_label(if self.source.get() == ClipSource::Pinned {
+                "No pinned clips"
+            } else {
+                "Nothing copied yet"
+            });
+            self.empty_sub
+                .set_label(if self.source.get() == ClipSource::Pinned {
+                    "Press Alt+P to pin a clip"
+                } else {
+                    "Copied items appear here"
+                });
+            self.sync_badges_and_dock();
             return;
         }
-        (self.on_toast)("Running OCR…", false);
+
+        let token = self.list_gen.get();
+        for (i, item) in items.iter().enumerate() {
+            let (card, badge) = self.build_card(i, item, token);
+            if i == self.focus_idx.get() {
+                card.add_css_class("focused");
+            }
+            let col = (i % GRID_COLS) as i32;
+            let row = (i / GRID_COLS) as i32;
+            self.grid.attach(&card, col, row, 1, 1);
+            self.card_buttons.borrow_mut().push(card);
+            self.card_badges.borrow_mut().push(badge);
+        }
+        self.scroll.vadjustment().set_value(0.0);
+        self.sync_badges_and_dock();
+        self.queue_visible_thumbnails();
+    }
+
+    fn queue_visible_thumbnails(&self) {
+        if !self.is_open.get() || self.kind.get() != ClipKind::Image {
+            return;
+        }
+        let adj = self.scroll.vadjustment();
+        let row_h = 174.0_f64; // 164px card + 10px spacing
+        let top = adj.value();
+        let page = adj.page_size().max(350.0);
+        let first_row = (top / row_h).floor().max(0.0) as usize;
+        let last_row = ((top + page) / row_h).ceil().max(1.0) as usize;
+        let start = first_row.saturating_mul(GRID_COLS);
+        let end = (last_row + 1).saturating_mul(GRID_COLS);
+        let token = self.list_gen.get();
+
+        let mut slots = self.img_slots.borrow_mut();
+        let mut queue = self.thumb_queue.borrow_mut();
+        for idx in start..end.min(slots.len()) {
+            if !slots[idx].2 {
+                slots[idx].2 = true;
+                queue.push_back((idx, token));
+            }
+        }
+        drop(queue);
+        drop(slots);
+        self.pump_thumbnails();
+    }
+
+    fn pump_thumbnails(&self) {
+        while self.thumb_in_flight.get() < MAX_CONCURRENT_THUMBS {
+            let next = self.thumb_queue.borrow_mut().pop_front();
+            let Some((slot_idx, token)) = next else {
+                break;
+            };
+            if token != self.list_gen.get() || !self.is_open.get() {
+                continue;
+            }
+            let (pic, item) = {
+                let slots = self.img_slots.borrow();
+                let Some((pic, item, _)) = slots.get(slot_idx) else {
+                    continue;
+                };
+                (pic.clone(), item.clone())
+            };
+            self.thumb_in_flight.set(self.thumb_in_flight.get() + 1);
+            let paths = self.paths.clone();
+            let p_r = self.clone();
+            spawn_io(
+                move || {
+                    let bytes = clipboard_backend::decode_bytes(&paths, &item).ok()?;
+                    decode_pixbuf_send(&bytes, Some((240, 150)))
+                },
+                move |maybe_img| {
+                    p_r.thumb_in_flight
+                        .set(p_r.thumb_in_flight.get().saturating_sub(1));
+                    if p_r.list_gen.get() == token && p_r.is_open.get() {
+                        if let Some(img) = maybe_img {
+                            let pb = img.into_pixbuf();
+                            let tex = Texture::for_pixbuf(&pb);
+                            pic.set_paintable(Some(&tex));
+                        }
+                    }
+                    p_r.pump_thumbnails();
+                },
+            );
+        }
+    }
+
+    fn build_card(&self, idx: usize, item: &ClipItem, _token: u64) -> (Button, Label) {
+        let card = Button::new();
+        card.add_css_class("iv2-clip-card");
+        card.set_can_focus(false);
+        card.set_size_request(-1, if item.kind == ClipKind::Image { 164 } else { 138 });
+
+        let overlay = Overlay::new();
+        let body = GtkBox::new(Orientation::Vertical, 6);
+        body.set_hexpand(true);
+        body.set_vexpand(true);
+
+        let meta_left: String;
+        let meta_right: String;
+
+        if item.kind == ClipKind::Image {
+            card.add_css_class("img");
+            let pic_frame = GtkBox::new(Orientation::Vertical, 0);
+            pic_frame.add_css_class("iv2-clip-thumb");
+            pic_frame.set_overflow(Overflow::Hidden);
+            pic_frame.set_size_request(-1, 124);
+            pic_frame.set_vexpand(true);
+            let pic = Picture::new();
+            pic.set_content_fit(ContentFit::Cover);
+            pic.set_can_shrink(true);
+            pic.set_size_request(-1, 124);
+            pic_frame.append(&pic);
+            body.append(&pic_frame);
+
+            // Register slot for bounded lazy viewport thumbnail loading.
+            self.img_slots
+                .borrow_mut()
+                .push((pic, item.clone(), false));
+
+            meta_left = item.title.replace("PNG  ", "").replace("JPG  ", "").replace("WEBP  ", "");
+            meta_right = item.meta.clone();
+        } else {
+            let kind = classify_text_clip(&item.title);
+            let chars = item.title.chars().count();
+            meta_right = if chars == 1 {
+                "1 char".to_string()
+            } else {
+                format!("{chars} chars")
+            };
+            match kind {
+                TextClipType::Command => {
+                    meta_left = "Command".to_string();
+                    let row = GtkBox::new(Orientation::Horizontal, 6);
+                    row.set_hexpand(true);
+                    let prompt = Label::new(Some("$"));
+                    prompt.add_css_class("iv2-clip-cmd-prompt");
+                    prompt.set_valign(Align::Start);
+                    let txt = Label::new(Some(item.title.trim_start_matches("$ ")));
+                    txt.add_css_class("iv2-clip-cmd-text");
+                    txt.set_halign(Align::Start);
+                    txt.set_valign(Align::Start);
+                    txt.set_hexpand(true);
+                    txt.set_wrap(true);
+                    txt.set_wrap_mode(gtk4::pango::WrapMode::Word);
+                    txt.set_max_width_chars(24);
+                    txt.set_lines(3);
+                    txt.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                    row.append(&prompt);
+                    row.append(&txt);
+                    row.set_vexpand(true);
+                    body.append(&row);
+                }
+                TextClipType::Link => {
+                    meta_left = "Link".to_string();
+                    let (host, path) = split_link(&item.title);
+                    let hbox = GtkBox::new(Orientation::Horizontal, 10);
+                    hbox.set_valign(Align::Center);
+                    hbox.set_vexpand(true);
+                    let ico = Label::new(Some("󰌷"));
+                    ico.add_css_class("iv2-clip-fav");
+                    ico.set_size_request(36, 36);
+                    let col = GtkBox::new(Orientation::Vertical, 1);
+                    col.set_hexpand(true);
+                    let hl = Label::new(Some(&host));
+                    hl.add_css_class("iv2-tile-title");
+                    hl.set_halign(Align::Start);
+                    hl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                    col.append(&hl);
+                    if !path.is_empty() {
+                        let pl = Label::new(Some(&path));
+                        pl.add_css_class("iv2-meta");
+                        pl.set_halign(Align::Start);
+                        pl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                        col.append(&pl);
+                    }
+                    hbox.append(&ico);
+                    hbox.append(&col);
+                    body.append(&hbox);
+                }
+                TextClipType::File => {
+                    meta_left = "File".to_string();
+                    let (name, dir) = split_file_path(&item.title);
+                    let hbox = GtkBox::new(Orientation::Horizontal, 10);
+                    hbox.set_valign(Align::Center);
+                    hbox.set_vexpand(true);
+                    let ico = Label::new(Some("󰈔"));
+                    ico.add_css_class("iv2-clip-fav-file");
+                    ico.set_size_request(36, 36);
+                    let col = GtkBox::new(Orientation::Vertical, 1);
+                    col.set_hexpand(true);
+                    let nl = Label::new(Some(&name));
+                    nl.add_css_class("iv2-tile-title");
+                    nl.set_halign(Align::Start);
+                    nl.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+                    col.append(&nl);
+                    if !dir.is_empty() {
+                        let dl = Label::new(Some(&dir));
+                        dl.add_css_class("iv2-meta");
+                        dl.set_halign(Align::Start);
+                        dl.set_ellipsize(gtk4::pango::EllipsizeMode::Start);
+                        col.append(&dl);
+                    }
+                    hbox.append(&ico);
+                    hbox.append(&col);
+                    body.append(&hbox);
+                }
+                TextClipType::Colour => {
+                    meta_left = "Colour".to_string();
+                    let (r, g, b) = parse_hex_color(&item.title).unwrap_or((0.37, 0.86, 0.72));
+                    let sw = DrawingArea::new();
+                    sw.set_content_height(66);
+                    sw.set_vexpand(true);
+                    sw.set_hexpand(true);
+                    let hex_lbl = item.title.trim().to_ascii_uppercase();
+                    sw.set_draw_func(move |_, cr, w, h| {
+                        draw_round_rect(cr, 0.0, 0.0, w as f64, h as f64, 14.0);
+                        cr.set_source_rgb(r, g, b);
+                        let _ = cr.fill();
+                        let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                        if lum > 0.52 {
+                            cr.set_source_rgb(0.05, 0.12, 0.10);
+                        } else {
+                            cr.set_source_rgb(0.95, 0.97, 0.96);
+                        }
+                        cr.select_font_face(
+                            "JetBrainsMono Nerd Font Propo",
+                            gtk4::cairo::FontSlant::Normal,
+                            gtk4::cairo::FontWeight::Bold,
+                        );
+                        cr.set_font_size(13.5);
+                        cr.move_to(10.0, h as f64 - 10.0);
+                        let _ = cr.show_text(&hex_lbl);
+                    });
+                    body.append(&sw);
+                }
+                TextClipType::Text => {
+                    meta_left = "Text".to_string();
+                    let lbl = Label::new(Some(&item.title));
+                    lbl.add_css_class("iv2-clip-body");
+                    lbl.set_halign(Align::Start);
+                    lbl.set_valign(Align::Start);
+                    lbl.set_vexpand(true);
+                    lbl.set_wrap(true);
+                    lbl.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+                    lbl.set_lines(3);
+                    lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                    body.append(&lbl);
+                }
+            }
+        }
+
+        // Bottom meta strip (no timestamps!)
+        let meta_row = GtkBox::new(Orientation::Horizontal, 6);
+        let ml = Label::new(Some(&meta_left));
+        ml.add_css_class("iv2-meta");
+        ml.set_halign(Align::Start);
+        ml.set_hexpand(true);
+        let mr = Label::new(Some(&meta_right));
+        mr.add_css_class("iv2-meta");
+        mr.set_halign(Align::End);
+        meta_row.append(&ml);
+        meta_row.append(&mr);
+        body.append(&meta_row);
+
+        // Multi-select numbered badge (top-right corner)
+        let badge = Label::new(Some(""));
+        badge.add_css_class("iv2-clip-num");
+        badge.set_halign(Align::End);
+        badge.set_valign(Align::Start);
+        badge.set_visible(false);
+
+        overlay.set_child(Some(&body));
+        overlay.add_overlay(&badge);
+        card.set_child(Some(&overlay));
+
+        // Click selects/focuses & copies on click (Shift+Click toggles multi-select)
+        let p_click = self.clone();
+        card.connect_clicked(move |_| {
+            p_click.set_focus(idx);
+            p_click.action_copy(true);
+        });
+
+        (card, badge)
+    }
+
+    fn move_focus(&self, delta: isize) {
+        let len = self.visible_items.borrow().len();
+        if len == 0 {
+            return;
+        }
+        let cur = self.focus_idx.get() as isize;
+        let next = (cur + delta).clamp(0, len as isize - 1) as usize;
+        self.set_focus(next);
+    }
+
+    fn set_focus(&self, idx: usize) {
+        let btns = self.card_buttons.borrow();
+        let len = btns.len();
+        if len == 0 {
+            return;
+        }
+        let clamped = idx.min(len - 1);
+        if let Some(old) = btns.get(self.focus_idx.get()) {
+            old.remove_css_class("focused");
+        }
+        let Some(new_w) = btns.get(clamped) else {
+            return;
+        };
+        new_w.add_css_class("focused");
+        self.focus_idx.set(clamped);
+        let target_w = new_w.clone();
+        drop(btns);
+        self.sync_badges_and_dock();
+
+        let scroll = self.scroll.clone();
+        let grid = self.grid.clone();
+        glib::idle_add_local_once(move || {
+            let adj = scroll.vadjustment();
+            let page = adj.page_size();
+            if page <= 0.0 {
+                return;
+            }
+            if clamped < GRID_COLS {
+                adj.set_value(0.0);
+                return;
+            }
+            let Some(b) = target_w.compute_bounds(&grid) else {
+                return;
+            };
+            let top = b.y() as f64;
+            let bot = top + b.height() as f64;
+            let vt = adj.value();
+            if top - 8.0 < vt {
+                adj.set_value((top - 8.0).max(0.0));
+            } else if bot + 8.0 > vt + page {
+                let max_v = (adj.upper() - page).max(0.0);
+                adj.set_value((bot + 8.0 - page).clamp(0.0, max_v));
+            }
+        });
+    }
+
+    fn toggle_select_current(&self) {
+        let Some(item) = self
+            .visible_items
+            .borrow()
+            .get(self.focus_idx.get())
+            .cloned()
+        else {
+            return;
+        };
+        let mut order = self.selected_order.borrow_mut();
+        if let Some(pos) = order.iter().position(|id| id == &item.id) {
+            order.remove(pos);
+        } else {
+            order.push(item.id);
+        }
+        drop(order);
+        self.sync_badges_and_dock();
+    }
+
+    fn sync_badges_and_dock(&self) {
+        let order = self.selected_order.borrow();
+        let items = self.visible_items.borrow();
+        let btns = self.card_buttons.borrow();
+        let badges = self.card_badges.borrow();
+
+        for (i, item) in items.iter().enumerate() {
+            let pos = order.iter().position(|id| id == &item.id);
+            if let (Some(btn), Some(badge)) = (btns.get(i), badges.get(i)) {
+                if let Some(p) = pos {
+                    btn.add_css_class("marked");
+                    badge.set_label(&format!("{}", p + 1));
+                    badge.set_visible(true);
+                } else {
+                    btn.remove_css_class("marked");
+                    badge.set_visible(false);
+                }
+            }
+        }
+
+        let sel_count = order.len();
+        let total = self.all_items.borrow().len();
+        if sel_count > 0 {
+            self.count_label.set_label(&format!("{sel_count} selected"));
+            self.dock_single.set_visible(false);
+            self.dock_multi.set_visible(true);
+        } else {
+            let pos = if items.is_empty() {
+                0
+            } else {
+                self.focus_idx.get().min(items.len() - 1) + 1
+            };
+            self.count_label.set_label(&format!("{pos} / {total}"));
+            self.dock_single.set_visible(true);
+            self.dock_multi.set_visible(false);
+        }
+    }
+
+    fn action_targets(&self) -> Vec<ClipItem> {
+        let order = self.selected_order.borrow();
+        let items = self.visible_items.borrow();
+        if !order.is_empty() {
+            return order
+                .iter()
+                .filter_map(|id| items.iter().find(|it| &it.id == id).cloned())
+                .collect();
+        }
+        items
+            .get(self.focus_idx.get())
+            .cloned()
+            .into_iter()
+            .collect()
+    }
+
+    fn action_pin(&self) {
+        let targets = self.action_targets();
+        if targets.is_empty() {
+            return;
+        }
         let paths = self.paths.clone();
+        let toast = self.on_toast.clone();
         let p = self.clone();
-        spawn_bg(
+        spawn_io(
+            move || clipboard_backend::pin_items(&paths, &targets),
+            move |res| match res {
+                Ok((added, _skipped)) => {
+                    toast(&format!("Pinned {added} clip(s)"), false);
+                    p.selected_order.borrow_mut().clear();
+                    if p.source.get() == ClipSource::Pinned {
+                        p.refresh_from_disk();
+                    } else {
+                        p.sync_badges_and_dock();
+                    }
+                }
+                Err(err) => toast(&err, true),
+            },
+        );
+    }
+
+    fn action_delete(&self) {
+        let targets = self.action_targets();
+        if targets.is_empty() {
+            return;
+        }
+        let paths = self.paths.clone();
+        let toast = self.on_toast.clone();
+        let p = self.clone();
+        spawn_io(
+            move || clipboard_backend::delete_items(&paths, &targets),
+            move |res| match res {
+                Ok(n) => {
+                    toast(&format!("Deleted {n} clip(s)"), false);
+                    p.selected_order.borrow_mut().clear();
+                    p.refresh_from_disk();
+                }
+                Err(err) => toast(&err, true),
+            },
+        );
+    }
+
+    fn action_save(&self, combined: bool) {
+        let targets = self.action_targets();
+        if targets.is_empty() {
+            return;
+        }
+        let paths = self.paths.clone();
+        let toast = self.on_toast.clone();
+        if self.kind.get() == ClipKind::Image {
+            let Some(first) = targets.into_iter().next() else {
+                return;
+            };
+            spawn_io(
+                move || clipboard_backend::save_image_to_screenshots(&paths, &first),
+                move |res| match res {
+                    Ok(msg) => toast(&msg, false),
+                    Err(err) => toast(&err, true),
+                },
+            );
+        } else {
+            spawn_io(
+                move || clipboard_backend::save_notes(&paths, &targets, combined),
+                move |res| match res {
+                    Ok(msg) => toast(&msg, false),
+                    Err(err) => toast(&err, true),
+                },
+            );
+        }
+    }
+
+    fn action_ocr(&self) {
+        if self.kind.get() != ClipKind::Image {
+            return;
+        }
+        let Some(item) = self.action_targets().into_iter().next() else {
+            return;
+        };
+        let paths = self.paths.clone();
+        let toast = self.on_toast.clone();
+        toast("Running OCR…", false);
+        spawn_io(
             move || clipboard_backend::run_ocr_tesseract(&paths, &item),
             move |res| match res {
-                Ok(msg) => (p.on_toast)(&msg, false),
-                Err(err) => (p.on_toast)(&err, true),
+                Ok(txt) => {
+                    let _ = clipboard_backend::copy_bytes_with_mime(txt.as_bytes(), "text/plain");
+                    toast("OCR text copied", false);
+                }
+                Err(err) => toast(&err, true),
+            },
+        );
+    }
+
+    fn arm_wipe(&self, arm: bool) {
+        self.wipe_armed.set(arm);
+        self.wipe_bar.set_visible(arm);
+    }
+
+    fn execute_wipe(&self) {
+        self.arm_wipe(false);
+        let paths = self.paths.clone();
+        let kind = self.kind.get();
+        let toast = self.on_toast.clone();
+        let p = self.clone();
+        spawn_io(
+            move || clipboard_backend::wipe_history(&paths, kind),
+            move |res| match res {
+                Ok(()) => {
+                    toast("History wiped", false);
+                    p.selected_order.borrow_mut().clear();
+                    p.refresh_from_disk();
+                }
+                Err(err) => toast(&err, true),
+            },
+        );
+    }
+
+    fn open_quicklook(&self) {
+        if self.kind.get() != ClipKind::Image || self.visible_items.borrow().is_empty() {
+            return;
+        }
+        self.is_quicklook.set(true);
+        self.root_stack.set_visible_child_name("quicklook");
+        self.load_quicklook_current();
+    }
+
+    fn close_quicklook(&self) {
+        if !self.is_quicklook.replace(false) {
+            return;
+        }
+        self.ql_gen.set(self.ql_gen.get().wrapping_add(1));
+        self.ql_picture.set_paintable(None::<&Texture>);
+        self.root_stack.set_visible_child_name("browse");
+    }
+
+    fn load_quicklook_current(&self) {
+        let items = self.visible_items.borrow();
+        let Some(item) = items.get(self.focus_idx.get()).cloned() else {
+            return;
+        };
+        let total = items.len();
+        let pos = self.focus_idx.get() + 1;
+        drop(items);
+
+        self.ql_count_lbl.set_label(&format!("{pos}/{total}"));
+        self.ql_meta_lbl
+            .set_label(&format!("{} · {}", item.title, item.meta));
+
+        let token = self.ql_gen.get().wrapping_add(1);
+        self.ql_gen.set(token);
+        let paths = self.paths.clone();
+        let p = self.clone();
+        spawn_io(
+            move || {
+                let bytes = clipboard_backend::decode_bytes(&paths, &item).ok()?;
+                decode_pixbuf_send(&bytes, None)
+            },
+            move |maybe_img| {
+                if p.ql_gen.get() != token || !p.is_quicklook.get() {
+                    return;
+                }
+                if let Some(img) = maybe_img {
+                    let pb = img.into_pixbuf();
+                    p.ql_picture.set_paintable(Some(&Texture::for_pixbuf(&pb)));
+                }
             },
         );
     }
 
     fn action_edit(&self) {
-        let Some(item) = self.focused_item.borrow().clone() else {
+        let Some(item) = self.action_targets().into_iter().next() else {
             return;
         };
-        match item.kind {
-            ClipKind::Text => self.enter_builtin_editor(item),
-            ClipKind::Image => {
-                let paths = self.paths.clone();
-                let p = self.clone();
-                (self.on_close)();
-                spawn_bg(
-                    move || clipboard_backend::edit_image_in_waytator(&paths, &item),
-                    move |res| match res {
-                        Ok(msg) => (p.on_toast)(&msg, false),
-                        Err(err) => (p.on_toast)(&err, true),
-                    },
-                );
-            }
-        }
-    }
-
-    fn enter_builtin_editor(&self, item: ClipItem) {
-        let paths = self.paths.clone();
-        let p = self.clone();
-        let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
-        let item_bg = item.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send_blocking(clipboard_backend::decode_text(&paths, &item_bg));
-        });
-        glib::spawn_future_local(async move {
-            if let Ok(Ok(text)) = rx.recv().await {
-                if !p.is_open.get() {
-                    return;
-                }
-                let hint = if item.source == ClipSource::Pinned {
-                    "Editing Pinned Note  ·  Ctrl+S save  ·  Esc cancel"
-                } else {
-                    "Editing Text  ·  Ctrl+S copy  ·  Esc cancel"
-                };
-                p.editor_header_label.set_label(hint);
-                let buf = p.editor_view.buffer();
-                buf.set_text(&text);
-                buf.place_cursor(&buf.start_iter());
-                *p.editing_item.borrow_mut() = Some(item);
-                p.is_editing.set(true);
-                p.main_stack.set_visible_child_name("editor");
-                let ev = p.editor_view.clone();
-                glib::idle_add_local_once(move || {
-                    ev.grab_focus();
-                    ev.place_cursor_onscreen();
-                });
-            }
-        });
-    }
-
-    fn cancel_edit(&self) {
-        self.is_editing.set(false);
-        *self.editing_item.borrow_mut() = None;
-        self.editor_view.buffer().set_text("");
-        self.main_stack.set_visible_child_name("browse");
-        if self.kind.get() == ClipKind::Text {
-            self.search_entry.grab_focus();
-        } else {
-            self.list_box.grab_focus();
-        }
-    }
-
-    fn commit_edit(&self) {
-        let Some(item) = self.editing_item.borrow_mut().take() else {
+        if item.kind == ClipKind::Image {
+            let paths = self.paths.clone();
+            let toast = self.on_toast.clone();
+            spawn_io(
+                move || clipboard_backend::edit_image_in_waytator(&paths, &item),
+                move |res| match res {
+                    Ok(msg) => toast(&msg, false),
+                    Err(err) => toast(&err, true),
+                },
+            );
             return;
-        };
-        let buf = self.editor_view.buffer();
-        let (start, end) = (buf.start_iter(), buf.end_iter());
-        let new_text = buf.text(&start, &end, false).to_string();
+        }
         let paths = self.paths.clone();
         let p = self.clone();
-        spawn_bg(
-            move || clipboard_backend::save_edited_text(&paths, &item, &new_text),
+        let item_r = item.clone();
+        spawn_io(
+            move || clipboard_backend::decode_text(&paths, &item_r),
             move |res| match res {
-                Ok(msg) => {
-                    p.is_editing.set(false);
-                    p.editor_view.buffer().set_text("");
-                    p.main_stack.set_visible_child_name("browse");
-                    (p.on_toast)(&msg, false);
-                    p.reload();
-                    p.search_entry.grab_focus();
+                Ok(text) => {
+                    let chars = text.chars().count();
+                    let lines = text.lines().count().max(1);
+                    p.editor_meta_lbl
+                        .set_label(&format!("{chars} chars · {lines} line(s)"));
+                    p.editor_view.buffer().set_text(&text);
+                    *p.editing_item.borrow_mut() = Some(item);
+                    p.is_editing.set(true);
+                    p.root_stack.set_visible_child_name("edit");
+                    let ev = p.editor_view.clone();
+                    glib::idle_add_local_once(move || {
+                        ev.grab_focus();
+                    });
                 }
                 Err(err) => (p.on_toast)(&err, true),
             },
         );
     }
 
-    fn action_view(&self) {
-        let Some(item) = self.focused_item.borrow().clone() else {
-            return;
-        };
-        if item.kind != ClipKind::Image {
+    fn cancel_edit(&self) {
+        if !self.is_editing.replace(false) {
             return;
         }
-        let paths = self.paths.clone();
-        (self.on_close)();
-        std::thread::spawn(move || {
-            let _ = clipboard_backend::view_image_in_swayimg(&paths, &item);
+        *self.editing_item.borrow_mut() = None;
+        self.root_stack.set_visible_child_name("browse");
+        let ent = self.search_entry.clone();
+        glib::idle_add_local_once(move || {
+            ent.grab_focus();
         });
+    }
+
+    fn save_edit(&self) {
+        let Some(item) = self.editing_item.borrow().clone() else {
+            return;
+        };
+        let buf = self.editor_view.buffer();
+        let (start, end) = buf.bounds();
+        let new_text = buf.text(&start, &end, false).to_string();
+        let paths = self.paths.clone();
+        let p = self.clone();
+        spawn_io(
+            move || clipboard_backend::save_edited_text(&paths, &item, &new_text),
+            move |res| match res {
+                Ok(msg) => {
+                    (p.on_toast)(&msg, false);
+                    p.cancel_edit();
+                    p.refresh_from_disk();
+                }
+                Err(err) => (p.on_toast)(&err, true),
+            },
+        );
     }
 }
 
-fn decode_texture_scaled(bytes: &[u8]) -> Result<Texture, String> {
-    let max_dim = 480_i32;
-    let loader = PixbufLoader::new();
-    loader.connect_size_prepared(move |l, w, h| {
-        if w > max_dim || h > max_dim {
-            let scale = (max_dim as f64 / w.max(h) as f64).min(1.0);
-            let nw = (w as f64 * scale).round().max(1.0) as i32;
-            let nh = (h as f64 * scale).round().max(1.0) as i32;
-            l.set_size(nw, nh);
-        }
-    });
-    loader
-        .write(bytes)
-        .map_err(|e| format!("Invalid image data: {e}"))?;
-    loader
-        .close()
-        .map_err(|e| format!("Failed to decode image: {e}"))?;
-    let pixbuf = loader
-        .pixbuf()
-        .ok_or_else(|| "Empty image buffer".to_string())?;
-    Ok(Texture::for_pixbuf(&pixbuf))
+fn dock_icon_btn(glyph: &str, tooltip: &str) -> Button {
+    let b = Button::with_label(glyph);
+    b.add_css_class("iv2-clip-tl");
+    b.set_can_focus(false);
+    b.set_tooltip_text(Some(tooltip));
+    b
 }
 
-fn spawn_bg(
-    work: impl FnOnce() -> Result<String, String> + Send + 'static,
-    done: impl FnOnce(Result<String, String>) + 'static,
+fn draw_round_rect(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let radius = r.min(w / 2.0).min(h / 2.0);
+    let deg = std::f64::consts::PI / 180.0;
+    cr.new_sub_path();
+    cr.arc(x + w - radius, y + radius, radius, -90.0 * deg, 0.0);
+    cr.arc(x + w - radius, y + h - radius, radius, 0.0, 90.0 * deg);
+    cr.arc(x + radius, y + h - radius, radius, 90.0 * deg, 180.0 * deg);
+    cr.arc(x + radius, y + radius, radius, 180.0 * deg, 270.0 * deg);
+    cr.close_path();
+}
+
+struct DecodedImg {
+    bytes: glib::Bytes,
+    w: i32,
+    h: i32,
+    stride: i32,
+    alpha: bool,
+}
+
+impl DecodedImg {
+    fn into_pixbuf(self) -> Pixbuf {
+        Pixbuf::from_bytes(
+            &self.bytes,
+            Colorspace::Rgb,
+            self.alpha,
+            8,
+            self.w,
+            self.h,
+            self.stride,
+        )
+    }
+}
+
+fn decode_pixbuf_send(bytes: &[u8], max_size: Option<(i32, i32)>) -> Option<DecodedImg> {
+    let loader = PixbufLoader::new();
+    if let Some((w, h)) = max_size {
+        loader.set_size(w, h);
+    }
+    loader.write(bytes).ok()?;
+    loader.close().ok()?;
+    let pb = loader.pixbuf()?;
+    Some(DecodedImg {
+        bytes: pb.read_pixel_bytes(),
+        w: pb.width(),
+        h: pb.height(),
+        stride: pb.rowstride(),
+        alpha: pb.has_alpha(),
+    })
+}
+
+fn spawn_io<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    on_done: impl FnOnce(T) + 'static,
 ) {
-    let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
+    let (tx, rx) = async_channel::bounded::<T>(1);
     std::thread::spawn(move || {
         let _ = tx.send_blocking(work());
     });
     glib::spawn_future_local(async move {
-        if let Ok(res) = rx.recv().await {
-            done(res);
+        if let Ok(val) = rx.recv().await {
+            on_done(val);
         }
     });
 }
