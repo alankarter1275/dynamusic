@@ -206,7 +206,7 @@ entry:focus-visible {
 
 #morph_box.expanded.music-card-mode {
     min-width: 460px;
-    min-height: 184px;
+    min-height: 196px;
     border-radius: 36px;
 }
 
@@ -339,7 +339,7 @@ button.iv2-peek-date-btn:hover {
 }
 
 .iv2-med-wrap {
-    padding: 10px;
+    padding: 12px;
 }
 
 .iv2-med-card {
@@ -374,12 +374,12 @@ button.iv2-peek-date-btn:hover {
 }
 
 .iv2-lyrics-panel {
-    padding: 18px;
+    padding: 18px 22px 14px 22px;
 }
 
 .iv2-lyrics-badge {
     background-color: @surface_high;
-    color: @accent_text;
+    color: @text_faint;
     border-radius: 10px;
     padding: 3px 8px;
     font-size: 10px;
@@ -392,24 +392,30 @@ button.iv2-lyric-line {
     background-image: none;
     border: none;
     box-shadow: none;
-    border-radius: 12px;
-    padding: 5px 10px;
-    margin: 0px;
-    color: @text_faint;
+    border-radius: 0px;
+    padding: 5px 2px;
+    margin: 2px 0px;
+    color: alpha(@text, 0.36);
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 600;
-    transition: color 140ms ease, background-color 140ms ease;
+    transition: color 180ms ease;
 }
 button.iv2-lyric-line:hover {
-    color: @text_dim;
-    background-color: alpha(@fg_main, 0.05);
+    background: none;
+    background-color: transparent;
+    background-image: none;
+    color: alpha(@text, 0.65);
 }
 button.iv2-lyric-line.active {
-    color: @accent_text;
-    font-size: 16px;
+    background: none;
+    background-color: transparent;
+    background-image: none;
+    color: @text;
+    font-size: 24px;
     font-weight: 800;
-    background-color: alpha(@accent, 0.12);
+    padding: 8px 2px;
+    margin: 4px 0px;
 }
 
 button.iv2-queue-now-card {
@@ -1004,7 +1010,7 @@ button.island-drop-badge:hover {
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
 #main_container.timer-card-mode { min-width: 430px; min-height: 256px; }
 #main_container.weather-card-mode { min-width: 430px; min-height: 346px; }
-#main_container.music-card-mode { min-width: 460px; min-height: 184px; }
+#main_container.music-card-mode { min-width: 460px; min-height: 196px; }
 #main_container.music-card-mode.queue-open { min-width: 460px; min-height: 492px; }
 #main_container.music-card-mode.lyrics-open { min-width: 460px; min-height: 410px; }
 #main_container.ui-hide { opacity: 0.0; transition: opacity 140ms ease-in; }
@@ -1401,10 +1407,21 @@ scrollbar, scrollbar contents, scrollbar slider {
     font-size: 62px;
     color: @on_accent;
 }
-.iv2-med-card button.btn-skip,
-.iv2-med-card button.btn-toggle {
+.iv2-med-card button.btn-skip {
     background: transparent;
     color: @text;
+    border: none;
+    border-radius: 18px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0px;
+    margin: 0px;
+    font-size: 16px;
+    box-shadow: none;
+}
+.iv2-med-card button.btn-toggle {
+    background: transparent;
+    color: @text_dim;
     border: none;
     border-radius: 18px;
     min-width: 34px;
@@ -1417,12 +1434,13 @@ scrollbar, scrollbar contents, scrollbar slider {
 .iv2-med-card button.btn-skip:hover,
 .iv2-med-card button.btn-toggle:hover {
     background-color: alpha(@control, 0.7);
+    color: @text;
 }
 .iv2-med-card button.btn-toggle.active {
     color: @accent;
 }
 .iv2-med-card .shuffle-off-icon {
-    font-size: 18px;
+    font-size: 15px;
 }
 .iv2-med-card button.btn-play {
     background-color: @accent;

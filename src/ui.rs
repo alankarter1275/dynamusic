@@ -479,7 +479,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let shuffle_stack = Stack::new();
     shuffle_stack.set_transition_type(StackTransitionType::Crossfade);
-    let lbl_shuffle_off = Label::new(Some("󰒞"));
+    let lbl_shuffle_off = Label::new(Some(""));
     lbl_shuffle_off.add_css_class("shuffle-off-icon");
     let lbl_shuffle_on = Label::new(Some(""));
     shuffle_stack.add_named(&lbl_shuffle_off, Some("off"));
@@ -512,7 +512,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let repeat_stack = Stack::new();
     repeat_stack.set_transition_type(StackTransitionType::Crossfade);
-    let lbl_repeat_off = Label::new(Some("󰑗"));
+    let lbl_repeat_off = Label::new(Some("󰑖"));
     let lbl_repeat_on = Label::new(Some("󰑖"));
     repeat_stack.add_named(&lbl_repeat_off, Some("off"));
     repeat_stack.add_named(&lbl_repeat_on, Some("on"));
@@ -555,11 +555,13 @@ pub fn build(app: &Application) -> AppWidgets {
     let med_card = Box::new(Orientation::Horizontal, 14);
     med_card.add_css_class("iv2-med-card");
     med_card.set_hexpand(true);
-    med_card.set_valign(Align::Center);
+    med_card.set_vexpand(true);
+    med_card.set_valign(Align::Fill);
     med_card.append(&art_volume_overlay);
     med_card.append(&right_col);
 
-    player_box.set_valign(Align::Center);
+    player_box.set_valign(Align::Fill);
+    player_box.set_vexpand(true);
     player_box.add_css_class("iv2-med-wrap");
     player_box.append(&med_card);
 

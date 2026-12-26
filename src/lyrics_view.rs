@@ -20,6 +20,7 @@ pub struct LyricsPanel {
     artist_lbl: Label,
     source_lbl: Label,
     lines_box: GtkBox,
+    scroll: ScrolledWindow,
     empty_lbl: Label,
     smooth_scroll: SmoothScroll,
     lines: Rc<RefCell<Vec<LyricLine>>>,
@@ -80,9 +81,9 @@ impl LyricsPanel {
         scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
         scroll.set_vexpand(true);
         scroll.set_hexpand(true);
-        let lines_box = GtkBox::new(Orientation::Vertical, 6);
-        lines_box.set_margin_top(6);
-        lines_box.set_margin_bottom(24);
+        let lines_box = GtkBox::new(Orientation::Vertical, 4);
+        lines_box.set_margin_top(12);
+        lines_box.set_margin_bottom(120);
         scroll.set_child(Some(&lines_box));
         let smooth_scroll = SmoothScroll::new(&scroll, scroll.vadjustment());
 
@@ -103,6 +104,7 @@ impl LyricsPanel {
             artist_lbl,
             source_lbl,
             lines_box,
+            scroll,
             empty_lbl,
             smooth_scroll,
             lines: Rc::new(RefCell::new(Vec::new())),
@@ -184,10 +186,42 @@ impl LyricsPanel {
         if let Some(new_w) = btns.get(next) {
             new_w.add_css_class("active");
             self.active_idx.set(Some(next));
-            if let Some(b) = new_w.compute_bounds(&self.lines_box) {
-                // Keep active line gently centered inside the viewport.
-                let target = (b.y() as f64 - 110.0).max(0.0);
-                self.smooth_scroll.to(target);
+            let w_clone = new_w.clone();
+            let lb_clone = self.lines_box.clone();
+            let sc_clone = self.scroll.clone();
+            let ss_clone = self.smooth_scroll.clone();
+            let scroll_now = move |snap: bool| {
+                let adj = sc_clone.vadjustment();
+                if adj.upper() <= adj.page_size() + 1.0 {
+                    return false;
+                }
+                if let Some(b) = w_clone.compute_bounds(&lb_clone) {
+                    if b.height() > 0.0 {
+                        // Keep active big lyric line comfortably centered (Pixel Player style).
+                        let center = (adj.page_size() - b.height() as f64) * 0.42;
+                        let target = (b.y() as f64 - center).max(0.0);
+                        if snap {
+                            ss_clone.snap(target);
+                        } else {
+                            ss_clone.to(target);
+                        }
+                        return true;
+                    }
+                }
+                false
+            };
+            if !scroll_now(false) {
+                let attempts = Rc::new(Cell::new(0u8));
+                let s_fn = scroll_now;
+                glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                    let tries = attempts.get().saturating_add(1);
+                    attempts.set(tries);
+                    if s_fn(true) || tries >= 8 {
+                        glib::ControlFlow::Break
+                    } else {
+                        glib::ControlFlow::Continue
+                    }
+                });
             }
         }
     }
@@ -211,12 +245,15 @@ impl LyricsPanel {
         for line in &data.lines {
             let btn = Button::new();
             btn.add_css_class("iv2-lyric-line");
+            btn.set_halign(Align::Fill);
+            btn.set_hexpand(true);
             btn.set_can_focus(false);
             let lbl = Label::new(Some(&line.text));
             lbl.set_halign(Align::Start);
+            lbl.set_hexpand(true);
             lbl.set_xalign(0.0);
             lbl.set_wrap(true);
-            lbl.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+            lbl.set_wrap_mode(gtk4::pango::WrapMode::Word);
             btn.set_child(Some(&lbl));
             if let Some(t) = line.time_secs {
                 let tx = self.cmd_tx.clone();
