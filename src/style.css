@@ -693,7 +693,7 @@ button.island-ws-dot.urgent {
 /* Sleek 34px-tall Live Activity pill slots (even 5px gap inside 44px bar!) */
 .island-act-slot {
     min-height: 34px;
-    min-width: 34px;
+    min-width: 0px;
     border-radius: 17px;
     padding: 0px;
     background-color: @surface;
@@ -751,7 +751,8 @@ button.island-ws-dot.urgent {
 .island-act-ico-timer {
     color: @accent;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
-    font-size: 14px;
+    font-size: 15px;
+    padding: 0px 1px 1px 0px;
 }
 
 button.island-live-side {
