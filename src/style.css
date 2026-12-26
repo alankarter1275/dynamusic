@@ -1585,8 +1585,8 @@ button.iv2-theme-card.selected {
 }
 
 .iv2-drop-zone {
-    background-color: @surface;
-    border: 1.5px dashed alpha(@fg_main, 0.18);
+    background-color: alpha(@accent, 0.06);
+    border: 2px dashed @accent;
     border-radius: 24px;
     padding: 28px 20px;
     min-height: 196px;
@@ -1594,9 +1594,9 @@ button.iv2-theme-card.selected {
 }
 
 .iv2-drop-zone-title {
-    color: @text;
+    color: @accent_text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 700;
 }
 
