@@ -620,16 +620,20 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                     &ctx.q_panel,
                     &ctx.latest_snap,
                 );
-            } else if target == Room::Launcher
+            }
+            let launcher_submode = (target == Room::Launcher
                 && matches!(
                     room.as_str(),
                     "power" | "timer" | "weather" | "battery" | "theme" | "calc" | "convert"
-                )
-            {
+                ))
+            .then_some(room.as_str());
+            if launcher_submode.is_some() {
                 ctx.lp_skip_default.set(true);
-                ctx.launcher_panel.open_mode(&room);
             }
             ctx.win_ctrl.open_room(target);
+            if let Some(sub) = launcher_submode {
+                ctx.launcher_panel.open_mode(sub);
+            }
             IpcResponse {
                 ok: true,
                 message: Some(format!("opened {}", target.as_name())),
@@ -1853,6 +1857,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let rs_win = rec_secs.clone();
         let ac_was_open = Cell::new(false);
         let lp_was_open = Cell::new(false);
+        let cal_was_open = Cell::new(false);
         let mw = widgets.clone();
         win_ctrl.set_on_change(move || {
             pill_gen.set(pill_gen.get().wrapping_add(1));
@@ -1882,6 +1887,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let entered_lp = lp_is_open && !lp_was_open.get();
             lp_was_open.set(lp_is_open);
 
+            let cal_is_open = expanded && active_room == Room::Extras;
+            let entered_cal = cal_is_open && !cal_was_open.get();
+            cal_was_open.set(cal_is_open);
+
             if expanded {
                 if active_room == Room::DropTray {
                     dt_win.set_open(true);
@@ -1908,7 +1917,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
-                    cal_win.show_peek();
+                    if entered_cal {
+                        cal_win.show_peek();
+                    }
                 } else if active_room == Room::Launcher {
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);

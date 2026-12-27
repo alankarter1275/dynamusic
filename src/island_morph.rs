@@ -69,6 +69,11 @@ fn measure_child(child: &Widget) -> (f64, f64) {
     (w as f64, h as f64)
 }
 
+fn even_ceil(v: f64) -> i32 {
+    let n = v.ceil().max(2.0) as i32;
+    (n + 1) & !1
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MorphState {
     target_expanded: bool,
@@ -83,6 +88,10 @@ pub(crate) struct MorphState {
     cur_w: f64,
     cur_h: f64,
     cur_r: f64,
+    /// Fixed even container size during an animation so GTK doesn't run
+    /// `queue_resize()` or shift screen-centering by ±1px on every frame.
+    alloc_w: i32,
+    alloc_h: i32,
     duration_ms: f64,
     /// Opacity multipliers for snapshot drawing.
     start_pill_alpha: f64,
@@ -109,6 +118,8 @@ impl Default for MorphState {
             cur_w: 200.0,
             cur_h: 44.0,
             cur_r: PILL_RADIUS as f64,
+            alloc_w: 200,
+            alloc_h: 44,
             duration_ms: OPEN_DURATION_MS,
             start_pill_alpha: 1.0,
             start_card_alpha: 0.0,
@@ -165,8 +176,8 @@ mod imp {
             let st = *self.state.borrow();
             if st.animating {
                 let dim = match orientation {
-                    Orientation::Horizontal => st.cur_w.ceil().max(1.0) as i32,
-                    Orientation::Vertical => st.cur_h.ceil().max(1.0) as i32,
+                    Orientation::Horizontal => st.alloc_w.max(2),
+                    Orientation::Vertical => st.alloc_h.max(1),
                     _ => 1,
                 };
                 return (dim, dim, -1, -1);
@@ -209,7 +220,9 @@ mod imp {
                 let (cw, ch) = measure_child(child);
                 let cw_i = cw.ceil() as i32;
                 let ch_i = ch.ceil() as i32;
-                let x = (width - cw_i) / 2;
+                // Floor division matches GTK's centering in the window so children
+                // never wobble ±1px across odd/even widths.
+                let x = (width - cw_i).div_euclid(2);
                 let alloc = gtk4::Allocation::new(x, 0, cw_i, ch_i);
                 child.size_allocate(&alloc, -1);
             }
@@ -233,8 +246,15 @@ mod imp {
                 return;
             }
             let st = *self.state.borrow();
-            let r = (st.cur_r as f32).min(w * 0.5).min(h * 0.5).max(0.0);
-            let rect = graphene::Rect::new(0.0, 0.0, w, h);
+            let (rx, rw, rh) = if st.animating {
+                let cw = (st.cur_w as f32).clamp(1.0, w);
+                let ch = (st.cur_h as f32).clamp(1.0, h);
+                (((w - cw) * 0.5).max(0.0), cw, ch)
+            } else {
+                (0.0, w, h)
+            };
+            let r = (st.cur_r as f32).min(rw * 0.5).min(rh * 0.5).max(0.0);
+            let rect = graphene::Rect::new(rx, 0.0, rw, rh);
             let rounded = gsk::RoundedRect::from_rect(rect, r);
 
             let pal = crate::theme::active_palette();
@@ -409,6 +429,8 @@ impl IslandMorph {
                 cur_w: start_w,
                 cur_h: start_h,
                 cur_r: start_r,
+                alloc_w: even_ceil(start_w.max(target_w)),
+                alloc_h: start_h.max(target_h).ceil().max(1.0) as i32,
                 duration_ms,
                 start_pill_alpha,
                 start_card_alpha,
@@ -495,6 +517,8 @@ impl IslandMorph {
                 cur_w: start_w,
                 cur_h: start_h,
                 cur_r: start_r,
+                alloc_w: even_ceil(start_w.max(tw)),
+                alloc_h: start_h.max(th).ceil().max(1.0) as i32,
                 duration_ms: OPEN_DURATION_MS,
                 start_pill_alpha: 0.0,
                 start_card_alpha: 1.0,
@@ -536,6 +560,7 @@ impl IslandMorph {
 
             let elapsed_ms = ((now_us - start_us) as f64 / 1000.0).max(0.0);
             let mut finish_expanded = None;
+            let mut need_resize = false;
             {
                 let mut st = state_r.borrow_mut();
                 // Re-measure target once on frame 1 after size requests have settled.
@@ -545,6 +570,13 @@ impl IslandMorph {
                     let (tw, th) = measure_child(tgt);
                     st.target_w = tw;
                     st.target_h = th;
+                    let aw = even_ceil(st.start_w.max(tw));
+                    let ah = st.start_h.max(th).ceil().max(1.0) as i32;
+                    if aw > st.alloc_w || ah > st.alloc_h {
+                        st.alloc_w = aw;
+                        st.alloc_h = ah;
+                        need_resize = true;
+                    }
                 }
 
                 let t = (elapsed_ms / st.duration_ms).clamp(0.0, 1.0);
@@ -584,7 +616,9 @@ impl IslandMorph {
                 }
             }
 
-            this.queue_resize();
+            if need_resize || finish_expanded.is_some() {
+                this.queue_resize();
+            }
             this.queue_draw();
 
             if let Some(exp) = finish_expanded {

@@ -980,6 +980,14 @@ impl LauncherPanel {
                 self.theme_picker.open();
                 self.stack.set_visible_child_name("theme");
             }
+            "calc" => {
+                self.stack.set_visible_child_name("search");
+                self.enter_math_mode(SearchMode::Calc);
+                return;
+            }
+            "convert" => {
+                self.stack.set_visible_child_name("converter");
+            }
             _ => {
                 self.search_mode.set(SearchMode::Normal);
                 self.calc_back_btn.set_visible(false);

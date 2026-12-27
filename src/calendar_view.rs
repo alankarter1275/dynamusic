@@ -145,7 +145,7 @@ impl CalendarPanel {
         // ------------------------------------------------------------------
         let peek_page = GtkBox::new(Orientation::Vertical, 10);
         peek_page.add_css_class("iv2-panel");
-        peek_page.set_valign(Align::Center);
+        peek_page.set_valign(Align::Start);
 
         let peek_clock = Label::new(Some("00:00"));
         peek_clock.add_css_class("iv2-peek-clock");
