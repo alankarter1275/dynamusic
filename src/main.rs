@@ -1998,6 +1998,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         });
     }
     {
+        let wc_alloc = win_ctrl.clone();
+        widgets.morph_box.set_on_collapsed_alloc(move || {
+            wc_alloc.sync_input_region();
+        });
+    }
+    {
         let ctx_stop = ctx.clone();
         widgets.rec_pill_stop_btn.connect_clicked(move |_| {
             let _ = trigger_recording(&ctx_stop, RecordMode::Full, false);
@@ -2164,7 +2170,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 .unwrap_or(Room::ActionCenter);
             wc.open_room(target);
         });
-        widgets.morph_box.add_controller(open_gesture);
+        // Attach to bg_catcher so clicks in the top margin (y=0..8) and halo
+        // around the pill open it effortlessly instead of falling through.
+        widgets.bg_catcher.add_controller(open_gesture);
 
         // Drag-and-drop directly onto the pill (files from file manager / downloads,
         // raw images dragged from browser pages, direct image URLs, or web links).

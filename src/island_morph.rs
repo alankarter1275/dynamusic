@@ -122,6 +122,8 @@ mod imp {
         pub card: RefCell<Option<Widget>>,
         pub(super) state: Rc<RefCell<MorphState>>,
         pub on_finish: RefCell<Option<Rc<dyn Fn(bool)>>>,
+        pub on_collapsed_alloc: RefCell<Option<Rc<dyn Fn()>>>,
+        pub last_collapsed_alloc: Cell<(i32, i32)>,
         pub tick_id: RefCell<Option<gtk4::TickCallbackId>>,
     }
 
@@ -179,7 +181,7 @@ mod imp {
             (fallback, fallback, -1, -1)
         }
 
-        fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
+        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let st = *self.state.borrow();
             let alloc_pill = st.animating || !st.target_expanded;
             let alloc_card = st.animating || st.target_expanded;
@@ -202,6 +204,16 @@ mod imp {
                 let x = (width - cw_i) / 2;
                 let alloc = gtk4::Allocation::new(x, 0, cw_i, ch_i);
                 child.size_allocate(&alloc, -1);
+            }
+            if !st.animating && !st.target_expanded && width > 20 && height > 20 {
+                if self.last_collapsed_alloc.get() != (width, height) {
+                    self.last_collapsed_alloc.set((width, height));
+                    if let Some(cb) = self.on_collapsed_alloc.borrow().clone() {
+                        gtk4::glib::idle_add_local_once(move || {
+                            cb();
+                        });
+                    }
+                }
             }
         }
 
@@ -302,6 +314,10 @@ impl IslandMorph {
 
     pub fn set_on_finish(&self, cb: impl Fn(bool) + 'static) {
         *self.imp().on_finish.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    pub fn set_on_collapsed_alloc(&self, cb: impl Fn() + 'static) {
+        *self.imp().on_collapsed_alloc.borrow_mut() = Some(Rc::new(cb));
     }
 
     pub fn is_animating(&self) -> bool {

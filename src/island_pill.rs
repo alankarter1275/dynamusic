@@ -1085,10 +1085,16 @@ impl IslandPill {
                     self.battery_pct.remove_css_class("low");
                 }
                 self.battery_bar.queue_draw();
-                self.battery_box.set_visible(true);
+                if !self.battery_box.is_visible() {
+                    self.battery_box.set_visible(true);
+                    self.notify_bounds_change();
+                }
             }
             None => {
-                self.battery_box.set_visible(false);
+                if self.battery_box.is_visible() {
+                    self.battery_box.set_visible(false);
+                    self.notify_bounds_change();
+                }
             }
         }
     }
@@ -1150,6 +1156,7 @@ impl IslandPill {
                         .round() as i32
                 };
                 self.ws_area.set_content_width(fixed_w);
+                self.notify_bounds_change();
             }
         } else {
             for (d, ws) in dots.iter_mut().zip(workspaces.iter()) {
@@ -1169,6 +1176,9 @@ impl IslandPill {
 
         if !needs_anim {
             self.ws_area.queue_draw();
+            if !same_names {
+                self.notify_bounds_change();
+            }
             return;
         }
 
@@ -1177,6 +1187,7 @@ impl IslandPill {
         let start_us_cell = Rc::new(Cell::new(None::<i64>));
         let gen_r = self.ws_anim_gen.clone();
         let dots_r = self.ws_dots.clone();
+        let on_bounds_r = self.on_bounds_change.clone();
 
         self.ws_area.add_tick_callback(move |area_r, clock| {
             if gen_r.get() != token {
@@ -1247,6 +1258,11 @@ impl IslandPill {
             }
             area_r.queue_draw();
             if done {
+                if !same_names {
+                    if let Some(cb) = on_bounds_r.borrow().clone() {
+                        cb();
+                    }
+                }
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue

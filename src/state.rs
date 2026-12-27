@@ -239,6 +239,7 @@ pub struct WindowController {
     paused_view: gtk4::Box,
     room_stack: Stack,
     close_gesture: GestureClick,
+    last_input_rect: Rc<Cell<Option<(i32, i32, i32, i32)>>>,
     on_change: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
@@ -270,6 +271,7 @@ impl WindowController {
             paused_view,
             room_stack,
             close_gesture,
+            last_input_rect: Rc::new(Cell::new(None)),
             on_change: Rc::new(RefCell::new(None)),
         };
 
@@ -357,21 +359,32 @@ impl WindowController {
         };
         let expanded = self.is_expanded();
         if expanded {
+            self.last_input_rect.set(None);
             surface.set_input_region(None);
             return;
         }
         if let Some(bounds) = self.morph_box.compute_bounds(&self.window) {
+            let w = bounds.width().ceil() as i32;
+            let h = bounds.height().ceil() as i32;
+            // Ignore unallocated/tiny initial layout bounds so we never lock the
+            // Wayland input region to a 1x1 dead pixel after startup.
+            if w < 20 || h < 20 {
+                return;
+            }
             let x = bounds.x().floor() as i32;
             let y = bounds.y().floor() as i32;
-            let w = bounds.width().ceil().max(1.0) as i32;
-            let h = bounds.height().ceil().max(1.0) as i32;
-            let pad = 2;
-            let rect = gtk4::cairo::RectangleInt::new(
-                (x - pad).max(0),
-                (y - pad).max(0),
-                w + pad * 2,
-                h + pad * 2,
-            );
+            // Cover the top margin (y=0..8, Fitts's law!) plus a forgiving halo
+            // so flicking to the top edge of the screen always hits the pill.
+            let pad_x = 10;
+            let pad_bottom = 8;
+            let left = (x - pad_x).max(0);
+            let bottom = y + h + pad_bottom;
+            let key = (left, 0, w + pad_x * 2, bottom);
+            if self.last_input_rect.get() == Some(key) {
+                return;
+            }
+            self.last_input_rect.set(Some(key));
+            let rect = gtk4::cairo::RectangleInt::new(key.0, key.1, key.2, key.3);
             let region = gtk4::cairo::Region::create_rectangle(&rect);
             surface.set_input_region(Some(&region));
         }
