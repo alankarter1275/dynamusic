@@ -16,6 +16,7 @@ use gtk4::{
     ScrolledWindow, Stack, StackTransitionType, StringList,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -48,7 +49,8 @@ pub struct LauncherPanel {
     search_mode: Rc<Cell<SearchMode>>,
     scroll: ScrolledWindow,
     smooth_scroll: crate::island_widgets::SmoothScroll,
-    results_box: GtkBox,
+    app_results_box: GtkBox,
+    dynamic_results_box: GtkBox,
     calc_card: GtkBox,
     calc_expr_lbl: Label,
     calc_val_lbl: Label,
@@ -77,6 +79,8 @@ pub struct LauncherPanel {
 
     apps: Rc<RefCell<Vec<DesktopApp>>>,
     apps_loaded: Rc<Cell<bool>>,
+    app_rows_cache: Rc<RefCell<HashMap<String, Button>>>,
+    apps_reordered: Rc<Cell<bool>>,
     current_results: Rc<RefCell<Vec<LauncherResult>>>,
     selected_idx: Rc<Cell<usize>>,
     row_widgets: Rc<RefCell<Vec<Button>>>,
@@ -141,7 +145,12 @@ impl LauncherPanel {
         search_row.append(&calc_back_btn);
         search_row.append(&entry);
 
-        let results_box = GtkBox::new(Orientation::Vertical, 4);
+        let results_box = GtkBox::new(Orientation::Vertical, 0);
+        let app_results_box = GtkBox::new(Orientation::Vertical, 4);
+        let dynamic_results_box = GtkBox::new(Orientation::Vertical, 4);
+        dynamic_results_box.set_visible(false);
+        results_box.append(&app_results_box);
+        results_box.append(&dynamic_results_box);
         let scroll = ScrolledWindow::new();
         scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
         scroll.set_max_content_height(312);
@@ -633,7 +642,8 @@ impl LauncherPanel {
             search_mode: Rc::new(Cell::new(SearchMode::Normal)),
             scroll,
             smooth_scroll,
-            results_box,
+            app_results_box,
+            dynamic_results_box,
             calc_card,
             calc_expr_lbl,
             calc_val_lbl,
@@ -661,6 +671,8 @@ impl LauncherPanel {
             theme_picker,
             apps: Rc::new(RefCell::new(Vec::new())),
             apps_loaded: Rc::new(Cell::new(false)),
+            app_rows_cache: Rc::new(RefCell::new(HashMap::new())),
+            apps_reordered: Rc::new(Cell::new(false)),
             current_results: Rc::new(RefCell::new(Vec::new())),
             selected_idx: Rc::new(Cell::new(0)),
             row_widgets: Rc::new(RefCell::new(Vec::new())),
@@ -1095,15 +1107,10 @@ impl LauncherPanel {
         self.timer_ui_gen.set(self.timer_ui_gen.get().wrapping_add(1));
     }
 
-    /// Drop list row widgets and loaded app icon textures while collapsed so
-    /// resting RAM stays tight.
+    /// Keep cached app rows & icons alive while collapsed so reopening the
+    /// launcher is instant (no HDD/icon-theme teardown and rebuild).
     pub fn clear_rows(&self) {
         self.stop_timer_ui_tick();
-        while let Some(c) = self.results_box.first_child() {
-            self.results_box.remove(&c);
-        }
-        self.row_widgets.borrow_mut().clear();
-        self.current_results.borrow_mut().clear();
     }
 
     pub fn move_selection(&self, delta: isize) {
@@ -1135,7 +1142,12 @@ impl LauncherPanel {
             self.smooth_scroll.to(0.0);
             return;
         }
-        if let Some(bounds) = next_widget.compute_bounds(&self.results_box) {
+        let active_box = if self.app_results_box.is_visible() {
+            &self.app_results_box
+        } else {
+            &self.dynamic_results_box
+        };
+        if let Some(bounds) = next_widget.compute_bounds(active_box) {
             self.smooth_scroll
                 .reveal(bounds.y() as f64, bounds.height() as f64, 8.0);
         }
@@ -1189,6 +1201,7 @@ impl LauncherPanel {
         let p = self.clone();
         glib::spawn_future_local(async move {
             if let Ok(list) = rx.recv().await {
+                p.build_app_rows_once(&list);
                 *p.apps.borrow_mut() = list;
                 if p.stack.visible_child_name().as_deref() == Some("search")
                     && p.search_mode.get() == SearchMode::Normal
@@ -1198,6 +1211,63 @@ impl LauncherPanel {
                 }
             }
         });
+    }
+
+    fn build_app_rows_once(&self, apps: &[DesktopApp]) {
+        while let Some(c) = self.app_results_box.first_child() {
+            self.app_results_box.remove(&c);
+        }
+        let mut cache = self.app_rows_cache.borrow_mut();
+        cache.clear();
+        let icon_theme =
+            gtk4::gdk::Display::default().map(|d| gtk4::IconTheme::for_display(&d));
+
+        for app in apps {
+            let icon_widget = Self::build_app_icon(icon_theme.as_ref(), app);
+            let sub = app
+                .generic_name
+                .as_deref()
+                .or(app.comment.as_deref())
+                .unwrap_or("");
+            let row_btn = Self::make_result_row(icon_widget, &app.name, sub);
+            let p_r = self.clone();
+            let app_r = app.clone();
+            row_btn.connect_clicked(move |_| {
+                (p_r.on_close)();
+                if let Err(err) = launcher_backend::launch_app(&app_r, &p_r.terminal_cmd) {
+                    (p_r.on_toast)(&err, true);
+                }
+            });
+            self.app_results_box.append(&row_btn);
+            cache.insert(app.id.clone(), row_btn);
+        }
+        self.apps_reordered.set(false);
+    }
+
+    fn make_result_row(icon_widget: gtk4::Widget, title: &str, sub: &str) -> Button {
+        let row_btn = Button::new();
+        row_btn.add_css_class("iv2-list-row");
+        row_btn.set_can_focus(false);
+        let h = GtkBox::new(Orientation::Horizontal, 12);
+        let col = GtkBox::new(Orientation::Vertical, 1);
+        col.set_hexpand(true);
+        col.set_valign(Align::Center);
+        let t = Label::new(Some(title));
+        t.add_css_class("iv2-tile-title");
+        t.set_halign(Align::Start);
+        t.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        col.append(&t);
+        if !sub.is_empty() {
+            let s = Label::new(Some(sub));
+            s.add_css_class("iv2-sub");
+            s.set_halign(Align::Start);
+            s.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            col.append(&s);
+        }
+        h.append(&icon_widget);
+        h.append(&col);
+        row_btn.set_child(Some(&h));
+        row_btn
     }
 
     fn build_app_icon(icon_theme: Option<&gtk4::IconTheme>, app: &DesktopApp) -> gtk4::Widget {
@@ -1243,21 +1313,85 @@ impl LauncherPanel {
     }
 
     fn update_results(&self, query: &str) {
-        while let Some(c) = self.results_box.first_child() {
-            self.results_box.remove(&c);
+        for old in self.row_widgets.borrow().iter() {
+            old.remove_css_class("selected");
         }
         self.row_widgets.borrow_mut().clear();
 
         let apps = self.apps.borrow();
         let visible = launcher_backend::search_launcher(query, &apps);
-        drop(apps);
+        let is_apps_only = !visible.is_empty()
+            && visible.iter().all(|item| matches!(item, LauncherResult::App(_)));
 
         *self.current_results.borrow_mut() = visible.clone();
         self.selected_idx.set(0);
         self.smooth_scroll.snap(0.0);
 
+        if is_apps_only {
+            self.dynamic_results_box.set_visible(false);
+            self.app_results_box.set_visible(true);
+
+            let matched: HashSet<&str> = visible
+                .iter()
+                .filter_map(|item| match item {
+                    LauncherResult::App(a) => Some(a.id.as_str()),
+                    _ => None,
+                })
+                .collect();
+
+            let cache = self.app_rows_cache.borrow();
+            let mut rows_out = Vec::with_capacity(visible.len());
+            if query.trim().is_empty() {
+                if self.apps_reordered.replace(false) {
+                    let mut prev: Option<Button> = None;
+                    for a in apps.iter() {
+                        if let Some(btn) = cache.get(&a.id) {
+                            self.app_results_box
+                                .reorder_child_after(btn, prev.as_ref());
+                            prev = Some(btn.clone());
+                        }
+                    }
+                }
+                for a in apps.iter() {
+                    if let Some(btn) = cache.get(&a.id) {
+                        btn.set_visible(true);
+                        rows_out.push(btn.clone());
+                    }
+                }
+            } else {
+                for (id, btn) in cache.iter() {
+                    btn.set_visible(matched.contains(id.as_str()));
+                }
+                let mut prev: Option<Button> = None;
+                for item in &visible {
+                    if let LauncherResult::App(a) = item {
+                        if let Some(btn) = cache.get(&a.id) {
+                            self.app_results_box
+                                .reorder_child_after(btn, prev.as_ref());
+                            prev = Some(btn.clone());
+                            rows_out.push(btn.clone());
+                        }
+                    }
+                }
+                self.apps_reordered.set(true);
+            }
+            drop(apps);
+            if let Some(first) = rows_out.first() {
+                first.add_css_class("selected");
+            }
+            *self.row_widgets.borrow_mut() = rows_out;
+            return;
+        }
+        drop(apps);
+
+        self.app_results_box.set_visible(false);
+        self.dynamic_results_box.set_visible(true);
+        while let Some(c) = self.dynamic_results_box.first_child() {
+            self.dynamic_results_box.remove(&c);
+        }
+
         if visible.is_empty() {
-            self.results_box.append(&empty_state(
+            self.dynamic_results_box.append(&empty_state(
                 "󰍉",
                 "No results",
                 "Try another app name, math, or > command",
@@ -1306,38 +1440,16 @@ impl LauncherPanel {
                 ),
             };
 
-            let row_btn = Button::new();
-            row_btn.add_css_class("iv2-list-row");
+            let row_btn = Self::make_result_row(icon_widget, &title, &sub);
             if i == 0 {
                 row_btn.add_css_class("selected");
             }
-            row_btn.set_can_focus(false);
-            let h = GtkBox::new(Orientation::Horizontal, 12);
-            let col = GtkBox::new(Orientation::Vertical, 1);
-            col.set_hexpand(true);
-            col.set_valign(Align::Center);
-            let t = Label::new(Some(&title));
-            t.add_css_class("iv2-tile-title");
-            t.set_halign(Align::Start);
-            t.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            col.append(&t);
-            if !sub.is_empty() {
-                let s = Label::new(Some(&sub));
-                s.add_css_class("iv2-sub");
-                s.set_halign(Align::Start);
-                s.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-                col.append(&s);
-            }
-            h.append(&icon_widget);
-            h.append(&col);
-            row_btn.set_child(Some(&h));
-
             let p_r = self.clone();
             row_btn.connect_clicked(move |_| {
                 p_r.selected_idx.set(i);
                 p_r.activate_selected();
             });
-            self.results_box.append(&row_btn);
+            self.dynamic_results_box.append(&row_btn);
             self.row_widgets.borrow_mut().push(row_btn);
         }
     }

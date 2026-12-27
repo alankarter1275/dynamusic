@@ -338,19 +338,6 @@ pub fn build(app: &Application) -> AppWidgets {
     view_stack.set_transition_duration(130);
     view_stack.set_hhomogeneous(false);
     view_stack.set_vhomogeneous(false);
-    {
-        let mc = main_container.clone();
-        view_stack.connect_visible_child_name_notify(move |vs| {
-            let name = vs.visible_child_name();
-            if name.as_deref() == Some("queue_page") {
-                mc.set_size_request(460, 492);
-            } else if name.as_deref() == Some("lyrics_page") {
-                mc.set_size_request(460, 520);
-            } else {
-                mc.set_size_request(460, 188);
-            }
-        });
-    }
     view_stack.set_hexpand(true);
     view_stack.set_vexpand(true);
 

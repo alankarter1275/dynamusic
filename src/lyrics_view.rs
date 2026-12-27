@@ -509,14 +509,17 @@ impl LyricsPanel {
         if self.active_idx.get() == Some(next) {
             return;
         }
-        self.active_idx.set(Some(next));
-        self.apply_distance_classes(next);
+        let prev = self.active_idx.replace(Some(next));
+        self.apply_distance_classes(prev, next);
         if self.auto_follow.get() {
             self.scroll_to_idx(next, false);
         }
     }
 
     fn apply_tint(&self, rgb: (u8, u8, u8)) {
+        if self.tint_rgb.get() == rgb {
+            return;
+        }
         self.tint_rgb.set(rgb);
         let (r, g, b) = rgb;
         // Ensure strong, crisp contrast even on very dark album covers (like Uska Hi Banana).
@@ -621,29 +624,56 @@ impl LyricsPanel {
         if !plain && self.has_synced.get() {
             if let Some(idx) = lyrics::active_line_index(&lines, self.last_elapsed.get()) {
                 self.active_idx.set(Some(idx));
-                self.apply_distance_classes(idx);
+                self.apply_distance_classes(None, idx);
                 self.scroll_to_idx(idx, true);
             }
         }
     }
 
-    fn apply_distance_classes(&self, active: usize) {
+    fn apply_distance_classes(&self, prev: Option<usize>, active: usize) {
         let btns = self.line_btns.borrow();
-        for (i, b) in btns.iter().enumerate() {
-            for cls in ["active", "dist-1", "dist-2", "dist-3"] {
-                b.remove_css_class(cls);
-            }
-            if i == active {
-                b.add_css_class("active");
+        let len = btns.len();
+        if len == 0 {
+            return;
+        }
+        let apply_one = |i: usize, btn: &Button| {
+            let want = if i == active {
+                "active"
             } else {
-                let d = i.abs_diff(active);
-                if d == 1 {
-                    b.add_css_class("dist-1");
-                } else if d == 2 {
-                    b.add_css_class("dist-2");
-                } else {
-                    b.add_css_class("dist-3");
+                match i.abs_diff(active) {
+                    1 => "dist-1",
+                    2 => "dist-2",
+                    _ => "dist-3",
                 }
+            };
+            for cls in ["active", "dist-1", "dist-2", "dist-3"] {
+                if cls == want {
+                    if !btn.has_css_class(cls) {
+                        btn.add_css_class(cls);
+                    }
+                } else if btn.has_css_class(cls) {
+                    btn.remove_css_class(cls);
+                }
+            }
+        };
+        if let Some(p) = prev {
+            // Only touch the previous ±3 window and the new ±3 window instead of
+            // invalidating CSS on all 60–120 lyric lines every advance.
+            let p_start = p.saturating_sub(3);
+            let p_end = (p + 3).min(len - 1);
+            for i in p_start..=p_end {
+                apply_one(i, &btns[i]);
+            }
+            let a_start = active.saturating_sub(3);
+            let a_end = (active + 3).min(len - 1);
+            for i in a_start..=a_end {
+                if i < p_start || i > p_end {
+                    apply_one(i, &btns[i]);
+                }
+            }
+        } else {
+            for (i, b) in btns.iter().enumerate() {
+                apply_one(i, b);
             }
         }
     }
