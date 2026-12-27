@@ -499,16 +499,7 @@ impl WindowController {
         self.set_bg_close_enabled(false);
 
         if !new_visible {
-            self.morph_box.remove_css_class("expanded");
-            self.morph_box.remove_css_class("floating-mode");
-            self.main_container.remove_css_class("floating-mode");
-            self.morph_box.remove_css_class("clipboard-mode");
-            self.main_container.remove_css_class("clipboard-mode");
-            self.main_container.add_css_class("ui-hide");
             self.main_container.set_can_target(false);
-            if self.state.current_mpd_state.get() != MpdState::Stopped {
-                self.morph_box.add_css_class("music-playing");
-            }
             self.clear_mini_classes();
             self.morph_box.snap_to(false);
             self.window.set_visible(false);
