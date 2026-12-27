@@ -12,8 +12,6 @@
 //!   rapid open/close clicks interrupt cleanly mid-flight.
 //! - Old content fades out in the first third (`0.0..0.333`); new content fades
 //!   in across the remaining two thirds (`0.333..1.0`).
-//! - Logs click-to-first-frame latency and every frame duration to stderr so
-//!   any blank gap or frame hitch is visible immediately.
 
 use gtk4::gdk;
 use gtk4::glib;
@@ -24,10 +22,9 @@ use gtk4::subclass::prelude::*;
 use gtk4::{Orientation, SizeRequestMode, Snapshot, Widget};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
 
-const OPEN_DURATION_MS: f64 = 280.0;
-const CLOSE_DURATION_MS: f64 = 220.0;
+const OPEN_DURATION_MS: f64 = 350.0;
+const CLOSE_DURATION_MS: f64 = 350.0;
 const PILL_RADIUS: f32 = 22.0;
 const CARD_RADIUS: f32 = 36.0;
 const FADE_SPLIT: f64 = 1.0 / 3.0;
@@ -37,10 +34,29 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
+/// Evaluates CSS `cubic-bezier(0.2, 0.55, 0.25, 1.0)` (dynisland's curve).
 #[inline]
-fn ease_out_cubic(t: f64) -> f64 {
-    let inv = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - inv * inv * inv
+fn dynisland_bezier(t: f64) -> f64 {
+    let u = t.clamp(0.0, 1.0);
+    if u <= 0.0 || u >= 1.0 {
+        return u;
+    }
+    let (x1, y1, x2, y2) = (0.2_f64, 0.55_f64, 0.25_f64, 1.0_f64);
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    for _ in 0..16 {
+        let s = 0.5 * (lo + hi);
+        let inv = 1.0 - s;
+        let bx = 3.0 * inv * inv * s * x1 + 3.0 * inv * s * s * x2 + s * s * s;
+        if bx < u {
+            lo = s;
+        } else {
+            hi = s;
+        }
+    }
+    let s = 0.5 * (lo + hi);
+    let inv = 1.0 - s;
+    3.0 * inv * inv * s * y1 + 3.0 * inv * s * s * y2 + s * s * s
 }
 
 fn measure_child(child: &Widget) -> (f64, f64) {
@@ -107,7 +123,6 @@ mod imp {
         pub(super) state: Rc<RefCell<MorphState>>,
         pub on_finish: RefCell<Option<Rc<dyn Fn(bool)>>>,
         pub tick_id: RefCell<Option<gtk4::TickCallbackId>>,
-        pub last_click: Cell<Option<Instant>>,
     }
 
     #[glib::object_subclass]
@@ -165,7 +180,6 @@ mod imp {
         }
 
         fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
-            let t0 = Instant::now();
             let st = *self.state.borrow();
             let alloc_pill = st.animating || !st.target_expanded;
             let alloc_card = st.animating || st.target_expanded;
@@ -189,13 +203,9 @@ mod imp {
                 let alloc = gtk4::Allocation::new(x, 0, cw_i, ch_i);
                 child.size_allocate(&alloc, -1);
             }
-            if st.animating {
-                eprintln!("[morph]   size_allocate({width}): {:.2}ms", t0.elapsed().as_secs_f64() * 1000.0);
-            }
         }
 
         fn snapshot(&self, snapshot: &Snapshot) {
-            let t0 = Instant::now();
             let obj = self.obj();
             let w = obj.width() as f32;
             let h = obj.height() as f32;
@@ -249,9 +259,6 @@ mod imp {
                 );
                 snapshot.append_border(&rounded, &[2.0; 4], &[acc; 4]);
             }
-            if st.animating {
-                eprintln!("[morph]   snapshot({w:.0}x{h:.0}): {:.2}ms", t0.elapsed().as_secs_f64() * 1000.0);
-            }
         }
     }
 }
@@ -301,21 +308,13 @@ impl IslandMorph {
         self.imp().state.borrow().animating
     }
 
-    /// Record the timestamp right when a user click / IPC command enters `open_room` or `close`.
-    pub fn mark_trigger(&self) {
-        self.imp().last_click.set(Some(Instant::now()));
-    }
-
     /// Smoothly morph from the CURRENT rendered size to `expanded` (`true` = card, `false` = pill).
     /// Interruptible mid-flight: if already animating, starts smoothly from the current interpolated size.
-    pub fn morph_to(&self, expanded: bool, label: &'static str) {
+    pub fn morph_to(&self, expanded: bool) {
         let imp = self.imp();
         let (Some(pill), Some(card)) = (imp.pill.borrow().clone(), imp.card.borrow().clone()) else {
             return;
         };
-
-        let trigger_at = imp.last_click.get().unwrap_or_else(Instant::now);
-        let setup_start = Instant::now();
 
         // Cancel any previous tick callback cleanly before starting the new one.
         if let Some(id) = imp.tick_id.borrow_mut().take() {
@@ -394,11 +393,6 @@ impl IslandMorph {
             next_gen
         };
 
-        eprintln!(
-            "[morph] {label} queued ({start_w:.0}x{start_h:.0} -> {target_w:.0}x{target_h:.0}, setup={:.2}ms)",
-            setup_start.elapsed().as_secs_f64() * 1000.0
-        );
-
         self.queue_resize();
         self.queue_draw();
 
@@ -406,8 +400,6 @@ impl IslandMorph {
         let pill_r = pill.clone();
         let card_r = card.clone();
         let first_frame_us = Cell::new(None::<i64>);
-        let last_frame_us = Cell::new(None::<i64>);
-        let frame_count = Cell::new(0_u32);
         let id = self.add_tick_callback(move |w, clock| {
             let now_us = clock.frame_time();
             let Some(this) = w.downcast_ref::<IslandMorph>() else {
@@ -417,29 +409,19 @@ impl IslandMorph {
                 return glib::ControlFlow::Break;
             }
 
-            let f_num = frame_count.get() + 1;
-            frame_count.set(f_num);
-
             let start_us = match first_frame_us.get() {
                 Some(s) => s,
                 None => {
                     first_frame_us.set(Some(now_us));
-                    last_frame_us.set(Some(now_us));
-                    eprintln!(
-                        "[morph] {label} click->first_frame: {:.1}ms",
-                        trigger_at.elapsed().as_secs_f64() * 1000.0
-                    );
                     now_us
                 }
             };
-            let dt_ms = ((now_us - last_frame_us.get().unwrap_or(now_us)) as f64 / 1000.0).max(0.0);
-            last_frame_us.set(Some(now_us));
 
             let elapsed_ms = ((now_us - start_us) as f64 / 1000.0).max(0.0);
             let mut finish_expanded = None;
             {
                 let mut st = state_r.borrow_mut();
-                // Re-measure target once on frame 1 after CSS classes have settled.
+                // Re-measure target once on frame 1 after size requests have settled.
                 if st.needs_target_refresh {
                     st.needs_target_refresh = false;
                     let tgt = if st.target_expanded { &card_r } else { &pill_r };
@@ -449,7 +431,7 @@ impl IslandMorph {
                 }
 
                 let t = (elapsed_ms / st.duration_ms).clamp(0.0, 1.0);
-                let eased = ease_out_cubic(t);
+                let eased = dynisland_bezier(t);
 
                 st.progress = t;
                 st.cur_w = lerp(st.start_w, st.target_w, eased);
@@ -466,11 +448,6 @@ impl IslandMorph {
                     st.card_alpha = old_alpha;
                     st.pill_alpha = new_alpha;
                 }
-
-                eprintln!(
-                    "[morph] {label} frame {f_num:>2}: dt={dt_ms:>5.1}ms  t={t:.2}  size={:.0}x{:.0}  r={:.1}  p={:.2} c={:.2}",
-                    st.cur_w, st.cur_h, st.cur_r, st.pill_alpha, st.card_alpha
-                );
 
                 if t >= 1.0 {
                     st.animating = false;
@@ -489,10 +466,6 @@ impl IslandMorph {
             if let Some(exp) = finish_expanded {
                 pill_r.set_can_target(!exp);
                 card_r.set_can_target(exp);
-                eprintln!(
-                    "[morph] {label} done: total={:.1}ms ({f_num} frames)",
-                    trigger_at.elapsed().as_secs_f64() * 1000.0
-                );
                 let cb = this.imp().on_finish.borrow().clone();
                 if let Some(cb) = cb {
                     cb(exp);

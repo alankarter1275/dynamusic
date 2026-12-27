@@ -390,7 +390,6 @@ impl WindowController {
     }
 
     pub fn open_room(&self, room: Room) {
-        self.morph_box.mark_trigger();
         let target_mode = TransitionState::target_mode_for(room);
         let (prev_mode, was_visible, was_animating, token) = {
             let mut ts = self.state.transition.borrow_mut();
@@ -425,12 +424,11 @@ impl WindowController {
         }
 
         // Smoothly morph pill -> card from CURRENT rendered size via add_tick_callback.
-        self.morph_box.morph_to(true, room.as_name());
+        self.morph_box.morph_to(true);
         self.notify_change();
     }
 
     pub fn close(&self) {
-        self.morph_box.mark_trigger();
         self.window
             .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
         self.set_bg_close_enabled(false);
@@ -457,7 +455,7 @@ impl WindowController {
 
         // Smoothly morph card -> pill; keep card visible & room classes intact
         // until IslandMorph::on_finish runs when the animation ends.
-        self.morph_box.morph_to(false, "close");
+        self.morph_box.morph_to(false);
         self.notify_change();
     }
 
