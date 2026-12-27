@@ -2120,7 +2120,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let lp_skip_pill = lp_skip_default.clone();
         let cd_pill = countdown.clone();
         open_gesture.connect_pressed(move |gesture, _, x, y| {
-            if wc.is_expanded() {
+            if wc.is_expanded() || w.morph_box.is_animating() {
                 return;
             }
             if let Some(widget) = gesture.widget() {
@@ -2183,9 +2183,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 .unwrap_or(Room::ActionCenter);
             wc.open_room(target);
         });
-        // Attach to bg_catcher so clicks in the top margin (y=0..8) and halo
-        // around the pill open it effortlessly instead of falling through.
-        widgets.bg_catcher.add_controller(open_gesture);
+        // Attach directly to morph_box so only clicks on the pill itself open it
+        // (clicking above, below, or beside the pill passes through untouched).
+        widgets.morph_box.add_controller(open_gesture);
 
         // Drag-and-drop directly onto the pill (files from file manager / downloads,
         // raw images dragged from browser pages, direct image URLs, or web links).

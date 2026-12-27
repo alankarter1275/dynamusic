@@ -367,6 +367,20 @@ impl WindowController {
             surface.set_input_region(None);
             return;
         }
+        // While closing, the morph box still spans the old card height until
+        // `on_finish` settles. Pass clicks straight through during the shrink
+        // so clicking below the pill never re-opens Action Centre.
+        if self.morph_box.is_animating() {
+            let empty_key = (0, 0, 0, 0);
+            if self.last_input_rect.get() != Some(empty_key) {
+                self.last_input_rect.set(Some(empty_key));
+                let empty = gtk4::cairo::Region::create();
+                surface.set_input_region(Some(&empty));
+                // Force a Wayland surface commit so the new region takes effect immediately.
+                self.morph_box.queue_draw();
+            }
+            return;
+        }
         if let Some(bounds) = self.morph_box.compute_bounds(&self.window) {
             let w = bounds.width().ceil() as i32;
             let h = bounds.height().ceil() as i32;
@@ -377,14 +391,7 @@ impl WindowController {
             }
             let x = bounds.x().floor() as i32;
             let y = bounds.y().floor() as i32;
-            // Cover the top margin (y=0..8, Fitts's law!) plus a tiny side halo
-            // so flicking to the top edge of the screen always hits the pill,
-            // while clicks below the pill pass straight through.
-            let pad_x = 10;
-            let pad_bottom = 2;
-            let left = (x - pad_x).max(0);
-            let bottom = y + h + pad_bottom;
-            let key = (left, 0, w + pad_x * 2, bottom);
+            let key = (x, y, w, h);
             if self.last_input_rect.get() == Some(key) {
                 return;
             }
@@ -392,6 +399,9 @@ impl WindowController {
             let rect = gtk4::cairo::RectangleInt::new(key.0, key.1, key.2, key.3);
             let region = gtk4::cairo::Region::create_rectangle(&rect);
             surface.set_input_region(Some(&region));
+            // Force a Wayland surface commit so the updated pill rect takes effect
+            // immediately instead of waiting for the next clock/battery redraw.
+            self.morph_box.queue_draw();
         }
     }
 
@@ -483,6 +493,7 @@ impl WindowController {
         // Smoothly morph card -> pill; keep card visible & room classes intact
         // until IslandMorph::on_finish runs when the animation ends.
         self.morph_box.morph_to(false);
+        self.sync_input_region();
         self.notify_change();
     }
 
