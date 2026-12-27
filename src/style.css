@@ -119,6 +119,9 @@ entry:focus-visible {
 .iv2-panel {
     padding: 18px;
 }
+.iv2-panel.iv2-panel-convert {
+    padding: 16px;
+}
 
 .iv2-tile {
     background-color: @surface;

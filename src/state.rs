@@ -419,7 +419,7 @@ impl WindowController {
         self.bg_catcher.set_visible(true);
         self.main_container.set_visible(true);
         self.main_container.set_can_target(true);
-        self.apply_room_classes(room);
+        let (target_w, target_h) = self.apply_room_classes(room);
         self.show_room(room);
         self.hide_mini_views();
 
@@ -430,8 +430,9 @@ impl WindowController {
         self.window.present();
 
         if prev_mode != WindowMode::Collapsed && was_visible && !was_animating {
-            // Already open (switching room directly): no pill->card morph needed.
+            // Already open (switching room directly): tween card size smoothly without showing the pill.
             self.state.transition.borrow_mut().finish_anim(token);
+            self.morph_box.morph_card_to(target_w as f64, target_h as f64);
             self.notify_change();
             return;
         }
@@ -439,6 +440,14 @@ impl WindowController {
         // Smoothly morph pill -> card from CURRENT rendered size via add_tick_callback.
         self.morph_box.morph_to(true);
         self.notify_change();
+    }
+
+    /// Update the expanded card's target size and tween smoothly if already open.
+    pub fn morph_card_size(&self, w: i32, h: i32) {
+        self.main_container.set_size_request(w, h);
+        if self.is_expanded() {
+            self.morph_box.morph_card_to(w as f64, h as f64);
+        }
     }
 
     pub fn close(&self) {
@@ -472,7 +481,7 @@ impl WindowController {
         self.notify_change();
     }
 
-    fn apply_room_classes(&self, room: Room) {
+    fn apply_room_classes(&self, room: Room) -> (i32, i32) {
         // Set size directly via set_size_request instead of toggling CSS classes
         // on `morph_box` or `main_container` — mutating classes on an ancestor of
         // all 9 rooms invalidates 2,000+ CSS nodes (~400ms stall on every open!).
@@ -487,6 +496,7 @@ impl WindowController {
             Room::Notifications => (530, 430),
         };
         self.main_container.set_size_request(w, h);
+        (w, h)
     }
 
     fn cleanup_room_classes(&self) {

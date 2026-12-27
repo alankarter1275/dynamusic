@@ -38,6 +38,7 @@ pub struct ClipboardPanel {
     kind: Rc<Cell<ClipKind>>,
     source: Rc<Cell<ClipSource>>,
     is_open: Rc<Cell<bool>>,
+    loaded_for: Rc<Cell<Option<(ClipKind, ClipSource)>>>,
     is_editing: Rc<Cell<bool>>,
     is_quicklook: Rc<Cell<bool>>,
     wipe_armed: Rc<Cell<bool>>,
@@ -382,6 +383,7 @@ impl ClipboardPanel {
             kind: Rc::new(Cell::new(ClipKind::Text)),
             source: Rc::new(Cell::new(ClipSource::History)),
             is_open: Rc::new(Cell::new(false)),
+            loaded_for: Rc::new(Cell::new(None)),
             is_editing: Rc::new(Cell::new(false)),
             is_quicklook: Rc::new(Cell::new(false)),
             wipe_armed: Rc::new(Cell::new(false)),
@@ -607,11 +609,15 @@ impl ClipboardPanel {
             self.cancel_edit();
             self.sync_chrome();
             if !was_open || kind_changed || self.all_items.borrow().is_empty() {
-                self.search_entry.set_text("");
-                self.selected_order.borrow_mut().clear();
-                self.all_items.borrow_mut().clear();
-                self.visible_items.borrow_mut().clear();
-                self.rebuild_grid();
+                if kind_changed {
+                    self.search_entry.set_text("");
+                    self.selected_order.borrow_mut().clear();
+                    self.all_items.borrow_mut().clear();
+                    self.visible_items.borrow_mut().clear();
+                    self.loaded_for.set(None);
+                    self.rebuild_grid();
+                }
+                // Keep the previous cards and thumbnails visible while refreshing in place.
                 self.refresh_from_disk();
             }
             if self.kind.get() == ClipKind::Text {
@@ -647,6 +653,7 @@ impl ClipboardPanel {
         self.selected_order.borrow_mut().clear();
         self.all_items.borrow_mut().clear();
         self.visible_items.borrow_mut().clear();
+        self.loaded_for.set(None);
         self.sync_chrome();
         self.rebuild_grid();
         self.refresh_from_disk();
@@ -662,14 +669,8 @@ impl ClipboardPanel {
         self.smooth_scroll.cancel();
         self.ql_gen.set(self.ql_gen.get().wrapping_add(1));
         self.list_gen.set(self.list_gen.get().wrapping_add(1));
-        while let Some(c) = self.grid.first_child() {
-            self.grid.remove(&c);
-        }
-        self.card_buttons.borrow_mut().clear();
-        self.card_badges.borrow_mut().clear();
-        self.img_slots.borrow_mut().clear();
-        self.thumb_queue.borrow_mut().clear();
         self.ql_picture.set_paintable(None::<&Texture>);
+        // Keep the previous cards and thumbnails so reopening is instant with no empty flash.
     }
 
     pub fn handle_key(&self, keyval: Key, mask: ModifierType, _entry_focused: bool) -> bool {
@@ -883,8 +884,26 @@ impl ClipboardPanel {
                 if p.list_gen.get() != token {
                     return;
                 }
+                let key = (kind, src);
+                let unchanged = p.loaded_for.get() == Some(key)
+                    && p.all_items.borrow().len() == items.len()
+                    && p.all_items
+                        .borrow()
+                        .iter()
+                        .zip(items.iter())
+                        .all(|(a, b)| {
+                            a.id == b.id
+                                && a.source == b.source
+                                && a.title == b.title
+                                && a.meta == b.meta
+                        });
+                p.loaded_for.set(Some(key));
                 *p.all_items.borrow_mut() = items;
-                p.apply_filter();
+                if !unchanged {
+                    p.apply_filter();
+                } else {
+                    p.sync_badges_and_dock();
+                }
             },
         );
     }
@@ -931,6 +950,11 @@ impl ClipboardPanel {
 
         let items = self.visible_items.borrow().clone();
         let is_empty = items.is_empty();
+        if is_empty && self.loaded_for.get().is_none() {
+            self.empty_box.set_visible(false);
+            self.scroll.set_visible(true);
+            return;
+        }
         self.empty_box.set_visible(is_empty);
         self.scroll.set_visible(!is_empty);
         if is_empty {

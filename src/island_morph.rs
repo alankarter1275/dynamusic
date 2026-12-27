@@ -10,8 +10,8 @@
 //!   top, so card contents never reflow while morphing.
 //! - `add_tick_callback` drives progress from the CURRENT animated size so
 //!   rapid open/close clicks interrupt cleanly mid-flight.
-//! - Old content fades out in the first third (`0.0..0.333`); new content fades
-//!   in across the remaining two thirds (`0.333..1.0`).
+//! - Overlapping crossfade: old content fades out over `0.0..0.2` and new
+//!   content fades in over `0.1..0.6`, so the island is never an empty box.
 
 use gtk4::gdk;
 use gtk4::glib;
@@ -27,7 +27,9 @@ const OPEN_DURATION_MS: f64 = 350.0;
 const CLOSE_DURATION_MS: f64 = 350.0;
 const PILL_RADIUS: f32 = 22.0;
 const CARD_RADIUS: f32 = 36.0;
-const FADE_SPLIT: f64 = 1.0 / 3.0;
+const FADE_OUT_END: f64 = 0.2;
+const FADE_IN_START: f64 = 0.1;
+const FADE_IN_END: f64 = 0.6;
 
 #[inline]
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
@@ -83,8 +85,11 @@ pub(crate) struct MorphState {
     cur_r: f64,
     duration_ms: f64,
     /// Opacity multipliers for snapshot drawing.
+    start_pill_alpha: f64,
+    start_card_alpha: f64,
     pill_alpha: f64,
     card_alpha: f64,
+    card_only_morph: bool,
     anim_gen: u64,
     needs_target_refresh: bool,
 }
@@ -105,8 +110,11 @@ impl Default for MorphState {
             cur_h: 44.0,
             cur_r: PILL_RADIUS as f64,
             duration_ms: OPEN_DURATION_MS,
+            start_pill_alpha: 1.0,
+            start_card_alpha: 0.0,
             pill_alpha: 1.0,
             card_alpha: 0.0,
+            card_only_morph: false,
             anim_gen: 0,
             needs_target_refresh: false,
         }
@@ -337,31 +345,32 @@ impl IslandMorph {
             id.remove();
         }
 
-        // Capture current rendered size BEFORE making target visible.
-        let (start_w, start_h, start_r) = {
+        // Capture current rendered size and opacities BEFORE making target visible
+        // so mid-flight interrupts never snap width, height, radius, or opacity.
+        let (start_w, start_h, start_r, start_pill_alpha, start_card_alpha) = {
             let st = imp.state.borrow();
             if st.animating {
-                (st.cur_w, st.cur_h, st.cur_r)
+                (st.cur_w, st.cur_h, st.cur_r, st.pill_alpha, st.card_alpha)
             } else {
                 let w = self.width() as f64;
                 let h = self.height() as f64;
-                if w > 1.0 && h > 1.0 {
-                    let r = if st.target_expanded {
-                        CARD_RADIUS as f64
-                    } else {
-                        PILL_RADIUS as f64
-                    };
-                    (w, h, r)
+                let r = if st.target_expanded {
+                    CARD_RADIUS as f64
+                } else {
+                    PILL_RADIUS as f64
+                };
+                let (sw, sh) = if w > 1.0 && h > 1.0 {
+                    (w, h)
                 } else {
                     let src = if st.target_expanded { &card } else { &pill };
-                    let (sw, sh) = measure_child(src);
-                    let r = if st.target_expanded {
-                        CARD_RADIUS as f64
-                    } else {
-                        PILL_RADIUS as f64
-                    };
-                    (sw, sh, r)
-                }
+                    measure_child(src)
+                };
+                let (pa, ca) = if st.target_expanded {
+                    (0.0, 1.0)
+                } else {
+                    (1.0, 0.0)
+                };
+                (sw, sh, r, pa, ca)
             }
         };
 
@@ -401,20 +410,112 @@ impl IslandMorph {
                 cur_h: start_h,
                 cur_r: start_r,
                 duration_ms,
-                pill_alpha: if expanded { 1.0 } else { 0.0 },
-                card_alpha: if expanded { 0.0 } else { 1.0 },
+                start_pill_alpha,
+                start_card_alpha,
+                pill_alpha: start_pill_alpha,
+                card_alpha: start_card_alpha,
+                card_only_morph: false,
                 anim_gen: next_gen,
                 needs_target_refresh: true,
             };
             next_gen
         };
 
+        self.start_tick(token, pill, card);
+    }
+
+    /// Smoothly tween card size while already expanded (room switch, queue/lyrics,
+    /// subpage resize, calendar expand) without ever showing the pill.
+    pub fn morph_card_to(&self, target_w: f64, target_h: f64) {
+        let imp = self.imp();
+        let (Some(pill), Some(card)) = (imp.pill.borrow().clone(), imp.card.borrow().clone()) else {
+            return;
+        };
+
+        let tw = target_w.max(1.0);
+        let th = target_h.max(1.0);
+
+        {
+            let mut st = imp.state.borrow_mut();
+            if st.animating && st.target_expanded && !st.card_only_morph {
+                // Mid pill->card open: update target size without cutting off the crossfade.
+                st.target_w = tw;
+                st.target_h = th;
+                return;
+            }
+        }
+
+        let (start_w, start_h, start_r, same_target) = {
+            let st = imp.state.borrow();
+            let sw = if st.animating {
+                st.cur_w
+            } else {
+                self.width() as f64
+            };
+            let sh = if st.animating {
+                st.cur_h
+            } else {
+                self.height() as f64
+            };
+            let sr = if st.animating {
+                st.cur_r
+            } else {
+                CARD_RADIUS as f64
+            };
+            let same = st.target_expanded
+                && !st.animating
+                && (sw - tw).abs() < 1.0
+                && (sh - th).abs() < 1.0;
+            (sw.max(1.0), sh.max(1.0), sr, same)
+        };
+        if same_target {
+            return;
+        }
+
+        if let Some(id) = imp.tick_id.borrow_mut().take() {
+            id.remove();
+        }
+
+        pill.set_can_target(false);
+        card.set_can_target(true);
+
+        let token = {
+            let mut st = imp.state.borrow_mut();
+            let next_gen = st.anim_gen.wrapping_add(1);
+            *st = MorphState {
+                target_expanded: true,
+                animating: true,
+                progress: 0.0,
+                start_w,
+                start_h,
+                start_r,
+                target_w: tw,
+                target_h: th,
+                target_r: CARD_RADIUS as f64,
+                cur_w: start_w,
+                cur_h: start_h,
+                cur_r: start_r,
+                duration_ms: OPEN_DURATION_MS,
+                start_pill_alpha: 0.0,
+                start_card_alpha: 1.0,
+                pill_alpha: 0.0,
+                card_alpha: 1.0,
+                card_only_morph: true,
+                anim_gen: next_gen,
+                needs_target_refresh: false,
+            };
+            next_gen
+        };
+
+        self.start_tick(token, pill, card);
+    }
+
+    fn start_tick(&self, token: u64, pill_r: Widget, card_r: Widget) {
+        let imp = self.imp();
         self.queue_resize();
         self.queue_draw();
 
         let state_r = imp.state.clone();
-        let pill_r = pill.clone();
-        let card_r = card.clone();
         let first_frame_us = Cell::new(None::<i64>);
         let id = self.add_tick_callback(move |w, clock| {
             let now_us = clock.frame_time();
@@ -454,19 +555,26 @@ impl IslandMorph {
                 st.cur_h = lerp(st.start_h, st.target_h, eased);
                 st.cur_r = lerp(st.start_r, st.target_r, eased);
 
-                // Old content fades out in the first third; new fades in after it.
-                let old_alpha = (1.0 - t / FADE_SPLIT).clamp(0.0, 1.0);
-                let new_alpha = ((t - FADE_SPLIT) / (1.0 - FADE_SPLIT)).clamp(0.0, 1.0);
-                if st.target_expanded {
-                    st.pill_alpha = old_alpha;
-                    st.card_alpha = new_alpha;
+                if st.card_only_morph {
+                    st.pill_alpha = 0.0;
+                    st.card_alpha = 1.0;
                 } else {
-                    st.card_alpha = old_alpha;
-                    st.pill_alpha = new_alpha;
+                    // Overlapping crossfade starting from current opacities:
+                    // old fades out 0.0..0.2, new fades in 0.1..0.6.
+                    let out_t = (t / FADE_OUT_END).clamp(0.0, 1.0);
+                    let in_t = ((t - FADE_IN_START) / (FADE_IN_END - FADE_IN_START)).clamp(0.0, 1.0);
+                    if st.target_expanded {
+                        st.pill_alpha = lerp(st.start_pill_alpha, 0.0, out_t);
+                        st.card_alpha = lerp(st.start_card_alpha, 1.0, in_t);
+                    } else {
+                        st.card_alpha = lerp(st.start_card_alpha, 0.0, out_t);
+                        st.pill_alpha = lerp(st.start_pill_alpha, 1.0, in_t);
+                    }
                 }
 
                 if t >= 1.0 {
                     st.animating = false;
+                    st.card_only_morph = false;
                     st.cur_w = st.target_w;
                     st.cur_h = st.target_h;
                     st.cur_r = st.target_r;

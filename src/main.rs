@@ -1338,7 +1338,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         ))
     };
     action_center.set_on_subpage_change({
-        let mc = widgets.main_container.clone();
         let wc_ac = win_ctrl.clone();
         move |mode_cls| {
             if wc_ac.active_room() != Room::ActionCenter {
@@ -1350,7 +1349,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 "wifi-pw-card-mode" => (430, 230),
                 _ => (430, 540),
             };
-            mc.set_size_request(w, h);
+            wc_ac.morph_card_size(w, h);
         }
     });
     widgets
@@ -1374,12 +1373,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
 
     let calendar_panel = calendar_view::CalendarPanel::new();
     {
-        let mc = widgets.main_container.clone();
+        let wc_cal = win_ctrl.clone();
         calendar_panel.set_on_mode_change(move |is_cal| {
             if is_cal {
-                mc.set_size_request(430, 334);
+                wc_cal.morph_card_size(430, 334);
             } else {
-                mc.set_size_request(430, 140);
+                wc_cal.morph_card_size(430, 140);
             }
         });
     }
@@ -1601,7 +1600,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         )
     };
     launcher_panel.set_on_subpage_change({
-        let mc = widgets.main_container.clone();
         let wc_lp = win_ctrl.clone();
         move |mode_cls| {
             if wc_lp.active_room() != Room::Launcher {
@@ -1618,7 +1616,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 "weather-card-mode" => (430, 346),
                 _ => (430, 410),
             };
-            mc.set_size_request(w, h);
+            wc_lp.morph_card_size(w, h);
         }
     });
     widgets
@@ -1628,6 +1626,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone());
     {
         let st_h = state.clone();
+        let wc_m = win_ctrl.clone();
         widgets.view_stack.connect_visible_child_name_notify(move |vs| {
             let h = match vs.visible_child_name().as_deref() {
                 Some("queue_page") => 492,
@@ -1635,6 +1634,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 _ => 188,
             };
             st_h.music_card_h.set(h);
+            if wc_m.active_room() == Room::Music {
+                wc_m.morph_card_size(460, h);
+            }
         });
     }
     {
@@ -2635,7 +2637,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 }
             });
     }
-    // Gentle Island v2 battery + Wi-Fi connected status (every 30s).
+    // Fast, zero-fork Wi-Fi icon updates via sysfs (every 2s, only on change)
+    // alongside gentle battery refresh (every 30s; plug/unplug has its own event watcher).
     {
         let (stat_tx, stat_rx) =
             async_channel::bounded::<(Option<pill_data::BatteryInfo>, bool)>(4);
@@ -2649,28 +2652,32 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let _ = std::thread::Builder::new()
             .name("dynamusic-pill-status".to_string())
             .stack_size(256 * 1024)
-            .spawn(move || loop {
-                let bat = pill_data::read_battery();
-                let wifi_connected = std::process::Command::new("iwctl")
-                    .args(["station", "wlan0", "show"])
-                    .stdin(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-                    .is_some_and(|out| {
-                        out.lines().any(|l| {
-                            let clean = system::strip_ansi(l);
-                            let low = clean.to_ascii_lowercase();
-                            low.contains("state") && low.contains("connected")
-                                && !low.contains("disconnected")
-                        })
-                    });
-                if stat_tx.send_blocking((bat, wifi_connected)).is_err() {
-                    return;
+            .spawn(move || {
+                let mut tick = 0_u32;
+                let mut last_wifi: Option<bool> = None;
+                let mut last_bat: Option<Option<pill_data::BatteryInfo>> = None;
+                loop {
+                    let wifi_connected = read_wifi_operstate_up();
+                    let refresh_bat = tick == 0 || tick % 15 == 0;
+                    let bat = if refresh_bat {
+                        pill_data::read_battery()
+                    } else {
+                        last_bat.clone().flatten()
+                    };
+                    let wifi_changed = last_wifi != Some(wifi_connected);
+                    let bat_changed = refresh_bat && last_bat.as_ref() != Some(&bat);
+                    if wifi_changed || bat_changed {
+                        last_wifi = Some(wifi_connected);
+                        if refresh_bat {
+                            last_bat = Some(bat.clone());
+                        }
+                        if stat_tx.send_blocking((bat, wifi_connected)).is_err() {
+                            return;
+                        }
+                    }
+                    tick = tick.wrapping_add(1);
+                    std::thread::sleep(std::time::Duration::from_secs(2));
                 }
-                std::thread::sleep(std::time::Duration::from_secs(30));
             });
     }
     // Instant event-driven battery updates (plug/unplug & charge changes) with 0% idle CPU.
@@ -2923,4 +2930,31 @@ fn next_drop_cache_path(ext: &str) -> Option<std::path::PathBuf> {
         .ok()?
         .as_millis();
     Some(dir.join(format!("drop-{ms}.{ext}")))
+}
+
+/// Zero-fork Wi-Fi link check via sysfs (`operstate == "up"`).
+fn read_wifi_operstate_up() -> bool {
+    if let Ok(state) = std::fs::read_to_string("/sys/class/net/wlan0/operstate") {
+        if state.trim() == "up" {
+            return true;
+        }
+    }
+    let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with("wl") || name_str == "wlan0" {
+            continue;
+        }
+        if let Ok(state) = std::fs::read_to_string(entry.path().join("operstate")) {
+            if state.trim() == "up" {
+                return true;
+            }
+        }
+    }
+    false
 }

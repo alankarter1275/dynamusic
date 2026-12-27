@@ -412,6 +412,7 @@ impl LauncherPanel {
         // ====================================================================
         let conv_app_page = GtkBox::new(Orientation::Vertical, 12);
         conv_app_page.add_css_class("iv2-panel");
+        conv_app_page.add_css_class("iv2-panel-convert");
         let st_cvb = stack.clone();
         let (cv_hdr, _) = panel_header(
             "Unit Converter",
