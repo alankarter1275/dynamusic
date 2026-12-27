@@ -324,7 +324,11 @@ impl WindowController {
                     c_fin.window.set_visible(target_vis);
                 }
             }
-            c_fin.sync_input_region();
+            if !expanded {
+                c_fin.schedule_input_region_sync();
+            } else {
+                c_fin.sync_input_region();
+            }
             c_fin.notify_change();
         });
 
@@ -373,10 +377,11 @@ impl WindowController {
             }
             let x = bounds.x().floor() as i32;
             let y = bounds.y().floor() as i32;
-            // Cover the top margin (y=0..8, Fitts's law!) plus a forgiving halo
-            // so flicking to the top edge of the screen always hits the pill.
+            // Cover the top margin (y=0..8, Fitts's law!) plus a tiny side halo
+            // so flicking to the top edge of the screen always hits the pill,
+            // while clicks below the pill pass straight through.
             let pad_x = 10;
-            let pad_bottom = 8;
+            let pad_bottom = 2;
             let left = (x - pad_x).max(0);
             let bottom = y + h + pad_bottom;
             let key = (left, 0, w + pad_x * 2, bottom);

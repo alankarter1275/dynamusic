@@ -364,6 +364,8 @@ impl IslandMorph {
         if let Some(id) = imp.tick_id.borrow_mut().take() {
             id.remove();
         }
+        // Force `on_collapsed_alloc` to fire again once layout settles after close.
+        imp.last_collapsed_alloc.set((0, 0));
 
         // Capture current rendered size and opacities BEFORE making target visible
         // so mid-flight interrupts never snap width, height, radius, or opacity.
