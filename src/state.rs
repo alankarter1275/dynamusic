@@ -240,6 +240,7 @@ pub struct WindowController {
     room_stack: Stack,
     close_gesture: GestureClick,
     last_input_rect: Rc<Cell<Option<(i32, i32, i32, i32)>>>,
+    pending_card_size: Rc<Cell<Option<(i32, i32)>>>,
     on_change: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
@@ -272,6 +273,7 @@ impl WindowController {
             room_stack,
             close_gesture,
             last_input_rect: Rc::new(Cell::new(None)),
+            pending_card_size: Rc::new(Cell::new(None)),
             on_change: Rc::new(RefCell::new(None)),
         };
 
@@ -327,6 +329,9 @@ impl WindowController {
             if !expanded {
                 c_fin.schedule_input_region_sync();
             } else {
+                if let Some((pw, ph)) = c_fin.pending_card_size.take() {
+                    c_fin.main_container.set_size_request(pw, ph);
+                }
                 c_fin.sync_input_region();
             }
             c_fin.notify_change();
@@ -434,6 +439,7 @@ impl WindowController {
         self.bg_catcher.set_visible(true);
         self.main_container.set_visible(true);
         self.main_container.set_can_target(true);
+        self.pending_card_size.set(None);
         let (target_w, target_h) = self.apply_room_classes(room);
         self.show_room(room);
         self.hide_mini_views();
@@ -458,14 +464,28 @@ impl WindowController {
     }
 
     /// Update the expanded card's target size and tween smoothly if already open.
+    /// When shrinking, hold `main_container` at the taller size until the morph
+    /// finishes so outgoing pages (Lyrics/Queue) aren't squished or shifted off
+    /// the top edge while `IslandMorph`'s rounded clip sweeps upward.
     pub fn morph_card_size(&self, w: i32, h: i32) {
-        self.main_container.set_size_request(w, h);
         if self.is_expanded() {
+            let (_, cur_h) = self.main_container.size_request();
+            if cur_h > h {
+                self.pending_card_size.set(Some((w, h)));
+                self.main_container.set_size_request(w, cur_h);
+            } else {
+                self.pending_card_size.set(None);
+                self.main_container.set_size_request(w, h);
+            }
             self.morph_box.morph_card_to(w as f64, h as f64);
+        } else {
+            self.pending_card_size.set(None);
+            self.main_container.set_size_request(w, h);
         }
     }
 
     pub fn close(&self) {
+        self.pending_card_size.set(None);
         self.window
             .set_keyboard_mode(TransitionState::keyboard_mode_for(WindowMode::Collapsed));
         self.set_bg_close_enabled(false);

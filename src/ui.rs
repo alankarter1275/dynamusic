@@ -335,7 +335,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let view_stack = Stack::new();
     view_stack.set_transition_type(StackTransitionType::Crossfade);
-    view_stack.set_transition_duration(130);
+    view_stack.set_transition_duration(180);
     view_stack.set_hhomogeneous(false);
     view_stack.set_vhomogeneous(false);
     view_stack.set_hexpand(true);
@@ -537,8 +537,11 @@ pub fn build(app: &Application) -> AppWidgets {
     med_card.append(&art_volume_overlay);
     med_card.append(&right_col);
 
-    player_box.set_valign(Align::Fill);
-    player_box.set_vexpand(true);
+    // Pin compact player at y=0 with its fixed 188px height so expanding/shrinking
+    // to Lyrics (520px) or Queue (492px) never pushes album art off the top/bottom.
+    player_box.set_size_request(-1, 188);
+    player_box.set_valign(Align::Start);
+    player_box.set_vexpand(false);
     player_box.add_css_class("iv2-med-wrap");
     player_box.append(&med_card);
 
