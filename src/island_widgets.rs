@@ -124,7 +124,8 @@ impl SplitSlider {
                     let _ = cr.fill();
                 }
 
-                // Icon inside left edge of filled part
+                // Icon centered using full glyph extents (x_bearing & y_bearing) inside
+                // a 34px-wide slot on the left edge of the filled bar.
                 if fill_w >= 26.0 {
                     let glyph = ico_ref.borrow();
                     cr.set_source_rgb(icon_col.0, icon_col.1, icon_col.2);
@@ -135,8 +136,9 @@ impl SplitSlider {
                     );
                     cr.set_font_size(16.0);
                     if let Ok(ext) = cr.text_extents(&glyph) {
-                        let tx = 12.0;
-                        let ty = bar_y + (bar_h + ext.height()) / 2.0 - 1.0;
+                        let slot_w = fill_w.min(34.0);
+                        let tx = slot_w * 0.5 - (ext.x_bearing() + ext.width() * 0.5);
+                        let ty = bar_y + bar_h * 0.5 - (ext.y_bearing() + ext.height() * 0.5);
                         cr.move_to(tx, ty);
                         let _ = cr.show_text(&glyph);
                     }

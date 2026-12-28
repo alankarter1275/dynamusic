@@ -2199,20 +2199,20 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
             gesture.set_state(gtk4::EventSequenceState::Claimed);
             // Zone routing on the always-visible idle pill:
-            // clock -> Calendar, Wi-Fi/Coffee/DND/battery/bar -> Control centre
-            let target = gesture
-                .widget()
-                .and_then(|wid| wid.pick(x, y, gtk4::PickFlags::DEFAULT))
-                .map(|picked| {
-                    if picked == w.island_pill.clock_label
-                        || picked.is_ancestor(&w.island_pill.clock_label)
-                    {
-                        Room::Extras
-                    } else {
-                        Room::ActionCenter
-                    }
-                })
-                .unwrap_or(Room::ActionCenter);
+            // full-height band over the clock (±6px) -> Hover Peek/Calendar,
+            // everywhere else on the pill -> Control centre.
+            let over_clock = w
+                .island_pill
+                .clock_label
+                .compute_bounds(&w.morph_box)
+                .is_some_and(|b| {
+                    x >= (b.x() - 6.0) as f64 && x <= (b.x() + b.width() + 6.0) as f64
+                });
+            let target = if over_clock {
+                Room::Extras
+            } else {
+                Room::ActionCenter
+            };
             wc.open_room(target);
         });
         // Attach directly to morph_box so only clicks on the pill itself open it

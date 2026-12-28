@@ -795,13 +795,16 @@ impl ActionCenterPanel {
             let nc = panel.night_ctrl.clone();
             let toast = panel.on_toast.clone();
             let ico = night_ico.clone();
+            let d_sl = panel.display_slider.clone();
             panel.night_switch.connect_state_set(move |_, active| {
                 match nc.borrow_mut().set_enabled(active) {
                     Ok(on) => {
                         if on {
                             ico.add_css_class("active");
+                            d_sl.set_icon("󰖔");
                         } else {
                             ico.remove_css_class("active");
+                            d_sl.set_icon("󰃠");
                         }
                     }
                     Err(err) => toast(&err, true),
@@ -1107,6 +1110,8 @@ impl ActionCenterPanel {
         let on = self.night_ctrl.borrow_mut().set_enabled(next)?;
         self.night_switch.set_state(on);
         self.night_switch.set_active(on);
+        self.display_slider
+            .set_icon(if on { "󰖔" } else { "󰃠" });
         Ok(on)
     }
 
