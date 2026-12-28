@@ -185,9 +185,9 @@ pub struct ActionCenterPanel {
 impl ActionCenterPanel {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        _commands: CommandsConfig,
+        commands: CommandsConfig,
         on_toast: Rc<dyn Fn(&str, bool)>,
-        _on_close: Rc<dyn Fn()>,
+        on_close: Rc<dyn Fn()>,
         on_toggle_coffee: Rc<dyn Fn(bool)>,
         on_coffee_duration: Rc<dyn Fn(Option<u64>)>,
         on_toggle_dnd: Rc<dyn Fn(bool)>,
@@ -410,6 +410,20 @@ impl ActionCenterPanel {
         wifi_scroll.set_child(Some(&wifi_list_box));
         wifi_page.append(&w_hdr);
         wifi_page.append(&wifi_scroll);
+        let impala_btn = action_btn("󰞷  Open impala", ActionStyle::Control);
+        impala_btn.set_halign(Align::End);
+        {
+            let term = commands.terminal.clone();
+            let close_cb = on_close.clone();
+            let toast_cb = on_toast.clone();
+            impala_btn.connect_clicked(move |_| {
+                close_cb();
+                if let Err(err) = spawn_tui(&term, "impala") {
+                    toast_cb(&err, true);
+                }
+            });
+        }
+        wifi_page.append(&impala_btn);
         stack.add_named(&wifi_page, Some("wifi"));
 
         // Wi-Fi password sub-page (33-wi-fi-password.png)
@@ -470,6 +484,20 @@ impl ActionCenterPanel {
         bt_scroll.set_child(Some(&bt_list_box));
         bt_page.append(&b_hdr);
         bt_page.append(&bt_scroll);
+        let bluetui_btn = action_btn("󰞷  Open bluetui", ActionStyle::Control);
+        bluetui_btn.set_halign(Align::End);
+        {
+            let term = commands.terminal.clone();
+            let close_cb = on_close.clone();
+            let toast_cb = on_toast.clone();
+            bluetui_btn.connect_clicked(move |_| {
+                close_cb();
+                if let Err(err) = spawn_tui(&term, "bluetui") {
+                    toast_cb(&err, true);
+                }
+            });
+        }
+        bt_page.append(&bluetui_btn);
         stack.add_named(&bt_page, Some("bt"));
 
         // ====================================================================
@@ -652,6 +680,43 @@ impl ActionCenterPanel {
             });
         }
 
+        // Click Sound slider icon -> toggle mute (grey out bar immediately).
+        for slider in [panel.sound_slider.clone(), panel.sound_out_slider.clone()] {
+            let p_m = panel.clone();
+            slider.set_on_icon_click(move || {
+                let next_muted = !p_m.sound_slider.is_muted();
+                p_m.sound_slider.set_muted(next_muted);
+                p_m.sound_out_slider.set_muted(next_muted);
+                let ico = if next_muted { "󰝟" } else { "󰕾" };
+                p_m.sound_slider.set_icon(ico);
+                p_m.sound_out_slider.set_icon(ico);
+                let t_cb = p_m.on_toast.clone();
+                spawn_task(system::toggle_sink_mute, move |res| {
+                    if let Err(err) = res {
+                        t_cb(&err, true);
+                    }
+                });
+            });
+        }
+
+        // Click Display slider icon -> toggle Night Light directly.
+        {
+            let p_nl = panel.clone();
+            panel.display_slider.set_on_icon_click(move || {
+                match p_nl.toggle_night_light() {
+                    Ok(on) => (p_nl.on_toast)(
+                        if on {
+                            "Night light on"
+                        } else {
+                            "Night light off"
+                        },
+                        false,
+                    ),
+                    Err(err) => (p_nl.on_toast)(&err, true),
+                }
+            });
+        }
+
         // Wire Wi-Fi password submit
         {
             let p = panel.clone();
@@ -822,14 +887,18 @@ impl ActionCenterPanel {
     pub fn apply_snapshot(&self, snap: &SystemSnapshot) {
         if let Some(sink) = snap.sink {
             let pct = sink.percent as f64 / 100.0;
+            let is_muted = sink.muted;
+            let ico = if is_muted || sink.percent == 0 {
+                "󰝟"
+            } else {
+                "󰕾"
+            };
             self.sound_slider.set_value(pct);
-            self.sound_slider
-                .set_icon(if sink.muted || sink.percent == 0 {
-                    "󰝟"
-                } else {
-                    "󰕾"
-                });
+            self.sound_slider.set_muted(is_muted);
+            self.sound_slider.set_icon(ico);
             self.sound_out_slider.set_value(pct);
+            self.sound_out_slider.set_muted(is_muted);
+            self.sound_out_slider.set_icon(ico);
         }
         if let Some(src) = snap.source {
             self.sound_in_slider.set_value(src.percent as f64 / 100.0);
@@ -1496,22 +1565,57 @@ fn wire_debounced_slider(
     toast: Rc<dyn Fn(&str, bool)>,
     apply: impl Fn(u8) -> Result<(), String> + Send + Sync + 'static,
 ) {
+    // Throttle instead of pure debounce: apply immediately on drag start and
+    // every ~50ms while sliding, plus one trailing apply so the final value sticks.
     let apply = std::sync::Arc::new(apply);
     let deb = debounce_gen.clone();
+    let last_sent = Rc::new(Cell::new(
+        std::time::Instant::now() - Duration::from_millis(200),
+    ));
+    let in_flight = Rc::new(Cell::new(false));
+    let latest_pct = Rc::new(Cell::new(0_u8));
     slider.set_on_change(move |frac| {
         let pct = (frac.clamp(0.0, 1.0) * 100.0).round() as u8;
+        latest_pct.set(pct);
         let tok = deb.get().wrapping_add(1);
         deb.set(tok);
-        let deb_r = deb.clone();
-        let t_r = toast.clone();
-        let fn_r = apply.clone();
-        glib::timeout_add_local_once(Duration::from_millis(80), move || {
-            if deb_r.get() != tok {
-                return;
-            }
+
+        let now = std::time::Instant::now();
+        if !in_flight.get() && now.duration_since(last_sent.get()) >= Duration::from_millis(50) {
+            last_sent.set(now);
+            in_flight.set(true);
+            let t_r = toast.clone();
+            let fn_r = apply.clone();
+            let inf_r = in_flight.clone();
             spawn_task(
                 move || fn_r(pct),
                 move |res| {
+                    inf_r.set(false);
+                    if let Err(err) = res {
+                        t_r(&err, true);
+                    }
+                },
+            );
+            return;
+        }
+
+        let deb_r = deb.clone();
+        let t_r = toast.clone();
+        let fn_r = apply.clone();
+        let last_r = last_sent.clone();
+        let inf_r = in_flight.clone();
+        let lp_r = latest_pct.clone();
+        glib::timeout_add_local_once(Duration::from_millis(55), move || {
+            if deb_r.get() != tok {
+                return;
+            }
+            let send_pct = lp_r.get();
+            last_r.set(std::time::Instant::now());
+            inf_r.set(true);
+            spawn_task(
+                move || fn_r(send_pct),
+                move |res| {
+                    inf_r.set(false);
                     if let Err(err) = res {
                         t_r(&err, true);
                     }
@@ -1519,6 +1623,24 @@ fn wire_debounced_slider(
             );
         });
     });
+}
+
+fn spawn_tui(terminal: &str, tool: &str) -> Result<(), String> {
+    let mut parts = terminal.split_whitespace();
+    let Some(bin) = parts.next() else {
+        return Err("No terminal configured".to_string());
+    };
+    let mut cmd = std::process::Command::new(bin);
+    for arg in parts {
+        cmd.arg(arg);
+    }
+    cmd.args(["-e", tool])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to launch {tool}: {e}"))
 }
 
 fn spawn_task<T: Send + 'static>(

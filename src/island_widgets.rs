@@ -51,14 +51,18 @@ pub struct SplitSlider {
     pub widget: DrawingArea,
     value: Rc<Cell<f64>>,
     icon: Rc<RefCell<String>>,
+    muted: Rc<Cell<bool>>,
     on_change: Rc<RefCell<Option<Rc<dyn Fn(f64)>>>>,
+    on_icon_click: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl SplitSlider {
     pub fn new(initial: f64, icon_glyph: &str) -> Self {
         let value = Rc::new(Cell::new(initial.clamp(0.0, 1.0)));
         let icon = Rc::new(RefCell::new(icon_glyph.to_string()));
+        let muted = Rc::new(Cell::new(false));
         let on_change: Rc<RefCell<Option<Rc<dyn Fn(f64)>>>> = Rc::new(RefCell::new(None));
+        let on_icon_click: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
         let widget = DrawingArea::new();
         widget.set_content_height(44);
@@ -70,6 +74,7 @@ impl SplitSlider {
         {
             let v_ref = value.clone();
             let ico_ref = icon.clone();
+            let muted_ref = muted.clone();
             widget.set_draw_func(move |_area, cr, w, h| {
                 let wf = w as f64;
                 let hf = h as f64;
@@ -78,6 +83,7 @@ impl SplitSlider {
                 let gap = 5.0;
                 let handle_w = 5.0;
                 let val = v_ref.get().clamp(0.0, 1.0);
+                let is_muted = muted_ref.get();
 
                 // Clamp handle center so filled side always leaves room for icon.
                 let min_fill = 38.0_f64.min(wf * 0.45);
@@ -86,16 +92,26 @@ impl SplitSlider {
                 let handle_x = raw_handle_x.clamp(min_fill * val.min(1.0), max_handle_x);
 
                 let pal = crate::theme::active_palette();
+                let bar_col = if is_muted {
+                    (0.32, 0.34, 0.36)
+                } else {
+                    pal.accent
+                };
+                let icon_col = if is_muted {
+                    pal.text_dim
+                } else {
+                    pal.on_accent
+                };
                 // Filled segment (left)
                 let fill_w = (handle_x - gap).max(0.0);
                 if fill_w > 2.0 {
-                    cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
+                    cr.set_source_rgb(bar_col.0, bar_col.1, bar_col.2);
                     draw_rounded_rect_asym(cr, 0.0, bar_y, fill_w, bar_h, 12.0, 4.0, 4.0, 12.0);
                     let _ = cr.fill();
                 }
 
                 // Accent handle (5 x 44)
-                cr.set_source_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
+                cr.set_source_rgb(bar_col.0, bar_col.1, bar_col.2);
                 draw_rounded_rect_asym(cr, handle_x, 0.0, handle_w, hf, 2.5, 2.5, 2.5, 2.5);
                 let _ = cr.fill();
 
@@ -111,7 +127,7 @@ impl SplitSlider {
                 // Icon inside left edge of filled part
                 if fill_w >= 26.0 {
                     let glyph = ico_ref.borrow();
-                    cr.set_source_rgb(pal.on_accent.0, pal.on_accent.1, pal.on_accent.2);
+                    cr.set_source_rgb(icon_col.0, icon_col.1, icon_col.2);
                     cr.select_font_face(
                         "JetBrainsMono Nerd Font Propo",
                         cairo::FontSlant::Normal,
@@ -129,12 +145,20 @@ impl SplitSlider {
         }
 
         let drag_origin = Rc::new(Cell::new(0.0_f64));
+        let drag_suppressed = Rc::new(Cell::new(false));
         let click = GestureClick::new();
         {
             let w_ref = widget.clone();
             let v_ref = value.clone();
             let cb_ref = on_change.clone();
+            let ico_cb = on_icon_click.clone();
             click.connect_pressed(move |_, _, x, _| {
+                if x <= 40.0 {
+                    if let Some(cb) = ico_cb.borrow().as_ref() {
+                        cb();
+                        return;
+                    }
+                }
                 let width = (w_ref.width() as f64).max(1.0);
                 let next = (x / width).clamp(0.0, 1.0);
                 v_ref.set(next);
@@ -151,8 +175,15 @@ impl SplitSlider {
             let w_ref = widget.clone();
             let v_ref = value.clone();
             let orig_ref = drag_origin.clone();
+            let sup_ref = drag_suppressed.clone();
             let cb_ref = on_change.clone();
+            let ico_cb = on_icon_click.clone();
             drag.connect_drag_begin(move |_, start_x, _| {
+                if start_x <= 40.0 && ico_cb.borrow().is_some() {
+                    sup_ref.set(true);
+                    return;
+                }
+                sup_ref.set(false);
                 orig_ref.set(start_x);
                 let width = (w_ref.width() as f64).max(1.0);
                 let next = (start_x / width).clamp(0.0, 1.0);
@@ -165,8 +196,12 @@ impl SplitSlider {
             let w_upd = widget.clone();
             let v_upd = value.clone();
             let orig_upd = drag_origin;
+            let sup_upd = drag_suppressed;
             let cb_upd = on_change.clone();
             drag.connect_drag_update(move |_, offset_x, _| {
+                if sup_upd.get() {
+                    return;
+                }
                 let width = (w_upd.width() as f64).max(1.0);
                 let next = ((orig_upd.get() + offset_x) / width).clamp(0.0, 1.0);
                 v_upd.set(next);
@@ -182,7 +217,9 @@ impl SplitSlider {
             widget,
             value,
             icon,
+            muted,
             on_change,
+            on_icon_click,
         }
     }
 
@@ -196,8 +233,22 @@ impl SplitSlider {
         self.widget.queue_draw();
     }
 
+    pub fn set_muted(&self, muted: bool) {
+        if self.muted.replace(muted) != muted {
+            self.widget.queue_draw();
+        }
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted.get()
+    }
+
     pub fn set_on_change(&self, cb: impl Fn(f64) + 'static) {
         *self.on_change.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    pub fn set_on_icon_click(&self, cb: impl Fn() + 'static) {
+        *self.on_icon_click.borrow_mut() = Some(Rc::new(cb));
     }
 }
 

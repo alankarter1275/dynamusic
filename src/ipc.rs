@@ -37,6 +37,17 @@ pub enum OsdTarget {
     Brightness,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdStepAction {
+    VolUp,
+    VolDown,
+    VolMute,
+    MicMute,
+    BriUp,
+    BriDown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum IpcCommand {
@@ -56,6 +67,7 @@ pub enum IpcCommand {
     Dnd { action: ToggleAction },
     Coffee { action: ToggleAction },
     Osd { kind: OsdTarget, pct: u8, muted: bool },
+    OsdStep { action: OsdStepAction },
     Notify { summary: String, body: String, critical: bool },
     PolkitPrompt {
         message: String,
@@ -224,6 +236,25 @@ pub fn parse_cli_args_with_cwd(
         [cmd, ..] if cmd == "osd" => {
             Err(usage_error("Expected 'osd volume|brightness <0-100> [muted]'"))
         }
+        [cmd, step] if cmd == "osd-step" => {
+            let action = match step.as_str() {
+                "vol-up" => OsdStepAction::VolUp,
+                "vol-down" => OsdStepAction::VolDown,
+                "vol-mute" => OsdStepAction::VolMute,
+                "mic-mute" => OsdStepAction::MicMute,
+                "bri-up" => OsdStepAction::BriUp,
+                "bri-down" => OsdStepAction::BriDown,
+                _ => {
+                    return Some(Err(usage_error(
+                        "Expected 'osd-step vol-up|vol-down|vol-mute|mic-mute|bri-up|bri-down'",
+                    )));
+                }
+            };
+            Ok(IpcCommand::OsdStep { action })
+        }
+        [cmd, ..] if cmd == "osd-step" => Err(usage_error(
+            "Expected 'osd-step vol-up|vol-down|vol-mute|mic-mute|bri-up|bri-down'",
+        )),
         [cmd, rest @ ..] if cmd == "notify" => {
             let mut critical = false;
             let mut positional: Vec<String> = Vec::new();

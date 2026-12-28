@@ -938,6 +938,37 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 data: None,
             }
         }
+        IpcCommand::OsdStep { action } => {
+            let (tx, rx) = async_channel::bounded::<(island_pill::OsdKind, u8, bool)>(1);
+            std::thread::spawn(move || {
+                if let Some(res) = run_osd_step(action) {
+                    let _ = tx.send_blocking(res);
+                }
+            });
+            let pill = ctx.widgets.island_pill.clone();
+            let ra = ctx.rec_active.clone();
+            let rs = ctx.rec_secs.clone();
+            let cd = ctx.countdown.clone();
+            glib::spawn_future_local(async move {
+                if let Ok((osd_kind, pct, muted)) = rx.recv().await {
+                    pill.show_osd(osd_kind, pct, muted, move |p| {
+                        let active = cd.borrow().is_active();
+                        let rem = cd.borrow().remaining_secs(std::time::Instant::now());
+                        p.sync_mode_force(
+                            ra.get(),
+                            &system::format_elapsed_mm_ss(rs.get()),
+                            active,
+                            &pill_data::format_timer(rem),
+                        );
+                    });
+                }
+            });
+            IpcResponse {
+                ok: true,
+                message: Some("ok".to_string()),
+                data: None,
+            }
+        }
         IpcCommand::Notify {
             summary,
             body,
@@ -1415,6 +1446,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         run_r.set(false);
                         w_r.island_pill.set_timer_state(false, "00:00");
                         w_r.island_pill.show_timer_finished();
+                        play_timer_chime();
                         glib::ControlFlow::Break
                     }
                     pill_data::TimerEvent::Tick => {
@@ -2968,4 +3000,119 @@ fn read_wifi_operstate_up() -> bool {
         }
     }
     false
+}
+
+/// Fast single-hop OSD volume/brightness step executed off the UI thread.
+fn run_osd_step(action: ipc::OsdStepAction) -> Option<(island_pill::OsdKind, u8, bool)> {
+    use ipc::OsdStepAction;
+    use std::process::{Command, Stdio};
+    match action {
+        OsdStepAction::VolUp | OsdStepAction::VolDown | OsdStepAction::VolMute => {
+            let args: &[&str] = match action {
+                OsdStepAction::VolUp => &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"],
+                OsdStepAction::VolDown => &["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"],
+                OsdStepAction::VolMute => &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+                _ => unreachable!(),
+            };
+            let _ = Command::new("wpctl")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let out = Command::new("wpctl")
+                .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            let s = String::from_utf8_lossy(&out.stdout);
+            let muted = s.contains("[MUTED]");
+            let val: f64 = s
+                .split_whitespace()
+                .nth(1)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0);
+            let pct = (val * 100.0 + 0.5).clamp(0.0, 100.0) as u8;
+            Some((island_pill::OsdKind::Volume, pct, muted))
+        }
+        OsdStepAction::MicMute => {
+            let _ = Command::new("wpctl")
+                .args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            None
+        }
+        OsdStepAction::BriUp | OsdStepAction::BriDown => {
+            let step = if action == OsdStepAction::BriUp {
+                "5%+"
+            } else {
+                "5%-"
+            };
+            let _ = Command::new("brightnessctl")
+                .args(["-q", "set", step])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let pct = read_backlight_pct()?;
+            Some((island_pill::OsdKind::Brightness, pct, false))
+        }
+    }
+}
+
+/// Zero-fork backlight percentage read from sysfs.
+fn read_backlight_pct() -> Option<u8> {
+    let entries = std::fs::read_dir("/sys/class/backlight").ok()?;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let cur: f64 = std::fs::read_to_string(dir.join("brightness"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        let max: f64 = std::fs::read_to_string(dir.join("max_brightness"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        if max > 0.0 {
+            return Some(((cur / max) * 100.0 + 0.5).clamp(0.0, 100.0) as u8);
+        }
+    }
+    None
+}
+
+/// Play a gentle alarm chime off the UI thread when a countdown timer finishes.
+fn play_timer_chime() {
+    std::thread::spawn(|| {
+        use std::process::{Command, Stdio};
+        let sound = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga";
+        let ok = Command::new("pw-play")
+            .arg(sound)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            let ok2 = Command::new("paplay")
+                .arg(sound)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok2 {
+                let _ = Command::new("canberra-gtk-play")
+                    .args(["-i", "alarm-clock-elapsed"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    });
 }
