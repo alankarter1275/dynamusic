@@ -84,9 +84,20 @@ impl PolkitPanel {
         let pw_entry = Entry::new();
         pw_entry.add_css_class("iv2-polkit-entry");
         pw_entry.set_visibility(false);
+        pw_entry.set_invisible_char(Some('●'));
         pw_entry.set_input_purpose(gtk4::InputPurpose::Password);
         pw_entry.set_placeholder_text(Some("Enter your password"));
         pw_entry.set_hexpand(true);
+        {
+            let ico = pw_ico.clone();
+            pw_entry.connect_changed(move |ent| {
+                if ent.text().is_empty() {
+                    ico.remove_css_class("has-text");
+                } else {
+                    ico.add_css_class("has-text");
+                }
+            });
+        }
         pw_row.append(&pw_ico);
         pw_row.append(&pw_entry);
 

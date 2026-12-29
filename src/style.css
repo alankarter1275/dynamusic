@@ -2050,6 +2050,15 @@ button.iv2-drop-act.danger {
     border-radius: 15px;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 13px;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+.iv2-polkit-pw-ico.has-text {
+    background-color: @accent;
+    color: @on_accent;
+}
+.iv2-polkit-panel.has-error .iv2-polkit-pw-ico.has-text {
+    background-color: @danger;
+    color: @on_accent;
 }
 
 entry.iv2-polkit-entry {
@@ -2059,7 +2068,12 @@ entry.iv2-polkit-entry {
     box-shadow: none;
     color: @text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 18px;
+    letter-spacing: 3px;
+}
+entry.iv2-polkit-entry placeholder {
     font-size: 14px;
+    letter-spacing: 0px;
 }
 entry.iv2-polkit-entry:focus {
     outline: none;
