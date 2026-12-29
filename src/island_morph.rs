@@ -1,5 +1,6 @@
 //! Custom GTK4 container widget (`IslandMorph`) that smoothly morphs between
-//! the compact `pill` and expanded `card` in a single rounded container.
+//! the compact `pill`, expanded `banner` (notifications / toasts), and `card`
+//! in a single rounded container.
 //!
 //! Designed specifically to stay fast under Cairo (Intel UHD 605):
 //! - Solid rounded fill via `snapshot.push_rounded_clip` + `append_color`
@@ -7,9 +8,9 @@
 //! - `measure()` reports the animated `(cur_w, cur_h)` during a transition and
 //!   delegates directly to the active child at rest.
 //! - `size_allocate()` gives each child its FULL target size centered at the
-//!   top, so card contents never reflow while morphing.
+//!   top, so contents never reflow while morphing.
 //! - `add_tick_callback` drives progress from the CURRENT animated size so
-//!   rapid open/close clicks interrupt cleanly mid-flight.
+//!   rapid transitions interrupt cleanly mid-flight.
 //! - Overlapping crossfade: old content fades out over `0.0..0.2` and new
 //!   content fades in over `0.1..0.6`, so the island is never an empty box.
 
@@ -26,10 +27,37 @@ use std::rc::Rc;
 const OPEN_DURATION_MS: f64 = 350.0;
 const CLOSE_DURATION_MS: f64 = 350.0;
 const PILL_RADIUS: f32 = 22.0;
+const BANNER_RADIUS: f32 = 26.0;
 const CARD_RADIUS: f32 = 36.0;
 const FADE_OUT_END: f64 = 0.2;
 const FADE_IN_START: f64 = 0.1;
 const FADE_IN_END: f64 = 0.6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum MorphTarget {
+    #[default]
+    Pill,
+    Banner,
+    Card,
+}
+
+impl MorphTarget {
+    fn index(self) -> usize {
+        match self {
+            Self::Pill => 0,
+            Self::Banner => 1,
+            Self::Card => 2,
+        }
+    }
+
+    fn radius(self) -> f64 {
+        match self {
+            Self::Pill => PILL_RADIUS as f64,
+            Self::Banner => BANNER_RADIUS as f64,
+            Self::Card => CARD_RADIUS as f64,
+        }
+    }
+}
 
 #[inline]
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
@@ -76,7 +104,7 @@ fn even_ceil(v: f64) -> i32 {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MorphState {
-    target_expanded: bool,
+    target: MorphTarget,
     animating: bool,
     progress: f64,
     start_w: f64,
@@ -93,12 +121,10 @@ pub(crate) struct MorphState {
     alloc_w: i32,
     alloc_h: i32,
     duration_ms: f64,
-    /// Opacity multipliers for snapshot drawing.
-    start_pill_alpha: f64,
-    start_card_alpha: f64,
-    pill_alpha: f64,
-    card_alpha: f64,
-    card_only_morph: bool,
+    /// Opacity multipliers for `[Pill, Banner, Card]`.
+    start_alphas: [f64; 3],
+    alphas: [f64; 3],
+    size_only_morph: bool,
     anim_gen: u64,
     needs_target_refresh: bool,
 }
@@ -106,7 +132,7 @@ pub(crate) struct MorphState {
 impl Default for MorphState {
     fn default() -> Self {
         Self {
-            target_expanded: false,
+            target: MorphTarget::Pill,
             animating: false,
             progress: 1.0,
             start_w: 200.0,
@@ -121,11 +147,9 @@ impl Default for MorphState {
             alloc_w: 200,
             alloc_h: 44,
             duration_ms: OPEN_DURATION_MS,
-            start_pill_alpha: 1.0,
-            start_card_alpha: 0.0,
-            pill_alpha: 1.0,
-            card_alpha: 0.0,
-            card_only_morph: false,
+            start_alphas: [1.0, 0.0, 0.0],
+            alphas: [1.0, 0.0, 0.0],
+            size_only_morph: false,
             anim_gen: 0,
             needs_target_refresh: false,
         }
@@ -138,12 +162,23 @@ mod imp {
     #[derive(Default)]
     pub struct IslandMorph {
         pub pill: RefCell<Option<Widget>>,
+        pub banner: RefCell<Option<Widget>>,
         pub card: RefCell<Option<Widget>>,
         pub(super) state: Rc<RefCell<MorphState>>,
         pub on_finish: RefCell<Option<Rc<dyn Fn(bool)>>>,
         pub on_collapsed_alloc: RefCell<Option<Rc<dyn Fn()>>>,
         pub last_collapsed_alloc: Cell<(i32, i32)>,
         pub tick_id: RefCell<Option<gtk4::TickCallbackId>>,
+    }
+
+    impl IslandMorph {
+        pub(super) fn child_for(&self, target: MorphTarget) -> Option<Widget> {
+            match target {
+                MorphTarget::Pill => self.pill.borrow().clone(),
+                MorphTarget::Banner => self.banner.borrow().clone(),
+                MorphTarget::Card => self.card.borrow().clone(),
+            }
+        }
     }
 
     #[glib::object_subclass]
@@ -160,6 +195,9 @@ mod imp {
             }
             if let Some(pill) = self.pill.borrow_mut().take() {
                 pill.unparent();
+            }
+            if let Some(banner) = self.banner.borrow_mut().take() {
+                banner.unparent();
             }
             if let Some(card) = self.card.borrow_mut().take() {
                 card.unparent();
@@ -182,12 +220,7 @@ mod imp {
                 };
                 return (dim, dim, -1, -1);
             }
-            let active = if st.target_expanded {
-                self.card.borrow().clone()
-            } else {
-                self.pill.borrow().clone()
-            };
-            if let Some(child) = active {
+            if let Some(child) = self.child_for(st.target) {
                 if child.is_visible() {
                     return child.measure(orientation, for_size);
                 }
@@ -202,12 +235,13 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let st = *self.state.borrow();
-            let alloc_pill = st.animating || !st.target_expanded;
-            let alloc_card = st.animating || st.target_expanded;
-            for (want, child_opt) in [
-                (alloc_pill, &*self.pill.borrow()),
-                (alloc_card, &*self.card.borrow()),
-            ] {
+            let slots = [
+                (MorphTarget::Pill, &*self.pill.borrow()),
+                (MorphTarget::Banner, &*self.banner.borrow()),
+                (MorphTarget::Card, &*self.card.borrow()),
+            ];
+            for (slot, child_opt) in slots {
+                let want = st.animating || st.target == slot;
                 if !want {
                     continue;
                 }
@@ -226,7 +260,7 @@ mod imp {
                 let alloc = gtk4::Allocation::new(x, 0, cw_i, ch_i);
                 child.size_allocate(&alloc, -1);
             }
-            if !st.animating && !st.target_expanded && width > 20 && height > 20 {
+            if !st.animating && st.target != MorphTarget::Card && width > 20 && height > 20 {
                 if self.last_collapsed_alloc.get() != (width, height) {
                     self.last_collapsed_alloc.set((width, height));
                     if let Some(cb) = self.on_collapsed_alloc.borrow().clone() {
@@ -263,26 +297,25 @@ mod imp {
             snapshot.push_rounded_clip(&rounded);
             snapshot.append_color(&bg, &rect);
 
-            if let Some(pill) = self.pill.borrow().as_ref() {
-                if pill.is_visible() && st.pill_alpha > 0.005 {
-                    if st.pill_alpha < 0.995 {
-                        snapshot.push_opacity(st.pill_alpha);
-                        obj.snapshot_child(pill, snapshot);
-                        snapshot.pop();
-                    } else {
-                        obj.snapshot_child(pill, snapshot);
-                    }
+            let draw_list = [
+                (0usize, self.pill.borrow()),
+                (1usize, self.banner.borrow()),
+                (2usize, self.card.borrow()),
+            ];
+            for (idx, child_ref) in draw_list {
+                let alpha = st.alphas[idx];
+                if alpha <= 0.005 {
+                    continue;
                 }
-            }
-
-            if let Some(card) = self.card.borrow().as_ref() {
-                if card.is_visible() && st.card_alpha > 0.005 {
-                    if st.card_alpha < 0.995 {
-                        snapshot.push_opacity(st.card_alpha);
-                        obj.snapshot_child(card, snapshot);
-                        snapshot.pop();
-                    } else {
-                        obj.snapshot_child(card, snapshot);
+                if let Some(child) = child_ref.as_ref() {
+                    if child.is_visible() {
+                        if alpha < 0.995 {
+                            snapshot.push_opacity(alpha);
+                            obj.snapshot_child(child, snapshot);
+                            snapshot.pop();
+                        } else {
+                            obj.snapshot_child(child, snapshot);
+                        }
                     }
                 }
             }
@@ -329,15 +362,27 @@ impl IslandMorph {
         let card_w: Widget = card.clone().upcast();
         pill_w.set_parent(self);
         card_w.set_parent(self);
-        // Keep both children permanently visible (mapped) so GTK4 never re-validates
+        // Keep all children permanently visible (mapped) so GTK4 never re-validates
         // all 2,000+ CSS nodes in `card` when opening (~400ms stall). Visibility and
-        // input are gated by `alpha`, `size_allocate`, and `can_target`.
+        // input are gated by `alphas`, `size_allocate`, and `can_target`.
         pill_w.set_visible(true);
         card_w.set_visible(true);
         pill_w.set_can_target(true);
         card_w.set_can_target(false);
         *imp.pill.borrow_mut() = Some(pill_w);
         *imp.card.borrow_mut() = Some(card_w);
+    }
+
+    pub fn set_banner(&self, banner: &impl IsA<Widget>) {
+        let imp = self.imp();
+        if let Some(old) = imp.banner.borrow_mut().take() {
+            old.unparent();
+        }
+        let banner_w: Widget = banner.clone().upcast();
+        banner_w.set_parent(self);
+        banner_w.set_visible(true);
+        banner_w.set_can_target(false);
+        *imp.banner.borrow_mut() = Some(banner_w);
     }
 
     pub fn set_on_finish(&self, cb: impl Fn(bool) + 'static) {
@@ -352,74 +397,81 @@ impl IslandMorph {
         self.imp().state.borrow().animating
     }
 
+    pub fn is_banner_target(&self) -> bool {
+        self.imp().state.borrow().target == MorphTarget::Banner
+    }
+
     /// Smoothly morph from the CURRENT rendered size to `expanded` (`true` = card, `false` = pill).
-    /// Interruptible mid-flight: if already animating, starts smoothly from the current interpolated size.
     pub fn morph_to(&self, expanded: bool) {
+        self.morph_to_target(if expanded {
+            MorphTarget::Card
+        } else {
+            MorphTarget::Pill
+        });
+    }
+
+    /// Smoothly morph the idle pill into the notification/toast banner, or tween
+    /// the banner's size if it's already showing.
+    pub fn morph_to_banner(&self, already_showing: bool) {
         let imp = self.imp();
-        let (Some(pill), Some(card)) = (imp.pill.borrow().clone(), imp.card.borrow().clone()) else {
+        if already_showing && imp.state.borrow().target == MorphTarget::Banner {
+            let Some(banner) = imp.banner.borrow().clone() else {
+                return;
+            };
+            let (tw, th) = measure_child(&banner);
+            self.morph_size_only(MorphTarget::Banner, tw, th);
+            return;
+        }
+        self.morph_to_target(MorphTarget::Banner);
+    }
+
+    fn morph_to_target(&self, target: MorphTarget) {
+        let imp = self.imp();
+        let Some(target_child) = imp.child_for(target) else {
             return;
         };
 
-        // Cancel any previous tick callback cleanly before starting the new one.
         if let Some(id) = imp.tick_id.borrow_mut().take() {
             id.remove();
         }
-        // Force `on_collapsed_alloc` to fire again once layout settles after close.
+        // Force `on_collapsed_alloc` to fire again once layout settles after non-card finish.
         imp.last_collapsed_alloc.set((0, 0));
 
-        // Capture current rendered size and opacities BEFORE making target visible
-        // so mid-flight interrupts never snap width, height, radius, or opacity.
-        let (start_w, start_h, start_r, start_pill_alpha, start_card_alpha) = {
+        let (start_w, start_h, start_r, start_alphas) = {
             let st = imp.state.borrow();
             if st.animating {
-                (st.cur_w, st.cur_h, st.cur_r, st.pill_alpha, st.card_alpha)
+                (st.cur_w, st.cur_h, st.cur_r, st.alphas)
             } else {
                 let w = self.width() as f64;
                 let h = self.height() as f64;
-                let r = if st.target_expanded {
-                    CARD_RADIUS as f64
-                } else {
-                    PILL_RADIUS as f64
-                };
+                let r = st.target.radius();
                 let (sw, sh) = if w > 1.0 && h > 1.0 {
                     (w, h)
+                } else if let Some(src) = imp.child_for(st.target) {
+                    measure_child(&src)
                 } else {
-                    let src = if st.target_expanded { &card } else { &pill };
-                    measure_child(src)
+                    (200.0, 44.0)
                 };
-                let (pa, ca) = if st.target_expanded {
-                    (0.0, 1.0)
-                } else {
-                    (1.0, 0.0)
-                };
-                (sw, sh, r, pa, ca)
+                let mut a = [0.0; 3];
+                a[st.target.index()] = 1.0;
+                (sw, sh, r, a)
             }
         };
 
-        // Gate input immediately on the target child; keep both visible for zero CSS stall.
-        pill.set_can_target(!expanded);
-        card.set_can_target(expanded);
-        pill.set_visible(true);
-        card.set_visible(true);
+        self.apply_can_target(target);
 
-        let target_child = if expanded { &card } else { &pill };
-        let (target_w, target_h) = measure_child(target_child);
-        let target_r = if expanded {
-            CARD_RADIUS as f64
-        } else {
-            PILL_RADIUS as f64
-        };
-        let duration_ms = if expanded {
-            OPEN_DURATION_MS
-        } else {
-            CLOSE_DURATION_MS
+        let (target_w, target_h) = measure_child(&target_child);
+        let target_r = target.radius();
+        let duration_ms = match target {
+            MorphTarget::Pill => CLOSE_DURATION_MS,
+            MorphTarget::Banner | MorphTarget::Card => OPEN_DURATION_MS,
         };
 
         let token = {
             let mut st = imp.state.borrow_mut();
             let next_gen = st.anim_gen.wrapping_add(1);
             *st = MorphState {
-                target_expanded: expanded,
+                target,
                 animating: true,
                 progress: 0.0,
                 start_w,
@@ -434,35 +486,38 @@ impl IslandMorph {
                 alloc_w: even_ceil(start_w.max(target_w)),
                 alloc_h: start_h.max(target_h).ceil().max(1.0) as i32,
                 duration_ms,
-                start_pill_alpha,
-                start_card_alpha,
-                pill_alpha: start_pill_alpha,
-                card_alpha: start_card_alpha,
-                card_only_morph: false,
+                start_alphas,
+                alphas: start_alphas,
+                size_only_morph: false,
                 anim_gen: next_gen,
                 needs_target_refresh: true,
             };
             next_gen
         };
 
-        self.start_tick(token, pill, card);
+        self.start_tick(token);
     }
 
     /// Smoothly tween card size while already expanded (room switch, queue/lyrics,
     /// subpage resize, calendar expand) without ever showing the pill.
     pub fn morph_card_to(&self, target_w: f64, target_h: f64) {
+        self.morph_size_only(MorphTarget::Card, target_w, target_h);
+    }
+
+    fn morph_size_only(&self, target: MorphTarget, target_w: f64, target_h: f64) {
         let imp = self.imp();
-        let (Some(pill), Some(card)) = (imp.pill.borrow().clone(), imp.card.borrow().clone()) else {
+        if imp.child_for(target).is_none() {
             return;
-        };
+        }
 
         let tw = target_w.max(1.0);
         let th = target_h.max(1.0);
+        let tr = target.radius();
 
         {
             let mut st = imp.state.borrow_mut();
-            if st.animating && st.target_expanded && !st.card_only_morph {
-                // Mid pill->card open: update target size without cutting off the crossfade.
+            if st.animating && st.target == target && !st.size_only_morph {
+                // Mid crossfade into `target`: update target size without cutting off fade.
                 st.target_w = tw;
                 st.target_h = th;
                 return;
@@ -481,12 +536,8 @@ impl IslandMorph {
             } else {
                 self.height() as f64
             };
-            let sr = if st.animating {
-                st.cur_r
-            } else {
-                CARD_RADIUS as f64
-            };
-            let same = st.target_expanded
+            let sr = if st.animating { st.cur_r } else { tr };
+            let same = st.target == target
                 && !st.animating
                 && (sw - tw).abs() < 1.0
                 && (sh - th).abs() < 1.0;
@@ -499,15 +550,19 @@ impl IslandMorph {
         if let Some(id) = imp.tick_id.borrow_mut().take() {
             id.remove();
         }
+        if target != MorphTarget::Card {
+            imp.last_collapsed_alloc.set((0, 0));
+        }
 
-        pill.set_can_target(false);
-        card.set_can_target(true);
+        self.apply_can_target(target);
+        let mut alphas = [0.0; 3];
+        alphas[target.index()] = 1.0;
 
         let token = {
             let mut st = imp.state.borrow_mut();
             let next_gen = st.anim_gen.wrapping_add(1);
             *st = MorphState {
-                target_expanded: true,
+                target,
                 animating: true,
                 progress: 0.0,
                 start_w,
@@ -515,28 +570,42 @@ impl IslandMorph {
                 start_r,
                 target_w: tw,
                 target_h: th,
-                target_r: CARD_RADIUS as f64,
+                target_r: tr,
                 cur_w: start_w,
                 cur_h: start_h,
                 cur_r: start_r,
                 alloc_w: even_ceil(start_w.max(tw)),
                 alloc_h: start_h.max(th).ceil().max(1.0) as i32,
                 duration_ms: OPEN_DURATION_MS,
-                start_pill_alpha: 0.0,
-                start_card_alpha: 1.0,
-                pill_alpha: 0.0,
-                card_alpha: 1.0,
-                card_only_morph: true,
+                start_alphas: alphas,
+                alphas,
+                size_only_morph: true,
                 anim_gen: next_gen,
                 needs_target_refresh: false,
             };
             next_gen
         };
 
-        self.start_tick(token, pill, card);
+        self.start_tick(token);
     }
 
-    fn start_tick(&self, token: u64, pill_r: Widget, card_r: Widget) {
+    fn apply_can_target(&self, target: MorphTarget) {
+        let imp = self.imp();
+        if let Some(pill) = imp.pill.borrow().as_ref() {
+            pill.set_visible(true);
+            pill.set_can_target(target == MorphTarget::Pill);
+        }
+        if let Some(banner) = imp.banner.borrow().as_ref() {
+            banner.set_visible(true);
+            banner.set_can_target(target == MorphTarget::Banner);
+        }
+        if let Some(card) = imp.card.borrow().as_ref() {
+            card.set_visible(true);
+            card.set_can_target(target == MorphTarget::Card);
+        }
+    }
+
+    fn start_tick(&self, token: u64) {
         let imp = self.imp();
         self.queue_resize();
         self.queue_draw();
@@ -561,23 +630,24 @@ impl IslandMorph {
             };
 
             let elapsed_ms = ((now_us - start_us) as f64 / 1000.0).max(0.0);
-            let mut finish_expanded = None;
+            let mut finish_target = None;
             let mut need_resize = false;
             {
                 let mut st = state_r.borrow_mut();
                 // Re-measure target once on frame 1 after size requests have settled.
                 if st.needs_target_refresh {
                     st.needs_target_refresh = false;
-                    let tgt = if st.target_expanded { &card_r } else { &pill_r };
-                    let (tw, th) = measure_child(tgt);
-                    st.target_w = tw;
-                    st.target_h = th;
-                    let aw = even_ceil(st.start_w.max(tw));
-                    let ah = st.start_h.max(th).ceil().max(1.0) as i32;
-                    if aw > st.alloc_w || ah > st.alloc_h {
-                        st.alloc_w = aw;
-                        st.alloc_h = ah;
-                        need_resize = true;
+                    if let Some(tgt) = this.imp().child_for(st.target) {
+                        let (tw, th) = measure_child(&tgt);
+                        st.target_w = tw;
+                        st.target_h = th;
+                        let aw = even_ceil(st.start_w.max(tw));
+                        let ah = st.start_h.max(th).ceil().max(1.0) as i32;
+                        if aw > st.alloc_w || ah > st.alloc_h {
+                            st.alloc_w = aw;
+                            st.alloc_h = ah;
+                            need_resize = true;
+                        }
                     }
                 }
 
@@ -589,46 +659,49 @@ impl IslandMorph {
                 st.cur_h = lerp(st.start_h, st.target_h, eased);
                 st.cur_r = lerp(st.start_r, st.target_r, eased);
 
-                if st.card_only_morph {
-                    st.pill_alpha = 0.0;
-                    st.card_alpha = 1.0;
+                if st.size_only_morph {
+                    let mut a = [0.0; 3];
+                    a[st.target.index()] = 1.0;
+                    st.alphas = a;
                 } else {
                     // Overlapping crossfade starting from current opacities:
                     // old fades out 0.0..0.2, new fades in 0.1..0.6.
                     let out_t = (t / FADE_OUT_END).clamp(0.0, 1.0);
-                    let in_t = ((t - FADE_IN_START) / (FADE_IN_END - FADE_IN_START)).clamp(0.0, 1.0);
-                    if st.target_expanded {
-                        st.pill_alpha = lerp(st.start_pill_alpha, 0.0, out_t);
-                        st.card_alpha = lerp(st.start_card_alpha, 1.0, in_t);
-                    } else {
-                        st.card_alpha = lerp(st.start_card_alpha, 0.0, out_t);
-                        st.pill_alpha = lerp(st.start_pill_alpha, 1.0, in_t);
+                    let in_t =
+                        ((t - FADE_IN_START) / (FADE_IN_END - FADE_IN_START)).clamp(0.0, 1.0);
+                    let tgt_idx = st.target.index();
+                    for i in 0..3 {
+                        if i == tgt_idx {
+                            st.alphas[i] = lerp(st.start_alphas[i], 1.0, in_t);
+                        } else {
+                            st.alphas[i] = lerp(st.start_alphas[i], 0.0, out_t);
+                        }
                     }
                 }
 
                 if t >= 1.0 {
                     st.animating = false;
-                    st.card_only_morph = false;
+                    st.size_only_morph = false;
                     st.cur_w = st.target_w;
                     st.cur_h = st.target_h;
                     st.cur_r = st.target_r;
-                    st.pill_alpha = if st.target_expanded { 0.0 } else { 1.0 };
-                    st.card_alpha = if st.target_expanded { 1.0 } else { 0.0 };
-                    finish_expanded = Some(st.target_expanded);
+                    let mut a = [0.0; 3];
+                    a[st.target.index()] = 1.0;
+                    st.alphas = a;
+                    finish_target = Some(st.target);
                 }
             }
 
-            if need_resize || finish_expanded.is_some() {
+            if need_resize || finish_target.is_some() {
                 this.queue_resize();
             }
             this.queue_draw();
 
-            if let Some(exp) = finish_expanded {
-                pill_r.set_can_target(!exp);
-                card_r.set_can_target(exp);
+            if let Some(tgt) = finish_target {
+                this.apply_can_target(tgt);
                 let cb = this.imp().on_finish.borrow().clone();
                 if let Some(cb) = cb {
-                    cb(exp);
+                    cb(tgt == MorphTarget::Card);
                 }
                 *this.imp().tick_id.borrow_mut() = None;
                 return glib::ControlFlow::Break;
@@ -639,29 +712,28 @@ impl IslandMorph {
         *imp.tick_id.borrow_mut() = Some(id);
     }
 
-    /// Snap immediately without animation (used for `toggle_visibility` hide/reset).
+    /// Snap immediately without animation (used for `toggle_visibility` hide/reset and fast OSD).
     pub fn snap_to(&self, expanded: bool) {
         let imp = self.imp();
         if let Some(id) = imp.tick_id.borrow_mut().take() {
             id.remove();
         }
-        let (Some(pill), Some(card)) = (imp.pill.borrow().clone(), imp.card.borrow().clone()) else {
+        let target = if expanded {
+            MorphTarget::Card
+        } else {
+            MorphTarget::Pill
+        };
+        let Some(tgt) = imp.child_for(target) else {
             return;
         };
-        pill.set_visible(true);
-        card.set_visible(true);
-        pill.set_can_target(!expanded);
-        card.set_can_target(expanded);
-        let tgt = if expanded { &card } else { &pill };
-        let (tw, th) = measure_child(tgt);
-        let tr = if expanded {
-            CARD_RADIUS as f64
-        } else {
-            PILL_RADIUS as f64
-        };
+        self.apply_can_target(target);
+        let (tw, th) = measure_child(&tgt);
+        let tr = target.radius();
+        let mut alphas = [0.0; 3];
+        alphas[target.index()] = 1.0;
         let mut st = imp.state.borrow_mut();
         st.anim_gen = st.anim_gen.wrapping_add(1);
-        st.target_expanded = expanded;
+        st.target = target;
         st.animating = false;
         st.progress = 1.0;
         st.cur_w = tw;
@@ -670,8 +742,8 @@ impl IslandMorph {
         st.target_w = tw;
         st.target_h = th;
         st.target_r = tr;
-        st.pill_alpha = if expanded { 0.0 } else { 1.0 };
-        st.card_alpha = if expanded { 1.0 } else { 0.0 };
+        st.alphas = alphas;
+        imp.last_collapsed_alloc.set((0, 0));
         drop(st);
         self.queue_resize();
         self.queue_draw();

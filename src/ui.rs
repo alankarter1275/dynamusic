@@ -1,6 +1,7 @@
 use crate::config;
 use crate::island_morph::IslandMorph;
 use crate::island_pill::IslandPill;
+use crate::notif_banner::NotifBanner;
 use crate::state::Room;
 use crate::toast::ToastBanner;
 use gtk4::gio;
@@ -35,6 +36,7 @@ pub struct AppWidgets {
     pub rec_timer_label: Label,
     pub rec_pill_stop_btn: Button,
     pub island_pill: IslandPill,
+    pub notif_banner: NotifBanner,
     pub room_stack: Stack,
     pub content_stack: Stack,
     pub view_stack: Stack,
@@ -621,8 +623,11 @@ pub fn build(app: &Application) -> AppWidgets {
     pill_row.append(&rec_pill_box);
     pill_row.append(&drop_badge_btn);
 
+    let notif_banner = NotifBanner::new();
     morph_box.set_children(&pill_row, &main_container);
+    morph_box.set_banner(&notif_banner.morph_widget);
     layout_box.append(&morph_box);
+    layout_box.append(&notif_banner.strip_revealer);
     bg_catcher.append(&layout_box);
     window.set_child(Some(&bg_catcher));
 
@@ -641,6 +646,7 @@ pub fn build(app: &Application) -> AppWidgets {
         rec_timer_label,
         rec_pill_stop_btn,
         island_pill,
+        notif_banner,
         room_stack,
         content_stack,
         view_stack,

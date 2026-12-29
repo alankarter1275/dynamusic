@@ -18,6 +18,7 @@ mod launcher_view;
 mod lyrics;
 mod lyrics_view;
 mod mpd_client;
+mod notif_banner;
 #[allow(dead_code)]
 mod notifications;
 mod pill_data;
@@ -400,29 +401,17 @@ fn format_short_dur(secs: u64) -> String {
 
 fn show_ctx_pill_toast(
     widgets: &AppWidgets,
-    rec_active: &Rc<Cell<bool>>,
-    rec_secs: &Rc<Cell<u64>>,
-    countdown: &Rc<RefCell<pill_data::CountdownTimer>>,
+    _rec_active: &Rc<Cell<bool>>,
+    _rec_secs: &Rc<Cell<u64>>,
+    _countdown: &Rc<RefCell<pill_data::CountdownTimer>>,
     icon: &str,
     text: &str,
     extra: Option<&str>,
     is_danger: bool,
 ) {
-    let ra = rec_active.clone();
-    let rs = rec_secs.clone();
-    let cd = countdown.clone();
     widgets
-        .island_pill
-        .show_pill_toast(icon, text, extra, is_danger, move |pill| {
-            let active = cd.borrow().is_active();
-            let rem = cd.borrow().remaining_secs(std::time::Instant::now());
-            pill.sync_mode_force(
-                ra.get(),
-                &system::format_elapsed_mm_ss(rs.get()),
-                active,
-                &pill_data::format_timer(rem),
-            );
-        });
+        .notif_banner
+        .show(icon, text, extra, is_danger, false);
 }
 
 fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Result<bool, String> {
@@ -920,6 +909,10 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             let ra = ctx.rec_active.clone();
             let rs = ctx.rec_secs.clone();
             let cd = ctx.countdown.clone();
+            if ctx.widgets.morph_box.is_banner_target() {
+                ctx.widgets.notif_banner.cancel_timer_only();
+                ctx.widgets.morph_box.snap_to(false);
+            }
             ctx.widgets
                 .island_pill
                 .show_osd(osd_kind, pct, muted, move |pill| {
@@ -946,11 +939,17 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                 }
             });
             let pill = ctx.widgets.island_pill.clone();
+            let nb_osd = ctx.widgets.notif_banner.clone();
+            let mb_osd = ctx.widgets.morph_box.clone();
             let ra = ctx.rec_active.clone();
             let rs = ctx.rec_secs.clone();
             let cd = ctx.countdown.clone();
             glib::spawn_future_local(async move {
                 if let Ok((osd_kind, pct, muted)) = rx.recv().await {
+                    if mb_osd.is_banner_target() {
+                        nb_osd.cancel_timer_only();
+                        mb_osd.snap_to(false);
+                    }
                     pill.show_osd(osd_kind, pct, muted, move |p| {
                         let active = cd.borrow().is_active();
                         let rem = cd.borrow().remaining_secs(std::time::Instant::now());
@@ -998,11 +997,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             let all_items: Vec<_> = ctx.notif_store.borrow().history().to_vec();
             ctx.action_center.update_notifications(&all_items);
             if show_popup {
-                show_ctx_pill_toast(
-                    &ctx.widgets,
-                    &ctx.rec_active,
-                    &ctx.rec_secs,
-                    &ctx.countdown,
+                ctx.widgets.notif_banner.show(
                     if critical { "!" } else { item.icon_glyph },
                     &item.summary,
                     if item.body.is_empty() {
@@ -1011,6 +1006,7 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                         Some(&item.body)
                     },
                     critical,
+                    true,
                 );
             }
             IpcResponse {
@@ -1708,20 +1704,13 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let store_ev = notif_store.clone();
         let ac_ev = action_center.clone();
         let w_ev = widgets.clone();
-        let ra_ev = rec_active.clone();
-        let rs_ev = rec_secs.clone();
-        let cd_ev = countdown.clone();
         match notifications::NotificationServer::start(notif_store.clone(), move |ev| {
             let items: Vec<_> = store_ev.borrow().history().to_vec();
             ac_ev.update_notifications(&items);
             if let notifications::NotificationEvent::Added { item, show_popup } = ev {
                 if show_popup {
                     let crit = item.urgency == notifications::Urgency::Critical;
-                    show_ctx_pill_toast(
-                        &w_ev,
-                        &ra_ev,
-                        &rs_ev,
-                        &cd_ev,
+                    w_ev.notif_banner.show(
                         if crit { "!" } else { item.icon_glyph },
                         &item.summary,
                         if item.body.is_empty() {
@@ -1730,6 +1719,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                             Some(&item.body)
                         },
                         crit,
+                        true,
                     );
                 }
             }
@@ -1890,7 +1880,32 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let ac_was_open = Cell::new(false);
         let lp_was_open = Cell::new(false);
         let cal_was_open = Cell::new(false);
+        let was_expanded = Cell::new(false);
         let mw = widgets.clone();
+        {
+            let mb_show = widgets.morph_box.clone();
+            let mb_hide = widgets.morph_box.clone();
+            let wc_hide = win_ctrl.clone();
+            let wc_open = win_ctrl.clone();
+            let ac_open = action_center.clone();
+            let ns_open = notif_store.clone();
+            widgets.notif_banner.set_callbacks(
+                move |already_showing| {
+                    mb_show.morph_to_banner(already_showing);
+                },
+                move || {
+                    if !wc_hide.is_expanded() {
+                        mb_hide.morph_to(false);
+                    }
+                },
+                move || {
+                    let items: Vec<_> = ns_open.borrow().history().to_vec();
+                    ac_open.update_notifications(&items);
+                    wc_open.open_room(Room::ActionCenter);
+                    ac_open.open_subpage("notifications");
+                },
+            );
+        }
         win_ctrl.set_on_change(move || {
             pill_gen.set(pill_gen.get().wrapping_add(1));
             mw.playing_view.remove_css_class("collapse-prep");
@@ -1900,6 +1915,14 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let expanded = wc.is_expanded();
             let animating = st.transition.borrow().is_animating;
             let active_room = wc.active_room();
+            let prev_exp = was_expanded.replace(expanded);
+            mw.notif_banner
+                .set_host_state(expanded, expanded && active_room == Room::Polkit);
+            if expanded && !prev_exp {
+                mw.notif_banner.clear_for_card_open();
+            } else if !expanded && prev_exp {
+                mw.notif_banner.clear_for_card_close();
+            }
             pl.wake_tick();
 
             sync_room_tabs_and_badge(
@@ -2152,7 +2175,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let lp_skip_pill = lp_skip_default.clone();
         let cd_pill = countdown.clone();
         open_gesture.connect_pressed(move |gesture, _, x, y| {
-            if wc.is_expanded() || w.morph_box.is_animating() {
+            if wc.is_expanded() || w.morph_box.is_animating() || w.morph_box.is_banner_target() {
                 return;
             }
             if let Some(widget) = gesture.widget() {

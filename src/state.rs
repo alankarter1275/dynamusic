@@ -309,7 +309,7 @@ impl WindowController {
                 let finished = ts.finish_anim(token);
                 (finished, finished && !ts.visible)
             };
-            if !expanded {
+            if !expanded && !c_fin.morph_box.is_banner_target() {
                 c_fin.remove_mini_class("show-mini-prep");
                 c_fin.cleanup_room_classes();
                 c_fin

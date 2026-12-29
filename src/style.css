@@ -2148,6 +2148,71 @@ button.iv2-notif-act {
     font-size: 11px;
 }
 
+/* --- MORPHING NOTIFICATION & TOAST BANNER --- */
+
+.iv2-notif-strip-rev {
+    margin-top: 8px;
+}
+
+.iv2-notif-banner {
+    background: transparent;
+}
+.iv2-notif-banner.tall {
+    padding: 12px 16px;
+}
+.iv2-notif-banner.compact {
+    padding: 8px 18px 8px 10px;
+}
+.iv2-notif-banner.under-card {
+    background-color: @island;
+    border: 1px solid @control;
+    border-radius: 26px;
+}
+.iv2-notif-banner.under-card.compact {
+    border-radius: 999px;
+}
+.iv2-notif-banner.under-card.danger {
+    border-color: @danger;
+}
+
+.iv2-notif-banner-ico {
+    background-color: @control;
+    color: @accent;
+    min-width: 38px;
+    min-height: 38px;
+    border-radius: 999px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+}
+.iv2-notif-banner.compact .iv2-notif-banner-ico {
+    min-width: 30px;
+    min-height: 30px;
+    font-size: 14px;
+}
+.iv2-notif-banner-ico.danger {
+    background-color: @danger;
+    color: @on_accent;
+}
+
+.iv2-notif-banner-title {
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 13.5px;
+    font-weight: 700;
+}
+.iv2-notif-banner.compact .iv2-notif-banner-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.iv2-notif-banner-body {
+    color: @text_dim;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: 400;
+}
+
 /* --- STAGE 5C: CLIPBOARD 3-COLUMN SMART-CARD GRIDS (22 - 27 PNGs) --- */
 
 .iv2-clip-root {
