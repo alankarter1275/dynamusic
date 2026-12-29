@@ -170,10 +170,10 @@ pub fn app_icon_glyph(app_name: &str) -> &'static str {
         "󰈹"
     } else if lower.contains("discord") || lower.contains("vesktop") || lower.contains("webcord") {
         "󰙯"
-    } else if lower.contains("spotify") || lower.contains("music") {
-        "󰓇"
     } else if lower.contains("dynamusic") {
         "󰂚"
+    } else if lower.contains("spotify") || lower.contains("music") {
+        "󰓇"
     } else if lower.contains("terminal")
         || lower.contains("alacritty")
         || lower.contains("kitty")
