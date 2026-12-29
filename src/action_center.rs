@@ -166,9 +166,11 @@ pub struct ActionCenterPanel {
     coffee_off_btn: Button,
     coffee_active: Rc<Cell<bool>>,
 
-    // Live Notifications box
+    // Live Notifications box + dedicated Notifications subpage
     notif_list_box: GtkBox,
     notif_clear_btn: Button,
+    notif_page_list_box: GtkBox,
+    notif_page_clear_btn: Button,
     on_notif_dismiss: Rc<RefCell<Option<Rc<dyn Fn(u32)>>>>,
     on_notif_clear: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     on_notif_action: Rc<RefCell<Option<Rc<dyn Fn(u32, String)>>>>,
@@ -318,19 +320,17 @@ impl ActionCenterPanel {
         display_box.append(&display_slider.widget);
         main_page.append(&display_box);
 
-        // Live Notifications box (29, 30, 31, 39)
+        // Live Notifications box (29, 30, 31, 39) — clickable header opens full date-sorted page
         let notif_box = GtkBox::new(Orientation::Vertical, 8);
         notif_box.add_css_class("iv2-box");
         let notif_hdr = GtkBox::new(Orientation::Horizontal, 6);
-        let notif_title = Label::new(Some("Notifications"));
-        notif_title.add_css_class("iv2-sub");
-        notif_title.set_halign(Align::Start);
-        notif_title.set_hexpand(true);
+        let notif_link = make_section_link("Notifications", "notifications", &stack);
+        notif_link.set_hexpand(true);
         let notif_clear_btn = Button::with_label("Clear all");
         notif_clear_btn.add_css_class("iv2-notif-clear");
         notif_clear_btn.set_can_focus(false);
         notif_clear_btn.set_visible(false);
-        notif_hdr.append(&notif_title);
+        notif_hdr.append(&notif_link);
         notif_hdr.append(&notif_clear_btn);
         notif_box.append(&notif_hdr);
         let notif_list_box = GtkBox::new(Orientation::Vertical, 6);
@@ -624,6 +624,39 @@ impl ActionCenterPanel {
         coffee_page.append(&coffee_off_btn);
         stack.add_named(&coffee_page, Some("coffee"));
 
+        // ====================================================================
+        // NOTIFICATIONS DRILL-DOWN (sorted newest-first & grouped by date)
+        // ====================================================================
+        let notif_page = GtkBox::new(Orientation::Vertical, 12);
+        notif_page.add_css_class("iv2-panel");
+        let st_nb = stack.clone();
+        let (n_hdr, _) = panel_header(
+            "Notifications",
+            move || st_nb.set_visible_child_name("main"),
+            false,
+        );
+        let notif_page_clear_btn = Button::with_label("Clear all");
+        notif_page_clear_btn.add_css_class("iv2-notif-clear");
+        notif_page_clear_btn.set_can_focus(false);
+        notif_page_clear_btn.set_valign(Align::Center);
+        notif_page_clear_btn.set_visible(false);
+        n_hdr.append(&notif_page_clear_btn);
+        let notif_page_list_box = GtkBox::new(Orientation::Vertical, 8);
+        notif_page_list_box.append(&empty_state(
+            "󰂚",
+            "No notifications",
+            "You're all caught up",
+        ));
+        let notif_scroll = ScrolledWindow::new();
+        notif_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+        notif_scroll.set_max_content_height(468);
+        notif_scroll.set_vexpand(true);
+        notif_scroll.set_propagate_natural_height(true);
+        notif_scroll.set_child(Some(&notif_page_list_box));
+        notif_page.append(&n_hdr);
+        notif_page.append(&notif_scroll);
+        stack.add_named(&notif_page, Some("notifications"));
+
         stack.set_visible_child_name("main");
 
         let panel = Self {
@@ -662,6 +695,8 @@ impl ActionCenterPanel {
             on_recording_detected,
             notif_list_box,
             notif_clear_btn,
+            notif_page_list_box,
+            notif_page_clear_btn,
             on_notif_dismiss: Rc::new(RefCell::new(None)),
             on_notif_clear: Rc::new(RefCell::new(None)),
             on_notif_action: Rc::new(RefCell::new(None)),
@@ -671,9 +706,9 @@ impl ActionCenterPanel {
             night_debounce,
         };
 
-        {
+        for clr_btn in [panel.notif_clear_btn.clone(), panel.notif_page_clear_btn.clone()] {
             let clear_cb = panel.on_notif_clear.clone();
-            panel.notif_clear_btn.connect_clicked(move |_| {
+            clr_btn.connect_clicked(move |_| {
                 if let Some(cb) = clear_cb.borrow().as_ref() {
                     cb();
                 }
@@ -817,20 +852,37 @@ impl ActionCenterPanel {
             let lbl = panel.night_temp_lbl.clone();
             let deb = panel.night_debounce.clone();
             let toast = panel.on_toast.clone();
+            let last_sent = Rc::new(Cell::new(
+                std::time::Instant::now() - Duration::from_millis(200),
+            ));
+            let latest_temp = Rc::new(Cell::new(3700_u32));
             panel.night_slider.set_on_change(move |frac| {
-                // Left = warmer (1500K), Right = cooler (6500K) — matches intuitive warmth slider
+                // Left = warmer (1500K), Right = cooler (6500K) — matches intuitive warmth slider.
+                // Throttle (~50ms) so colour temperature glides live while dragging.
                 let temp = (1500.0 + frac.clamp(0.0, 1.0) * 5000.0).round() as u32;
                 lbl.set_label(&format!("{temp} K"));
+                latest_temp.set(temp);
                 let tok = deb.get().wrapping_add(1);
                 deb.set(tok);
+                let now = std::time::Instant::now();
+                if now.duration_since(last_sent.get()) >= Duration::from_millis(50) {
+                    last_sent.set(now);
+                    if let Err(err) = nc.borrow_mut().set_temp(temp) {
+                        toast(&err, true);
+                    }
+                    return;
+                }
                 let deb_r = deb.clone();
                 let nc_r = nc.clone();
                 let t_r = toast.clone();
-                glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                let last_r = last_sent.clone();
+                let lt_r = latest_temp.clone();
+                glib::timeout_add_local_once(Duration::from_millis(55), move || {
                     if deb_r.get() != tok {
                         return;
                     }
-                    if let Err(err) = nc_r.borrow_mut().set_temp(temp) {
+                    last_r.set(std::time::Instant::now());
+                    if let Err(err) = nc_r.borrow_mut().set_temp(lt_r.get()) {
                         t_r(&err, true);
                     }
                 });
@@ -1002,10 +1054,24 @@ impl ActionCenterPanel {
 
     pub fn update_notifications(&self, items: &[NotificationItem]) {
         clear_box(&self.notif_list_box);
-        let active: Vec<&NotificationItem> = items.iter().filter(|n| !n.dismissed).collect();
+        clear_box(&self.notif_page_list_box);
+
+        let mut active: Vec<&NotificationItem> = items.iter().filter(|n| !n.dismissed).collect();
+        active.sort_by(|a, b| {
+            b.created_epoch_secs
+                .cmp(&a.created_epoch_secs)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+
         if active.is_empty() {
             self.notif_clear_btn.set_visible(false);
+            self.notif_page_clear_btn.set_visible(false);
             self.notif_list_box.append(&empty_state(
+                "󰂚",
+                "No notifications",
+                "You're all caught up",
+            ));
+            self.notif_page_list_box.append(&empty_state(
                 "󰂚",
                 "No notifications",
                 "You're all caught up",
@@ -1013,82 +1079,115 @@ impl ActionCenterPanel {
             return;
         }
         self.notif_clear_btn.set_visible(true);
-        for item in active.into_iter().take(4) {
-            let card = GtkBox::new(Orientation::Vertical, 6);
-            card.add_css_class("iv2-notif-item");
-            if item.urgency == Urgency::Critical {
-                card.add_css_class("critical");
-            }
-            let top = GtkBox::new(Orientation::Horizontal, 10);
-            let badge = Label::new(Some(if item.urgency == Urgency::Critical {
-                "!"
-            } else {
-                item.icon_glyph
-            }));
-            badge.add_css_class("iv2-notif-badge");
-            if item.urgency == Urgency::Critical {
-                badge.add_css_class("critical");
-            }
-            badge.set_size_request(32, 32);
-            badge.set_valign(Align::Center);
+        self.notif_page_clear_btn.set_visible(true);
 
-            let col = GtkBox::new(Orientation::Vertical, 1);
-            col.set_hexpand(true);
-            let sum = Label::new(Some(&item.summary));
-            sum.add_css_class("iv2-tile-title");
-            sum.set_halign(Align::Start);
-            sum.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            col.append(&sum);
-            if !item.body.is_empty() {
-                let b = Label::new(Some(&item.body));
-                b.add_css_class("iv2-meta");
-                b.set_halign(Align::Start);
-                b.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-                col.append(&b);
-            }
-
-            let dismiss = Button::with_label("×");
-            dismiss.add_css_class("iv2-notif-dismiss");
-            dismiss.set_can_focus(false);
-            dismiss.set_valign(Align::Center);
-            let nid = item.id;
-            let dis_cb = self.on_notif_dismiss.clone();
-            dismiss.connect_clicked(move |_| {
-                if let Some(cb) = dis_cb.borrow().as_ref() {
-                    cb(nid);
-                }
-            });
-
-            top.append(&badge);
-            top.append(&col);
-            top.append(&dismiss);
-            card.append(&top);
-
-            if !item.actions.is_empty() {
-                let acts = GtkBox::new(Orientation::Horizontal, 6);
-                acts.set_halign(Align::End);
-                for (ai, act) in item.actions.iter().take(2).enumerate() {
-                    let ab = Button::with_label(&act.label);
-                    ab.add_css_class(if ai == item.actions.len().min(2) - 1 {
-                        "iv2-drop-go"
-                    } else {
-                        "iv2-drop-act"
-                    });
-                    ab.add_css_class("iv2-notif-act");
-                    ab.set_can_focus(false);
-                    let key = act.key.clone();
-                    let act_cb = self.on_notif_action.clone();
-                    ab.connect_clicked(move |_| {
-                        if let Some(cb) = act_cb.borrow().as_ref() {
-                            cb(nid, key.clone());
-                        }
-                    });
-                    acts.append(&ab);
-                }
-                card.append(&acts);
-            }
-            self.notif_list_box.append(&card);
+        // Compact preview on the main Control centre card (latest 2).
+        for item in active.iter().take(2) {
+            self.notif_list_box.append(&self.build_notif_card(item, false));
         }
+
+        // Full Notifications subpage grouped by local date (newest first).
+        let today = glib::DateTime::now_local().ok();
+        let mut last_bucket: Option<String> = None;
+        for item in &active {
+            let bucket = format_notif_date_bucket(item.created_epoch_secs, today.as_ref());
+            if last_bucket.as_deref() != Some(bucket.as_str()) {
+                let hdr = section_caption(&bucket);
+                self.notif_page_list_box.append(&hdr);
+                last_bucket = Some(bucket);
+            }
+            self.notif_page_list_box
+                .append(&self.build_notif_card(item, true));
+        }
+    }
+
+    fn build_notif_card(&self, item: &NotificationItem, show_time: bool) -> GtkBox {
+        let card = GtkBox::new(Orientation::Vertical, 6);
+        card.add_css_class("iv2-notif-item");
+        if item.urgency == Urgency::Critical {
+            card.add_css_class("critical");
+        }
+        let top = GtkBox::new(Orientation::Horizontal, 10);
+        let badge = Label::new(Some(if item.urgency == Urgency::Critical {
+            "!"
+        } else {
+            item.icon_glyph
+        }));
+        badge.add_css_class("iv2-notif-badge");
+        if item.urgency == Urgency::Critical {
+            badge.add_css_class("critical");
+        }
+        badge.set_size_request(32, 32);
+        badge.set_valign(Align::Center);
+
+        let col = GtkBox::new(Orientation::Vertical, 1);
+        col.set_hexpand(true);
+        let title_row = GtkBox::new(Orientation::Horizontal, 6);
+        let sum = Label::new(Some(&item.summary));
+        sum.add_css_class("iv2-tile-title");
+        sum.set_halign(Align::Start);
+        sum.set_hexpand(true);
+        sum.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title_row.append(&sum);
+        if show_time {
+            let ts = format_notif_time(item.created_epoch_secs);
+            if !ts.is_empty() {
+                let time_lbl = Label::new(Some(&ts));
+                time_lbl.add_css_class("iv2-meta");
+                time_lbl.set_halign(Align::End);
+                title_row.append(&time_lbl);
+            }
+        }
+        col.append(&title_row);
+        if !item.body.is_empty() {
+            let b = Label::new(Some(&item.body));
+            b.add_css_class("iv2-meta");
+            b.set_halign(Align::Start);
+            b.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            col.append(&b);
+        }
+
+        let dismiss = Button::with_label("×");
+        dismiss.add_css_class("iv2-notif-dismiss");
+        dismiss.set_can_focus(false);
+        dismiss.set_valign(Align::Center);
+        let nid = item.id;
+        let dis_cb = self.on_notif_dismiss.clone();
+        dismiss.connect_clicked(move |_| {
+            if let Some(cb) = dis_cb.borrow().as_ref() {
+                cb(nid);
+            }
+        });
+
+        top.append(&badge);
+        top.append(&col);
+        top.append(&dismiss);
+        card.append(&top);
+
+        if !item.actions.is_empty() {
+            let acts = GtkBox::new(Orientation::Horizontal, 6);
+            acts.set_halign(Align::End);
+            for (ai, act) in item.actions.iter().take(2).enumerate() {
+                let ab = Button::with_label(&act.label);
+                ab.add_css_class(if ai == item.actions.len().min(2) - 1 {
+                    "iv2-drop-go"
+                } else {
+                    "iv2-drop-act"
+                });
+                ab.add_css_class("iv2-notif-act");
+                ab.set_can_focus(false);
+                let key = act.key.clone();
+                let act_cb = self.on_notif_action.clone();
+                ab.connect_clicked(move |_| {
+                    if let Some(cb) = act_cb.borrow().as_ref() {
+                        cb(nid, key.clone());
+                    }
+                });
+                acts.append(&ab);
+            }
+            card.append(&acts);
+        }
+        card
     }
 
     pub fn set_recording_ui(&self, _active: bool, _secs: u64) {}
@@ -1126,7 +1225,7 @@ impl ActionCenterPanel {
                 self.stack.set_visible_child_name("wifi");
                 true
             }
-            Some("sound" | "wifi" | "bt" | "display" | "coffee") => {
+            Some("sound" | "wifi" | "bt" | "display" | "coffee" | "notifications") => {
                 self.stack.set_visible_child_name("main");
                 true
             }
@@ -1646,6 +1745,33 @@ fn spawn_tui(terminal: &str, tool: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Failed to launch {tool}: {e}"))
+}
+
+fn format_notif_date_bucket(epoch_secs: u64, today: Option<&glib::DateTime>) -> String {
+    let Ok(dt) = glib::DateTime::from_unix_local(epoch_secs as i64) else {
+        return "Earlier".to_string();
+    };
+    if let Some(now) = today {
+        if dt.year() == now.year() && dt.day_of_year() == now.day_of_year() {
+            return "Today".to_string();
+        }
+        if let Ok(yest) = now.add_days(-1) {
+            if dt.year() == yest.year() && dt.day_of_year() == yest.day_of_year() {
+                return "Yesterday".to_string();
+            }
+        }
+    }
+    dt.format("%b %e")
+        .map(|s| s.to_string().replace("  ", " "))
+        .unwrap_or_else(|_| "Earlier".to_string())
+}
+
+fn format_notif_time(epoch_secs: u64) -> String {
+    glib::DateTime::from_unix_local(epoch_secs as i64)
+        .ok()
+        .and_then(|dt| dt.format("%H:%M").ok())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
 }
 
 fn spawn_task<T: Send + 'static>(
