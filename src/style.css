@@ -2019,7 +2019,9 @@ button.iv2-drop-act.danger {
 .iv2-polkit-badge {
     background-color: @accent;
     color: @on_accent;
-    border-radius: 20px;
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 999px;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 18px;
     font-weight: 700;
@@ -2047,7 +2049,9 @@ button.iv2-drop-act.danger {
 .iv2-polkit-pw-ico {
     background-color: @control;
     color: @text;
-    border-radius: 15px;
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: 999px;
     font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 13px;
     transition: background-color 140ms ease, color 140ms ease;

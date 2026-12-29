@@ -40,6 +40,8 @@ impl PolkitPanel {
         let lock_circle = Label::new(Some("󰌾"));
         lock_circle.add_css_class("iv2-polkit-badge");
         lock_circle.set_size_request(40, 40);
+        lock_circle.set_halign(Align::Center);
+        lock_circle.set_valign(Align::Center);
         let title = Label::new(Some("Authentication required"));
         title.add_css_class("iv2-card-title");
         title.set_halign(Align::Start);
@@ -81,6 +83,10 @@ impl PolkitPanel {
         let pw_ico = Label::new(Some("󰌾"));
         pw_ico.add_css_class("iv2-polkit-pw-ico");
         pw_ico.set_size_request(30, 30);
+        pw_ico.set_halign(Align::Center);
+        pw_ico.set_valign(Align::Center);
+        pw_ico.set_hexpand(false);
+        pw_ico.set_vexpand(false);
         let pw_entry = Entry::new();
         pw_entry.add_css_class("iv2-polkit-entry");
         pw_entry.set_visibility(false);
