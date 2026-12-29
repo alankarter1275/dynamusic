@@ -1921,7 +1921,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             if expanded && !prev_exp {
                 mw.notif_banner.clear_for_card_open();
             } else if !expanded && prev_exp {
-                mw.notif_banner.clear_for_card_close();
+                mw.notif_banner.clear_for_card_close(_visible);
             }
             pl.wake_tick();
 

@@ -21,10 +21,19 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const NOTIF_DURATION_MS: u64 = 3000;
-const NOTIF_CRITICAL_DURATION_MS: u64 = 5000;
 const TOAST_DURATION_MS: u64 = 2000;
 const TOAST_DANGER_DURATION_MS: u64 = 2800;
 const MIN_RESUME_MS: u64 = 1200;
+const MIN_HANDOFF_MS: u64 = 400;
+
+#[derive(Clone, Debug)]
+struct ShownBanner {
+    icon: String,
+    summary: String,
+    body: Option<String>,
+    is_danger: bool,
+    is_notification: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BannerMode {
@@ -142,6 +151,8 @@ pub struct NotifBanner {
     strip_views: BannerViews,
     mode: Rc<Cell<BannerMode>>,
     is_notification: Rc<Cell<bool>>,
+    sticky: Rc<Cell<bool>>,
+    last_shown: Rc<RefCell<Option<ShownBanner>>>,
     timer_gen: Rc<Cell<u64>>,
     hovered: Rc<Cell<bool>>,
     card_expanded: Rc<Cell<bool>>,
@@ -174,6 +185,8 @@ impl NotifBanner {
             strip_views,
             mode: Rc::new(Cell::new(BannerMode::Hidden)),
             is_notification: Rc::new(Cell::new(false)),
+            sticky: Rc::new(Cell::new(false)),
+            last_shown: Rc::new(RefCell::new(None)),
             timer_gen: Rc::new(Cell::new(0)),
             hovered: Rc::new(Cell::new(false)),
             card_expanded: Rc::new(Cell::new(false)),
@@ -207,7 +220,7 @@ impl NotifBanner {
         {
             let b = self.clone();
             motion.connect_enter(move |_, _, _| {
-                if b.mode.get() == BannerMode::Hidden {
+                if b.mode.get() == BannerMode::Hidden || b.sticky.get() {
                     return;
                 }
                 b.hovered.set(true);
@@ -223,7 +236,7 @@ impl NotifBanner {
             let b = self.clone();
             motion.connect_leave(move |_| {
                 b.hovered.set(false);
-                if b.mode.get() == BannerMode::Hidden {
+                if b.mode.get() == BannerMode::Hidden || b.sticky.get() {
                     return;
                 }
                 let rem = b.remaining_ms.get().max(MIN_RESUME_MS);
@@ -251,6 +264,8 @@ impl NotifBanner {
                 if open_notif {
                     b.cancel_timer();
                     b.hovered.set(false);
+                    b.sticky.set(false);
+                    b.last_shown.borrow_mut().take();
                     b.strip_revealer.set_reveal_child(false);
                     b.mode.set(BannerMode::Hidden);
                     if let Some(cb) = b.on_open_notifications.borrow().clone() {
@@ -291,15 +306,23 @@ impl NotifBanner {
             return;
         }
 
+        let is_sticky = is_notification && is_danger;
         let duration_ms = match (is_notification, is_danger) {
-            (true, true) => NOTIF_CRITICAL_DURATION_MS,
-            (true, false) => NOTIF_DURATION_MS,
+            (true, _) => NOTIF_DURATION_MS,
             (false, true) => TOAST_DANGER_DURATION_MS,
             (false, false) => TOAST_DURATION_MS,
         };
 
         self.is_notification.set(is_notification);
+        self.sticky.set(is_sticky);
         self.remaining_ms.set(duration_ms);
+        *self.last_shown.borrow_mut() = Some(ShownBanner {
+            icon: icon.to_string(),
+            summary: summary.to_string(),
+            body: body.map(ToString::to_string),
+            is_danger,
+            is_notification,
+        });
 
         let prev_mode = self.mode.get();
         if card_expanded {
@@ -325,7 +348,9 @@ impl NotifBanner {
             }
         }
 
-        if self.hovered.get() {
+        if is_sticky {
+            self.cancel_timer();
+        } else if self.hovered.get() {
             self.cancel_timer();
             self.remaining_ms.set(duration_ms);
         } else {
@@ -336,6 +361,8 @@ impl NotifBanner {
     pub fn dismiss(&self) {
         self.cancel_timer();
         self.hovered.set(false);
+        self.sticky.set(false);
+        self.last_shown.borrow_mut().take();
         match self.mode.replace(BannerMode::Hidden) {
             BannerMode::Morph => {
                 if let Some(cb) = self.on_hide_morph.borrow().clone() {
@@ -354,18 +381,67 @@ impl NotifBanner {
     pub fn clear_for_card_open(&self) {
         self.cancel_timer();
         self.hovered.set(false);
+        self.sticky.set(false);
+        self.last_shown.borrow_mut().take();
         if self.mode.get() == BannerMode::Morph {
             self.mode.set(BannerMode::Hidden);
         }
     }
 
-    /// Clear strip banner state when the expanded card closes.
-    pub fn clear_for_card_close(&self) {
+    /// Hand off an active under-card notification strip into the pill banner
+    /// with its remaining time when the card closes (or clear if hidden/expired).
+    pub fn clear_for_card_close(&self, island_visible: bool) {
+        if self.mode.get() != BannerMode::Strip {
+            return;
+        }
+        if !island_visible {
+            self.cancel_timer();
+            self.hovered.set(false);
+            self.sticky.set(false);
+            self.last_shown.borrow_mut().take();
+            self.strip_revealer.set_reveal_child(false);
+            self.mode.set(BannerMode::Hidden);
+            return;
+        }
+
+        let is_sticky = self.sticky.get();
+        let remaining = if is_sticky {
+            None
+        } else if self.hovered.get() {
+            Some(self.remaining_ms.get().max(MIN_RESUME_MS))
+        } else if let Some(dl) = self.deadline.take() {
+            let rem = dl.saturating_duration_since(Instant::now()).as_millis() as u64;
+            if rem < MIN_HANDOFF_MS {
+                self.dismiss();
+                return;
+            }
+            Some(rem)
+        } else {
+            self.dismiss();
+            return;
+        };
+
+        let Some(content) = self.last_shown.borrow().clone() else {
+            self.dismiss();
+            return;
+        };
+
         self.cancel_timer();
         self.hovered.set(false);
         self.strip_revealer.set_reveal_child(false);
-        if self.mode.get() == BannerMode::Strip {
-            self.mode.set(BannerMode::Hidden);
+        self.morph_views.apply(
+            &content.icon,
+            &content.summary,
+            content.body.as_deref(),
+            content.is_danger,
+            content.is_notification,
+        );
+        self.mode.set(BannerMode::Morph);
+        if let Some(cb) = self.on_show_morph.borrow().clone() {
+            cb(false);
+        }
+        if let Some(rem) = remaining {
+            self.schedule_dismiss(rem);
         }
     }
 
@@ -373,6 +449,8 @@ impl NotifBanner {
     pub fn cancel_timer_only(&self) {
         self.cancel_timer();
         self.hovered.set(false);
+        self.sticky.set(false);
+        self.last_shown.borrow_mut().take();
         self.mode.set(BannerMode::Hidden);
     }
 
