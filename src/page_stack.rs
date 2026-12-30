@@ -37,8 +37,6 @@ const UNRELATED_RISE_PX: f64 = 12.0;
 const HEADER_SLIDE_PX: f64 = 24.0;
 const HEADER_FADE_MS: f64 = 180.0;
 const HEADER_SLIDE_MS: f64 = 240.0;
-const FOOTER_DELAY_MS: f64 = 60.0;
-const FOOTER_FADE_MS: f64 = 180.0;
 
 const ROW_RISE_PX: f64 = 16.0;
 const ROW_STAGGER_MS: f64 = 30.0;
@@ -1020,7 +1018,7 @@ impl PageStack {
         if let Some((header, list, footer, has_rows)) = cascade_trigger {
             header.play(HEADER_SLIDE_PX, 0.0, 0.0, 0.0, HEADER_FADE_MS, HEADER_SLIDE_MS);
             if let Some(f) = footer {
-                f.play(0.0, 8.0, 0.0, FOOTER_DELAY_MS, FOOTER_FADE_MS, FOOTER_FADE_MS);
+                f.play(HEADER_SLIDE_PX, 0.0, 0.0, 0.0, HEADER_FADE_MS, HEADER_SLIDE_MS);
             }
             if has_rows {
                 list.trigger_cascade(NEW_DELAY_MS);
