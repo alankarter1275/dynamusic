@@ -397,6 +397,10 @@ impl ActionCenterPanel {
         // ====================================================================
         let wifi_page = GtkBox::new(Orientation::Vertical, 12);
         wifi_page.add_css_class("iv2-panel");
+        // Keep Wi-Fi pinned to its target card height so `Open impala` never rides
+        // the shrinking card bottom edge when navigating from a taller main page.
+        wifi_page.set_valign(Align::Start);
+        wifi_page.set_size_request(-1, 540);
         let st_wb = stack.clone();
         let (w_hdr, w_sw) = panel_header(
             "Wi-Fi",

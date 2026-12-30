@@ -661,7 +661,17 @@ mod page_stack_imp {
                     .collect()
             };
             for w in to_alloc {
-                w.size_allocate(&gtk4::Allocation::new(0, 0, width, height), baseline);
+                let ph = if w.valign() == gtk4::Align::Start {
+                    let (_, req_h) = w.size_request();
+                    if req_h > 0 {
+                        req_h.min(height)
+                    } else {
+                        height
+                    }
+                } else {
+                    height
+                };
+                w.size_allocate(&gtk4::Allocation::new(0, 0, width, ph), baseline);
             }
         }
 
