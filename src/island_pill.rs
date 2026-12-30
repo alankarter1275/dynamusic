@@ -988,7 +988,13 @@ impl IslandPill {
                     glib::timeout_add_local_once(Duration::from_millis(140), move || {
                         if sg_fb.get() == tok && ig_fb.replace(false) {
                             if let Some(act) = p_fb.activity_strip.end_drag() {
-                                p_fb.activities.borrow_mut().select(act);
+                                let mut ao = p_fb.activities.borrow_mut();
+                                if ao.items().contains(&act) {
+                                    ao.select(act);
+                                }
+                            }
+                            if p_fb.activity_strip.take_pending_sync() {
+                                p_fb.refresh_live_ui();
                             }
                         }
                     });
@@ -1005,7 +1011,13 @@ impl IslandPill {
                 sg_end.set(sg_end.get().wrapping_add(1));
                 if ig_end.replace(false) {
                     if let Some(act) = p_end.activity_strip.end_drag() {
-                        p_end.activities.borrow_mut().select(act);
+                        let mut ao = p_end.activities.borrow_mut();
+                        if ao.items().contains(&act) {
+                            ao.select(act);
+                        }
+                    }
+                    if p_end.activity_strip.take_pending_sync() {
+                        p_end.refresh_live_ui();
                     }
                 }
             });
@@ -1431,6 +1443,16 @@ impl IslandPill {
             self.rec_time_label.set_visible(true);
         }
         self.timer_time_label.set_label(&self.timer_text.borrow());
+
+        // Never reset an active two-finger swipe on timer/recording ticks: refresh
+        // labels and widths only, and defer structural open/close sync until end_drag().
+        if self.activity_strip.is_dragging() {
+            if self.activity_strip.logical_order() != items {
+                self.activity_strip.mark_pending_sync();
+            }
+            self.activity_strip.refresh_all_widths();
+            return;
+        }
 
         let ordered_specs: Vec<StripItemSpec> = items
             .iter()

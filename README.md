@@ -2,13 +2,13 @@
 
 A lightweight **Dynamic Island-style music player widget** for Linux Wayland desktops (Sway, Hyprland, Wayfire, etc.).
 
-Built with Rust, GTK4, `gtk4-layer-shell`, and `mimalloc` to stay fast and light on memory.
+Built with Rust, GTK4, and `gtk4-layer-shell` to stay fast and light on memory (optional `mimalloc-alloc` feature available).
 
 ---
 
 ## Features
 
-- **Lightweight & Native**: Pure GTK4 + Cairo rendering (`GSK_RENDERER=cairo` by default) and `mimalloc`, with idle-pausing UI ticks and pure-GTK album art decoding.
+- **Lightweight & Native**: Pure GTK4 + Cairo rendering (`GSK_RENDERER=cairo` by default) and the default `glibc` allocator (with optional `--features mimalloc-alloc`), idle-pausing UI ticks, lazy-loaded launcher apps, and pure-GTK album art decoding.
 - **Dynamic Island Pill**: Morphs between a compact top-bar pill and an expanded player/queue overlay.
 - **Audio Visualizer**: Real-time FFT spectrum visualizer reading from MPD's FIFO (`/tmp/mpd.fifo`) first, with automatic fallback to `parec` (PulseAudio/PipeWire).
 - **Queue & Search**: Windowed MPD queue with fuzzy search, named/numbered filters (`/playlist`, `/artist`, `/album`, `/title`), and playlist saving.
@@ -39,6 +39,7 @@ cargo build --release
 ### 2. Install & Run
 ```bash
 install -m 755 target/release/dynamusic ~/.local/bin/dynamusic
+install -m 755 target/release/dynamusic-ctl ~/.local/bin/dynamusic-ctl
 dynamusic
 ```
 
@@ -120,19 +121,20 @@ Edits to `style.css` reload automatically while Dynamusic is running. You can al
 
 ## CLI & Remote Control
 
-When a Dynamusic instance is already running, invoking `dynamusic` with a subcommand sends a request over `$XDG_RUNTIME_DIR/dynamusic.sock` (falling back to `/tmp/dynamusic-<uid>.sock`). If no instance is running, the command exits non-zero with a clear error message.
+When a Dynamusic instance is already running, prefer **`dynamusic-ctl`** (a lightweight zero-GTK `std`-only binary, `~2ms` vs `~59ms` for spawning the GTK4 binary) to send requests over `$XDG_RUNTIME_DIR/dynamusic.sock` (falling back to `/tmp/dynamusic-<uid>.sock`). `dynamusic` accepts the exact same subcommands for backwards compatibility.
 
 | Command | Description |
 | :--- | :--- |
-| `dynamusic toggle [room]` | Toggle expand/collapse (defaults to `music`) |
-| `dynamusic open <room>` | Open a specific room (e.g., `music`) |
-| `dynamusic close` | Collapse the expanded view |
-| `dynamusic visibility-toggle` | Show or hide the widget completely |
-| `dynamusic play-pause` | Toggle MPD playback |
-| `dynamusic next` | Skip to the next track |
-| `dynamusic prev` | Go to the previous track |
-| `dynamusic reload-css` | Reload `~/.config/dynamusic/style.css` |
-| `dynamusic status --json` | Print current state and track metadata as JSON |
+| `dynamusic-ctl toggle [room]` | Toggle expand/collapse (`music`, `launcher`, `clip-text`, `clip-image`, `action_center`, `drop_tray`, `extras`) |
+| `dynamusic-ctl open <room>` | Open a specific room or Launcher subpage (`timer`, `calc`, `convert`, `power`, `battery`, `weather`, `theme`) |
+| `dynamusic-ctl close` | Collapse the expanded view |
+| `dynamusic-ctl visibility-toggle` | Show or hide the widget completely |
+| `dynamusic-ctl play-pause` | Toggle MPD playback |
+| `dynamusic-ctl next` / `prev` | Skip to the next / previous track |
+| `dynamusic-ctl osd-step <action>` | Adjust & show OSD (`vol-up`, `vol-down`, `vol-mute`, `mic-mute`, `bri-up`, `bri-down`) |
+| `dynamusic-ctl osd <kind> <0-100> [muted]` | Show OSD directly (`volume` or `brightness`) |
+| `dynamusic-ctl reload-css` | Reload `~/.config/dynamusic/style.css` |
+| `dynamusic-ctl status --json` | Print current state and track metadata as JSON |
 
 Unix signals are also supported:
 - **`SIGUSR1`**: Toggle expand / collapse
@@ -140,15 +142,26 @@ Unix signals are also supported:
 
 ### Sway Configuration (`~/.config/sway/config`)
 ```sway
-# Toggle expand/collapse
-bindsym $mod+x exec dynamusic toggle music
+# Toggle cards
+bindsym $mod+x exec ~/.local/bin/dynamusic-ctl toggle music
+bindsym $mod+Mod1+d exec ~/.local/bin/dynamusic-ctl toggle launcher
+bindsym $mod+Mod1+c exec ~/.local/bin/dynamusic-ctl toggle clip-text
+bindsym $mod+Mod1+v exec ~/.local/bin/dynamusic-ctl toggle clip-image
+
+# Fast hardware volume & brightness OSD keys
+bindsym --locked XF86AudioRaiseVolume exec ~/.local/bin/dynamusic-ctl osd-step vol-up
+bindsym --locked XF86AudioLowerVolume exec ~/.local/bin/dynamusic-ctl osd-step vol-down
+bindsym --locked XF86AudioMute exec ~/.local/bin/dynamusic-ctl osd-step vol-mute
+bindsym --locked XF86AudioMicMute exec ~/.local/bin/dynamusic-ctl osd-step mic-mute
+bindsym --locked XF86MonBrightnessUp exec ~/.local/bin/dynamusic-ctl osd-step bri-up
+bindsym --locked XF86MonBrightnessDown exec ~/.local/bin/dynamusic-ctl osd-step bri-down
 
 # Toggle visibility alongside Waybar
-bindsym Mod1+x exec killall -SIGUSR1 waybar, exec dynamusic visibility-toggle
+bindsym Mod1+x exec killall -SIGUSR1 waybar, exec ~/.local/bin/dynamusic-ctl visibility-toggle
 ```
 
 ### Hyprland Configuration (`~/.config/hypr/hyprland.conf`)
 ```hypr
-bind = $mainMod, X, exec, dynamusic toggle music
-bind = ALT, X, exec, killall -SIGUSR1 waybar; dynamusic visibility-toggle
+bind = $mainMod, X, exec, dynamusic-ctl toggle music
+bind = ALT, X, exec, killall -SIGUSR1 waybar; dynamusic-ctl visibility-toggle
 ```

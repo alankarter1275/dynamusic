@@ -254,6 +254,7 @@ mod imp {
         pub(super) on_bounds_change: RefCell<Option<Rc<dyn Fn()>>>,
         pub(super) last_reported_w: Cell<i32>,
         pub(super) last_alloc_w: Cell<i32>,
+        pub(super) pending_sync: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -572,6 +573,67 @@ impl ActivityStrip {
 
     pub fn logical_count(&self) -> usize {
         self.imp().state.borrow().items.iter().filter(|it| it.logical).count()
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.imp().state.borrow().dragging
+    }
+
+    pub fn logical_order(&self) -> Vec<LiveActivity> {
+        self.imp()
+            .state
+            .borrow()
+            .items
+            .iter()
+            .filter(|it| it.logical)
+            .map(|it| it.act)
+            .collect()
+    }
+
+    pub fn mark_pending_sync(&self) {
+        self.imp().pending_sync.set(true);
+    }
+
+    pub fn take_pending_sync(&self) -> bool {
+        self.imp().pending_sync.replace(false)
+    }
+
+    /// Re-measure every active capsule width without interrupting an active drag.
+    pub fn refresh_all_widths(&self) {
+        let imp = self.imp();
+        let (changed, resize_needed) = {
+            let mut st = imp.state.borrow_mut();
+            let mut any_diff = false;
+            for it in &mut st.items {
+                if !it.logical {
+                    continue;
+                }
+                let prev = it.full_w;
+                it.refresh_full_w();
+                if (it.full_w - prev).abs() > 0.5 {
+                    any_diff = true;
+                }
+            }
+            if any_diff {
+                st.recompute_layout();
+                let new_even = even_ceil_i32(st.total_w);
+                let resize = imp.last_alloc_w.get() != new_even;
+                if resize {
+                    imp.last_alloc_w.set(new_even);
+                }
+                (true, resize)
+            } else {
+                (false, false)
+            }
+        };
+        if changed {
+            if resize_needed {
+                self.queue_resize();
+            } else {
+                self.queue_allocate();
+            }
+            self.queue_draw();
+        }
     }
 
     pub fn begin_drag(&self) {
