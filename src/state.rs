@@ -8,6 +8,17 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+pub const STACK_CROSSFADE_MS: u32 = 180;
+
+/// Switch a `GtkStack` immediately (no crossfade) while keeping its configured
+/// transition type intact for switches while the card is already open.
+pub fn snap_stack(stack: &Stack, name: &str) {
+    let prev = stack.transition_type();
+    stack.set_transition_type(gtk4::StackTransitionType::None);
+    stack.set_visible_child_name(name);
+    stack.set_transition_type(prev);
+}
+
 const DEFAULT_NUM_BARS: usize = 8;
 const RESTING_DOT_PX: f64 = 3.5;
 const DEFAULT_VISUALIZER_ALPHA: f64 = 0.50;
@@ -451,7 +462,7 @@ impl WindowController {
             }
             None => self.apply_room_classes(room),
         };
-        self.show_room(room);
+        self.show_room(room, prev_mode == WindowMode::Collapsed || !was_visible);
         self.hide_mini_views();
 
         if !self.window.is_visible() {
@@ -585,13 +596,17 @@ impl WindowController {
         self.notify_change();
     }
 
-    fn show_room(&self, room: Room) {
+    fn show_room(&self, room: Room, instant: bool) {
         let name = match room {
             Room::ClipboardImage => Room::ClipboardText.as_name(),
             other => other.as_name(),
         };
         if self.room_stack.child_by_name(name).is_some() {
-            self.room_stack.set_visible_child_name(name);
+            if instant {
+                snap_stack(&self.room_stack, name);
+            } else {
+                self.room_stack.set_visible_child_name(name);
+            }
         }
     }
 

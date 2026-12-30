@@ -123,7 +123,7 @@ impl LauncherPanel {
 
         let stack = Stack::new();
         stack.set_transition_type(StackTransitionType::Crossfade);
-        stack.set_transition_duration(140);
+        stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
         stack.set_hhomogeneous(false);
         stack.set_vhomogeneous(false);
         container.append(&stack);
@@ -968,37 +968,52 @@ impl LauncherPanel {
     }
 
     pub fn open_mode(&self, mode: &str) {
+        self.open_mode_with_snap(mode, false);
+    }
+
+    pub fn open_mode_instant(&self, mode: &str) {
+        self.open_mode_with_snap(mode, true);
+    }
+
+    pub fn open_mode_with_snap(&self, mode: &str, instant: bool) {
         self.ensure_apps_loaded();
+        let set_page = |name: &str| {
+            if instant {
+                crate::state::snap_stack(&self.stack, name);
+            } else {
+                self.stack.set_visible_child_name(name);
+            }
+        };
         match mode {
             "power" => {
                 self.set_power_selected(0);
-                self.stack.set_visible_child_name("power");
+                set_page("power");
             }
             "timer" => {
-                self.stack.set_visible_child_name("timer");
+                set_page("timer");
                 self.refresh_timer_view();
             }
             "battery" => {
                 self.refresh_battery();
-                self.stack.set_visible_child_name("battery");
+                set_page("battery");
             }
             "weather" => {
-                self.stack.set_visible_child_name("weather");
+                set_page("weather");
                 if !self.weather_loaded.get() {
                     self.fetch_weather();
                 }
             }
             "theme" => {
                 self.theme_picker.open();
-                self.stack.set_visible_child_name("theme");
+                set_page("theme");
             }
             "calc" => {
-                self.stack.set_visible_child_name("search");
+                set_page("search");
                 self.enter_math_mode(SearchMode::Calc);
                 return;
             }
             "convert" => {
-                self.stack.set_visible_child_name("converter");
+                set_page("converter");
             }
             _ => {
                 self.search_mode.set(SearchMode::Normal);
@@ -1008,7 +1023,7 @@ impl LauncherPanel {
                 self.calc_card.set_visible(false);
                 self.conv_card.set_visible(false);
                 self.scroll.set_visible(true);
-                self.stack.set_visible_child_name("search");
+                set_page("search");
                 self.entry.set_text("");
                 self.update_results("");
                 let ent = self.entry.clone();

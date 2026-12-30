@@ -303,7 +303,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let room_stack = Stack::new();
     room_stack.set_transition_type(StackTransitionType::Crossfade);
-    room_stack.set_transition_duration(120);
+    room_stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
     room_stack.set_hhomogeneous(false);
     room_stack.set_vhomogeneous(false);
     room_stack.set_hexpand(true);
@@ -337,7 +337,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let view_stack = Stack::new();
     view_stack.set_transition_type(StackTransitionType::Crossfade);
-    view_stack.set_transition_duration(180);
+    view_stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
     view_stack.set_hhomogeneous(false);
     view_stack.set_vhomogeneous(false);
     view_stack.set_hexpand(true);

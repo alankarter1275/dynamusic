@@ -110,7 +110,14 @@ impl BannerViews {
         self.icon_lbl.set_label(icon);
         self.summary_lbl.set_label(summary);
 
-        let body_text = body.map(str::trim).filter(|s| !s.is_empty());
+        let body_flat = body.map(|raw| {
+            raw.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        });
+        let body_text = body_flat.as_deref().filter(|s| !s.is_empty());
         let tall = is_notification || body_text.is_some();
 
         if let Some(b) = body_text {

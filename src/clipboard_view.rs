@@ -104,7 +104,7 @@ impl ClipboardPanel {
 
         let root_stack = Stack::new();
         root_stack.set_transition_type(StackTransitionType::Crossfade);
-        root_stack.set_transition_duration(110);
+        root_stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
         root_stack.set_hexpand(true);
         root_stack.set_vexpand(true);
         container.append(&root_stack);

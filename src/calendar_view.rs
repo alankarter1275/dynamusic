@@ -135,7 +135,7 @@ impl CalendarPanel {
 
         let stack = Stack::new();
         stack.set_transition_type(StackTransitionType::Crossfade);
-        stack.set_transition_duration(120);
+        stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
         stack.set_hhomogeneous(true);
         stack.set_vhomogeneous(false);
         container.append(&stack);
@@ -244,8 +244,20 @@ impl CalendarPanel {
     }
 
     pub fn show_peek(&self) {
+        self.show_peek_with_snap(false);
+    }
+
+    pub fn show_peek_instant(&self) {
+        self.show_peek_with_snap(true);
+    }
+
+    fn show_peek_with_snap(&self, instant: bool) {
         self.refresh();
-        self.stack.set_visible_child_name("peek");
+        if instant {
+            crate::state::snap_stack(&self.stack, "peek");
+        } else {
+            self.stack.set_visible_child_name("peek");
+        }
         if let Some(cb) = self.on_mode_change.borrow().as_ref() {
             cb(false);
         }

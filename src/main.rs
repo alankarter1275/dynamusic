@@ -238,10 +238,10 @@ fn prepare_music_page(
     }
 
     if state.current_mpd_state.get() == MpdState::Stopped {
-        widgets.view_stack.set_visible_child_name("queue_page");
+        state::snap_stack(&widgets.view_stack, "queue_page");
         scroll_queue_to_current(q_panel, latest_snap);
     } else {
-        widgets.view_stack.set_visible_child_name("player_page");
+        state::snap_stack(&widgets.view_stack, "player_page");
     }
 }
 
@@ -634,10 +634,12 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             if launcher_submode.is_some() {
                 ctx.lp_skip_default.set(true);
             }
+            let was_in_launcher =
+                ctx.win_ctrl.is_expanded() && ctx.win_ctrl.active_room() == Room::Launcher;
             ctx.win_ctrl
                 .open_room_sized(target, launcher_submode.map(launcher_subpage_size));
             if let Some(sub) = launcher_submode {
-                ctx.launcher_panel.open_mode(sub);
+                ctx.launcher_panel.open_mode_with_snap(sub, !was_in_launcher);
             }
             IpcResponse {
                 ok: true,
@@ -1548,8 +1550,13 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let wc_ac = win_ctrl.clone();
         let ac_sub = action_center.clone();
         let on_open_action_subpage: Rc<dyn Fn(&'static str)> = Rc::new(move |sub| {
+            let was_in_ac = wc_ac.is_expanded() && wc_ac.active_room() == Room::ActionCenter;
             wc_ac.open_room(Room::ActionCenter);
-            ac_sub.open_subpage(sub);
+            if was_in_ac {
+                ac_sub.open_subpage(sub);
+            } else {
+                ac_sub.open_subpage_instant(sub);
+            }
         });
         let ac_nl = action_center.clone();
         let w_nl = widgets.clone();
@@ -1865,6 +1872,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     });
 
     // Update tick wake and queue cleanup on window transitions.
+    let hover_peek_active = Rc::new(Cell::new(false));
     {
         let wc = win_ctrl.clone();
         let st = state.clone();
@@ -1887,6 +1895,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let lp_was_open = Cell::new(false);
         let cal_was_open = Cell::new(false);
         let was_expanded = Cell::new(false);
+        let hp_win = hover_peek_active.clone();
         let mw = widgets.clone();
         {
             let wc_hero = win_ctrl.clone();
@@ -1919,10 +1928,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     }
                 },
                 move || {
+                    let was_in_ac =
+                        wc_open.is_expanded() && wc_open.active_room() == Room::ActionCenter;
                     let items: Vec<_> = ns_open.borrow().history().to_vec();
                     ac_open.update_notifications(&items);
                     wc_open.open_room(Room::ActionCenter);
-                    ac_open.open_subpage("notifications");
+                    if was_in_ac {
+                        ac_open.open_subpage("notifications");
+                    } else {
+                        ac_open.open_subpage_instant("notifications");
+                    }
                 },
             );
         }
@@ -1966,6 +1981,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let cal_is_open = expanded && active_room == Room::Extras;
             let entered_cal = cal_is_open && !cal_was_open.get();
             cal_was_open.set(cal_is_open);
+            if !cal_is_open {
+                hp_win.set(false);
+            }
 
             if expanded {
                 if active_room == Room::DropTray {
@@ -1994,14 +2012,14 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
                     if entered_cal {
-                        cal_win.show_peek();
+                        cal_win.show_peek_instant();
                     }
                 } else if active_room == Room::Launcher {
                     dt_win.set_open(false);
                     cp_win.set_open(false, None);
                     ac_win.reset_power_confirms();
                     if entered_lp && !lp_skip.replace(false) {
-                        lp_win.open_mode("search");
+                        lp_win.open_mode_instant("search");
                     }
                 } else {
                     dt_win.set_open(false);
@@ -2195,7 +2213,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let lp_pill = launcher_panel.clone();
         let lp_skip_pill = lp_skip_default.clone();
         let cd_pill = countdown.clone();
+        let hover_open_gen = Rc::new(Cell::new(0_u64));
+        let hover_close_gen = Rc::new(Cell::new(0_u64));
+        let hp_click = hover_peek_active.clone();
+        let hog_click = hover_open_gen.clone();
+        let hcg_click = hover_close_gen.clone();
         open_gesture.connect_pressed(move |gesture, _, x, y| {
+            // Any explicit click cancels hover auto-open/auto-close and pins the card open.
+            hog_click.set(hog_click.get().wrapping_add(1));
+            hcg_click.set(hcg_click.get().wrapping_add(1));
+            hp_click.set(false);
             if wc.is_expanded() || w.morph_box.is_animating() || w.morph_box.is_banner_target() {
                 return;
             }
@@ -2232,7 +2259,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                                     Room::Launcher,
                                     Some(launcher_subpage_size("timer")),
                                 );
-                                lp_pill.open_mode("timer");
+                                lp_pill.open_mode_instant("timer");
                             }
                             Some(island_pill::LiveActivity::TimerDone) => {
                                 cd_pill.borrow_mut().reset();
@@ -2268,6 +2295,101 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         // Attach directly to morph_box so only clicks on the pill itself open it
         // (clicking above, below, or beside the pill passes through untouched).
         widgets.morph_box.add_controller(open_gesture);
+
+        // Hover-on-clock opens Hover Peek after 350ms, and auto-closes 250ms after leaving
+        // unless the user expanded to full Calendar or clicked the card.
+        {
+            let motion = gtk4::EventControllerMotion::new();
+            let clock_hovered = Rc::new(Cell::new(false));
+            let w_hm = widgets.clone();
+            let wc_hm = win_ctrl.clone();
+            let hp_hm = hover_peek_active.clone();
+            let ch_hm = clock_hovered.clone();
+            let hog_hm = hover_open_gen.clone();
+            let hcg_hm = hover_close_gen.clone();
+            motion.connect_motion(move |_, x, _y| {
+                if wc_hm.is_expanded() {
+                    if wc_hm.active_room() == Room::Extras {
+                        hcg_hm.set(hcg_hm.get().wrapping_add(1));
+                    } else {
+                        ch_hm.set(false);
+                        hog_hm.set(hog_hm.get().wrapping_add(1));
+                    }
+                    return;
+                }
+                if w_hm.morph_box.is_animating() || w_hm.morph_box.is_banner_target() {
+                    ch_hm.set(false);
+                    hog_hm.set(hog_hm.get().wrapping_add(1));
+                    return;
+                }
+                let over_clock = w_hm
+                    .island_pill
+                    .clock_label
+                    .compute_bounds(&w_hm.morph_box)
+                    .is_some_and(|b| {
+                        x >= (b.x() - 6.0) as f64 && x <= (b.x() + b.width() + 6.0) as f64
+                    });
+                if over_clock && !ch_hm.get() {
+                    ch_hm.set(true);
+                    let tok = hog_hm.get().wrapping_add(1);
+                    hog_hm.set(tok);
+                    let w_t = w_hm.clone();
+                    let wc_t = wc_hm.clone();
+                    let hp_t = hp_hm.clone();
+                    let ch_t = ch_hm.clone();
+                    let hog_t = hog_hm.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(350), move || {
+                        if hog_t.get() == tok
+                            && ch_t.get()
+                            && !wc_t.is_expanded()
+                            && !w_t.morph_box.is_animating()
+                            && !w_t.morph_box.is_banner_target()
+                        {
+                            hp_t.set(true);
+                            wc_t.open_room(Room::Extras);
+                        }
+                    });
+                } else if !over_clock && ch_hm.get() {
+                    ch_hm.set(false);
+                    hog_hm.set(hog_hm.get().wrapping_add(1));
+                }
+            });
+
+            let wc_hl = win_ctrl.clone();
+            let cal_hl = calendar_panel.clone();
+            let hp_hl = hover_peek_active.clone();
+            let ch_hl = clock_hovered.clone();
+            let hog_hl = hover_open_gen.clone();
+            let hcg_hl = hover_close_gen.clone();
+            motion.connect_leave(move |_| {
+                ch_hl.set(false);
+                hog_hl.set(hog_hl.get().wrapping_add(1));
+                if hp_hl.get()
+                    && wc_hl.is_expanded()
+                    && wc_hl.active_room() == Room::Extras
+                    && !cal_hl.is_calendar_open()
+                {
+                    let tok = hcg_hl.get().wrapping_add(1);
+                    hcg_hl.set(tok);
+                    let wc_t = wc_hl.clone();
+                    let cal_t = cal_hl.clone();
+                    let hp_t = hp_hl.clone();
+                    let hcg_t = hcg_hl.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                        if hcg_t.get() == tok
+                            && hp_t.get()
+                            && wc_t.is_expanded()
+                            && wc_t.active_room() == Room::Extras
+                            && !cal_t.is_calendar_open()
+                        {
+                            hp_t.set(false);
+                            wc_t.close();
+                        }
+                    });
+                }
+            });
+            widgets.morph_box.add_controller(motion);
+        }
 
         // Drag-and-drop directly onto the pill (files from file manager / downloads,
         // raw images dragged from browser pages, direct image URLs, or web links).

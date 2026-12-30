@@ -212,7 +212,7 @@ impl ActionCenterPanel {
 
         let stack = Stack::new();
         stack.set_transition_type(StackTransitionType::Crossfade);
-        stack.set_transition_duration(130);
+        stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
         stack.set_hhomogeneous(true);
         stack.set_vhomogeneous(false);
         container.append(&stack);
@@ -1193,7 +1193,19 @@ impl ActionCenterPanel {
     pub fn set_recording_ui(&self, _active: bool, _secs: u64) {}
 
     pub fn open_subpage(&self, page: &str) {
-        self.stack.set_visible_child_name(page);
+        self.open_subpage_with_snap(page, false);
+    }
+
+    pub fn open_subpage_instant(&self, page: &str) {
+        self.open_subpage_with_snap(page, true);
+    }
+
+    fn open_subpage_with_snap(&self, page: &str, instant: bool) {
+        if instant {
+            crate::state::snap_stack(&self.stack, page);
+        } else {
+            self.stack.set_visible_child_name(page);
+        }
         match page {
             "sound" => self.refresh_sound(),
             "wifi" => self.refresh_wifi(),
@@ -1215,7 +1227,7 @@ impl ActionCenterPanel {
     }
 
     pub fn reset_power_confirms(&self) {
-        self.stack.set_visible_child_name("main");
+        crate::state::snap_stack(&self.stack, "main");
     }
 
     /// Navigate back one level inside Control centre (used by `Alt+Esc`).

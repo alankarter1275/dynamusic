@@ -173,7 +173,7 @@ impl LyricsPanel {
         // ------------------------------------------------------------------
         let body_stack = Stack::new();
         body_stack.set_transition_type(StackTransitionType::Crossfade);
-        body_stack.set_transition_duration(120);
+        body_stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
         body_stack.set_vexpand(true);
         body_stack.set_hexpand(true);
 
