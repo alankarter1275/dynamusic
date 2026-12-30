@@ -663,9 +663,19 @@ impl IslandMorph {
         {
             let mut st = imp.state.borrow_mut();
             if st.animating && st.target == target && !st.size_only_morph {
-                // Mid crossfade into `target`: update target size without cutting off fade.
+                // Mid crossfade into `target`: update target size without cutting off fade,
+                // and prevent frame 1's `needs_target_refresh` from clobbering it back.
                 st.target_w = tw;
                 st.target_h = th;
+                st.needs_target_refresh = false;
+                let aw = even_ceil(st.start_w.max(tw));
+                let ah = st.start_h.max(th).ceil().max(1.0) as i32;
+                if aw > st.alloc_w {
+                    st.alloc_w = aw;
+                }
+                if ah > st.alloc_h {
+                    st.alloc_h = ah;
+                }
                 return true;
             }
         }

@@ -423,6 +423,10 @@ impl WindowController {
     }
 
     pub fn open_room(&self, room: Room) {
+        self.open_room_sized(room, None);
+    }
+
+    pub fn open_room_sized(&self, room: Room, size_override: Option<(i32, i32)>) {
         let target_mode = TransitionState::target_mode_for(room);
         let (prev_mode, was_visible, was_animating, token) = {
             let mut ts = self.state.transition.borrow_mut();
@@ -440,7 +444,13 @@ impl WindowController {
         self.main_container.set_visible(true);
         self.main_container.set_can_target(true);
         self.pending_card_size.set(None);
-        let (target_w, target_h) = self.apply_room_classes(room);
+        let (target_w, target_h) = match size_override {
+            Some((w, h)) => {
+                self.main_container.set_size_request(w, h);
+                (w, h)
+            }
+            None => self.apply_room_classes(room),
+        };
         self.show_room(room);
         self.hide_mini_views();
 
@@ -469,8 +479,9 @@ impl WindowController {
     /// the top edge while `IslandMorph`'s rounded clip sweeps upward.
     pub fn morph_card_size(&self, w: i32, h: i32) {
         if self.is_expanded() {
+            let mid_open = self.state.transition.borrow().is_animating;
             let (_, cur_h) = self.main_container.size_request();
-            if cur_h > h {
+            if !mid_open && cur_h > h {
                 self.pending_card_size.set(Some((w, h)));
                 self.main_container.set_size_request(w, cur_h);
             } else {

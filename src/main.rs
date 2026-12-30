@@ -400,6 +400,20 @@ fn format_short_dur(secs: u64) -> String {
     }
 }
 
+fn launcher_subpage_size(sub: &str) -> (i32, i32) {
+    match sub {
+        "calc" | "calc-card-mode" => (430, 216),
+        "convert" | "convert-app-mode" => (446, 353),
+        "theme" | "theme-picker-mode" => (920, 170),
+        "power" | "power-card-mode" => (468, 120),
+        "power-confirm-mode" => (430, 156),
+        "battery" | "battery-card-mode" => (430, 188),
+        "timer" | "timer-card-mode" => (430, 256),
+        "weather" | "weather-card-mode" => (430, 346),
+        _ => (430, 410),
+    }
+}
+
 fn show_ctx_pill_toast(
     widgets: &AppWidgets,
     _rec_active: &Rc<Cell<bool>>,
@@ -620,7 +634,8 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             if launcher_submode.is_some() {
                 ctx.lp_skip_default.set(true);
             }
-            ctx.win_ctrl.open_room(target);
+            ctx.win_ctrl
+                .open_room_sized(target, launcher_submode.map(launcher_subpage_size));
             if let Some(sub) = launcher_submode {
                 ctx.launcher_panel.open_mode(sub);
             }
@@ -1638,17 +1653,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             if wc_lp.active_room() != Room::Launcher {
                 return;
             }
-            let (w, h) = match mode_cls {
-                "calc-card-mode" => (430, 216),
-                "convert-app-mode" => (446, 353),
-                "theme-picker-mode" => (920, 170),
-                "power-card-mode" => (468, 120),
-                "power-confirm-mode" => (430, 156),
-                "battery-card-mode" => (430, 188),
-                "timer-card-mode" => (430, 256),
-                "weather-card-mode" => (430, 346),
-                _ => (430, 410),
-            };
+            let (w, h) = launcher_subpage_size(mode_cls);
             wc_lp.morph_card_size(w, h);
         }
     });
@@ -2223,7 +2228,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                             }
                             Some(island_pill::LiveActivity::Timer) => {
                                 lp_skip_pill.set(true);
-                                wc.open_room(Room::Launcher);
+                                wc.open_room_sized(
+                                    Room::Launcher,
+                                    Some(launcher_subpage_size("timer")),
+                                );
                                 lp_pill.open_mode("timer");
                             }
                             Some(island_pill::LiveActivity::TimerDone) => {
