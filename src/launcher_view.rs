@@ -699,6 +699,11 @@ impl LauncherPanel {
                 } else {
                     p.stop_timer_ui_tick();
                 }
+                if p.stack.visible_child_name().as_deref() == Some("search")
+                    && p.search_mode.get() == SearchMode::Normal
+                {
+                    p.ensure_apps_loaded();
+                }
                 p.emit_subpage_mode();
             });
         }
@@ -976,7 +981,6 @@ impl LauncherPanel {
     }
 
     pub fn open_mode_with_snap(&self, mode: &str, instant: bool) {
-        self.ensure_apps_loaded();
         let set_page = |name: &str| {
             if instant {
                 crate::state::snap_stack(&self.stack, name);
@@ -1017,6 +1021,7 @@ impl LauncherPanel {
             }
             _ => {
                 self.search_mode.set(SearchMode::Normal);
+                self.ensure_apps_loaded();
                 self.calc_back_btn.set_visible(false);
                 self.entry
                     .set_placeholder_text(Some("Search apps, math, or > for commands…"));
