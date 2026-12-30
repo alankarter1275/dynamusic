@@ -33,7 +33,6 @@ const WS_DOT_GAP: f64 = 6.0;
 const WS_DOT_H: f64 = 8.0;
 const WS_DOT_EXTRA: f64 = WS_DOT_ACTIVE - WS_DOT_SMALL; // 10.0
 
-const SWIPE_THRESHOLD: f64 = 18.0;
 const SWIPE_COOLDOWN_MS: u128 = 260;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -920,41 +919,86 @@ impl IslandPill {
             pill.activity_strip.add_controller(motion);
         }
 
-        // Keep simple discrete scroll switching until Step 3 (continuous finger-follow swipe).
+        // Continuous finger-following two-finger horizontal swipe (respects natural scrolling:
+        // swiping right gives dx < 0, which pulls in the left neighbor), with soft elastic give
+        // at either end and smooth 350ms settle on release. Discrete wheel notches step cleanly.
         {
             let scroll = EventControllerScroll::new(
                 EventControllerScrollFlags::HORIZONTAL | EventControllerScrollFlags::VERTICAL,
             );
-            let accum = Rc::new(Cell::new(0.0_f64));
-            let last_step = Rc::new(Cell::new(None::<Instant>));
-            let p = pill.clone();
-            scroll.connect_scroll(move |_, dx, dy| {
-                if p.activities.borrow().order.len() <= 1 {
+            let in_gesture = Rc::new(Cell::new(false));
+            let settle_gen = Rc::new(Cell::new(0_u64));
+            let last_wheel = Rc::new(Cell::new(None::<Instant>));
+
+            let p_begin = pill.clone();
+            let ig_begin = in_gesture.clone();
+            let sg_begin = settle_gen.clone();
+            scroll.connect_scroll_begin(move |_| {
+                if p_begin.activity_strip.logical_count() <= 1 {
+                    return;
+                }
+                ig_begin.set(true);
+                sg_begin.set(sg_begin.get().wrapping_add(1));
+                p_begin.activity_strip.begin_drag();
+            });
+
+            let p_sc = pill.clone();
+            let ig_sc = in_gesture.clone();
+            let sg_sc = settle_gen.clone();
+            let lw_sc = last_wheel.clone();
+            scroll.connect_scroll(move |ctrl, dx, dy| {
+                if p_sc.activity_strip.logical_count() <= 1 {
                     return glib::Propagation::Proceed;
                 }
-                let primary = if dx.abs() >= dy.abs() * 0.7 { dx } else { 0.0 };
-                if primary.abs() < 0.01 {
+                let primary = if dx.abs() >= dy.abs() * 0.6 { dx } else { 0.0 };
+                if primary.abs() < 0.001 {
                     return glib::Propagation::Proceed;
                 }
-                if let Some(prev) = last_step.get() {
-                    if prev.elapsed().as_millis() < SWIPE_COOLDOWN_MS {
-                        return glib::Propagation::Stop;
+                // Physical mouse wheel notch -> single discrete step.
+                if ctrl.unit() == gtk4::gdk::ScrollUnit::Wheel {
+                    if let Some(prev) = lw_sc.get() {
+                        if prev.elapsed().as_millis() < SWIPE_COOLDOWN_MS {
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                    lw_sc.set(Some(Instant::now()));
+                    p_sc.cycle(if primary > 0.0 { 1 } else { -1 });
+                    return glib::Propagation::Stop;
+                }
+
+                // Touchpad smooth scroll (surface pixels) -> continuous finger tracking.
+                if !ig_sc.get() {
+                    ig_sc.set(true);
+                    p_sc.activity_strip.begin_drag();
+                }
+                p_sc.activity_strip.update_drag(primary);
+
+                // Fallback settle timer if compositor omits `scroll_end`.
+                let tok = sg_sc.get().wrapping_add(1);
+                sg_sc.set(tok);
+                let p_fb = p_sc.clone();
+                let ig_fb = ig_sc.clone();
+                let sg_fb = sg_sc.clone();
+                glib::timeout_add_local_once(Duration::from_millis(140), move || {
+                    if sg_fb.get() == tok && ig_fb.replace(false) {
+                        if let Some(act) = p_fb.activity_strip.end_drag() {
+                            p_fb.activities.borrow_mut().select(act);
+                        }
+                    }
+                });
+                glib::Propagation::Stop
+            });
+
+            let p_end = pill.clone();
+            let ig_end = in_gesture.clone();
+            let sg_end = settle_gen.clone();
+            scroll.connect_scroll_end(move |_| {
+                sg_end.set(sg_end.get().wrapping_add(1));
+                if ig_end.replace(false) {
+                    if let Some(act) = p_end.activity_strip.end_drag() {
+                        p_end.activities.borrow_mut().select(act);
                     }
                 }
-                let next = accum.get() + primary;
-                if next >= SWIPE_THRESHOLD || primary >= 0.8 {
-                    accum.set(0.0);
-                    last_step.set(Some(Instant::now()));
-                    p.cycle(1);
-                    return glib::Propagation::Stop;
-                } else if next <= -SWIPE_THRESHOLD || primary <= -0.8 {
-                    accum.set(0.0);
-                    last_step.set(Some(Instant::now()));
-                    p.cycle(-1);
-                    return glib::Propagation::Stop;
-                }
-                accum.set(next);
-                glib::Propagation::Stop
             });
             pill.activity_strip.add_controller(scroll);
         }

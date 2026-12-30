@@ -34,6 +34,8 @@ const TRAILING_PAD: f64 = 8.0;
 const ANIM_MS: f64 = 350.0;
 const TEXT_FADE_START: f64 = 0.45;
 const TEXT_FADE_END: f64 = 0.85;
+const SWIPE_PX_PER_STEP: f64 = 85.0;
+const OVERSCROLL_MAX_PX: f64 = 12.0;
 
 #[inline]
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
@@ -155,6 +157,10 @@ struct StripState {
     items: Vec<StripItem>,
     total_w: f64,
     animating: bool,
+    dragging: bool,
+    drag_raw: f64,
+    start_overscroll: f64,
+    overscroll_px: f64,
     anim_gen: u64,
     focused_act: Option<LiveActivity>,
 }
@@ -201,7 +207,7 @@ impl StripState {
                 cursor += gap;
             }
             let drawn_w = lerp(CIRCLE_D, self.items[i].full_w, f) * p;
-            self.items[i].x = cursor;
+            self.items[i].x = cursor + self.overscroll_px;
             self.items[i].drawn_w = drawn_w;
             let tf = ((f - TEXT_FADE_START) / (TEXT_FADE_END - TEXT_FADE_START)).clamp(0.0, 1.0);
             self.items[i].text_alpha = tf * p;
@@ -247,6 +253,7 @@ mod imp {
         pub(super) tick_id: RefCell<Option<gtk4::TickCallbackId>>,
         pub(super) on_bounds_change: RefCell<Option<Rc<dyn Fn()>>>,
         pub(super) last_reported_w: Cell<i32>,
+        pub(super) last_alloc_w: Cell<i32>,
     }
 
     #[glib::object_subclass]
@@ -544,11 +551,16 @@ impl ActivityStrip {
             }
 
             st.items = next_items;
+            st.overscroll_px = 0.0;
+            st.start_overscroll = 0.0;
+            st.dragging = false;
             st.recompute_layout();
             st.animating = needs_anim;
             st.anim_gen = st.anim_gen.wrapping_add(1);
         }
 
+        let new_w = even_ceil_i32(imp.state.borrow().total_w);
+        imp.last_alloc_w.set(new_w);
         self.notify_width_if_changed();
         self.queue_resize();
         self.queue_draw();
@@ -556,6 +568,152 @@ impl ActivityStrip {
         if needs_anim {
             self.start_tick();
         }
+    }
+
+    pub fn logical_count(&self) -> usize {
+        self.imp().state.borrow().items.iter().filter(|it| it.logical).count()
+    }
+
+    pub fn begin_drag(&self) {
+        let imp = self.imp();
+        let logical_indices: Vec<usize> = imp
+            .state
+            .borrow()
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.logical)
+            .map(|(i, _)| i)
+            .collect();
+        if logical_indices.len() <= 1 {
+            return;
+        }
+        if let Some(id) = imp.tick_id.borrow_mut().take() {
+            id.remove();
+        }
+        let mut st = imp.state.borrow_mut();
+        st.anim_gen = st.anim_gen.wrapping_add(1);
+        st.animating = false;
+        st.dragging = true;
+        // Derive starting continuous position from current focused item (or highest focus).
+        let cur_pos = st
+            .focused_act
+            .and_then(|fa| logical_indices.iter().position(|&idx| st.items[idx].act == fa))
+            .unwrap_or(0) as f64;
+        st.drag_raw = cur_pos;
+        st.overscroll_px = 0.0;
+        st.start_overscroll = 0.0;
+    }
+
+    pub fn update_drag(&self, dx_px: f64) {
+        let imp = self.imp();
+        let mut resize_needed = false;
+        {
+            let mut st = imp.state.borrow_mut();
+            if !st.dragging {
+                drop(st);
+                self.begin_drag();
+                st = imp.state.borrow_mut();
+            }
+            let logical_indices: Vec<usize> = st
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| it.logical)
+                .map(|(i, _)| i)
+                .collect();
+            let n = logical_indices.len();
+            if n <= 1 {
+                return;
+            }
+            let max_idx = (n - 1) as f64;
+            st.drag_raw = (st.drag_raw + dx_px / SWIPE_PX_PER_STEP).clamp(-1.5, max_idx + 1.5);
+            let clamped = st.drag_raw.clamp(0.0, max_idx);
+
+            // Soft elastic resistance past either end (gives slightly, springs back on release).
+            let raw_over = if st.drag_raw < 0.0 {
+                -st.drag_raw // positive -> pull contents RIGHT
+            } else if st.drag_raw > max_idx {
+                max_idx - st.drag_raw // negative -> pull contents LEFT
+            } else {
+                0.0
+            };
+            st.overscroll_px = if raw_over.abs() > 1e-4 {
+                let sign = raw_over.signum();
+                let mag = raw_over.abs();
+                sign * OVERSCROLL_MAX_PX * (mag / (0.8 + mag))
+            } else {
+                0.0
+            };
+
+            // Drive every item's focus directly from continuous finger position.
+            let mut nearest_i = 0usize;
+            let mut best_f = -1.0f64;
+            for (li, &idx) in logical_indices.iter().enumerate() {
+                let f = (1.0 - (clamped - li as f64).abs()).clamp(0.0, 1.0);
+                st.items[idx].cur_focus = f;
+                st.items[idx].start_focus = f;
+                st.items[idx].cur_presence = 1.0;
+                st.items[idx].start_presence = 1.0;
+                if f > best_f {
+                    best_f = f;
+                    nearest_i = idx;
+                }
+            }
+            st.focused_act = Some(st.items[nearest_i].act);
+            st.recompute_layout();
+
+            let new_even = even_ceil_i32(st.total_w);
+            if imp.last_alloc_w.get() != new_even {
+                imp.last_alloc_w.set(new_even);
+                resize_needed = true;
+            }
+        }
+        if resize_needed {
+            self.queue_resize();
+        }
+        self.queue_draw();
+    }
+
+    pub fn end_drag(&self) -> Option<LiveActivity> {
+        let imp = self.imp();
+        let settled_act;
+        {
+            let mut st = imp.state.borrow_mut();
+            if !st.dragging {
+                return None;
+            }
+            st.dragging = false;
+            let logical_indices: Vec<usize> = st
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| it.logical)
+                .map(|(i, _)| i)
+                .collect();
+            if logical_indices.is_empty() {
+                return None;
+            }
+            let max_idx = (logical_indices.len() - 1) as f64;
+            let target_li = st.drag_raw.round().clamp(0.0, max_idx) as usize;
+            let target_act = st.items[logical_indices[target_li]].act;
+            settled_act = Some(target_act);
+            st.focused_act = settled_act;
+            st.start_overscroll = st.overscroll_px;
+
+            for it in &mut st.items {
+                if it.logical {
+                    it.start_focus = it.cur_focus;
+                    it.target_focus = if it.act == target_act { 1.0 } else { 0.0 };
+                    it.start_presence = it.cur_presence;
+                    it.target_presence = 1.0;
+                }
+            }
+            st.animating = true;
+            st.anim_gen = st.anim_gen.wrapping_add(1);
+        }
+        self.start_tick();
+        settled_act
     }
 
     /// Refresh measured capsule widths (e.g. when a song title changes) without
@@ -646,14 +804,18 @@ impl ActivityStrip {
             let done = raw_t >= 1.0;
 
             let mut to_unparent: Vec<(Widget, Widget)> = Vec::new();
+            let mut need_resize = false;
             {
                 let mut st = state_r.borrow_mut();
                 for it in &mut st.items {
                     it.cur_focus = lerp(it.start_focus, it.target_focus, eased);
                     it.cur_presence = lerp(it.start_presence, it.target_presence, eased);
                 }
+                st.overscroll_px = lerp(st.start_overscroll, 0.0, eased);
                 if done {
                     st.animating = false;
+                    st.overscroll_px = 0.0;
+                    st.start_overscroll = 0.0;
                     let mut i = 0;
                     while i < st.items.len() {
                         if !st.items[i].logical && st.items[i].target_presence <= 0.001 {
@@ -669,13 +831,20 @@ impl ActivityStrip {
                     }
                 }
                 st.recompute_layout();
+                let new_even = even_ceil_i32(st.total_w);
+                if done || this.imp().last_alloc_w.get() != new_even {
+                    this.imp().last_alloc_w.set(new_even);
+                    need_resize = true;
+                }
             }
             for (icon, detail) in to_unparent {
                 icon.unparent();
                 detail.unparent();
             }
 
-            this.queue_resize();
+            if need_resize {
+                this.queue_resize();
+            }
             this.queue_draw();
 
             if done {
