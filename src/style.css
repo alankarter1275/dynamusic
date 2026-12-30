@@ -709,9 +709,9 @@ button.island-done-dismiss-pill {
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
     font-size: 12px;
     font-weight: 700;
-    min-height: 24px;
-    padding: 0px 10px;
-    border-radius: 12px;
+    min-height: 22px;
+    padding: 0px 9px;
+    border-radius: 11px;
 }
 button.island-done-dismiss-pill:hover {
     background-color: alpha(@on_accent, 0.85);

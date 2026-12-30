@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod action_center;
+mod activity_strip;
 mod calendar_view;
 mod clipboard_backend;
 mod clipboard_view;
@@ -1932,6 +1933,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let prev_exp = was_expanded.replace(expanded);
             mw.notif_banner
                 .set_host_state(expanded, expanded && active_room == Room::Polkit);
+            mw.island_pill.set_host_expanded(expanded);
             if expanded && !prev_exp {
                 mw.notif_banner.clear_for_card_open();
             } else if !expanded && prev_exp {
@@ -2206,7 +2208,10 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                     {
                         return;
                     }
-                    if w.island_pill.is_front_chip(&picked) {
+                    let hit_front = w.island_pill.is_front_chip(&picked)
+                        || w.island_pill.hit_activity_in(w.morph_box.upcast_ref(), x, y)
+                            .is_some_and(|a| Some(a) == w.island_pill.active_front_activity());
+                    if hit_front {
                         gesture.set_state(gtk4::EventSequenceState::Claimed);
                         match w.island_pill.active_front_activity() {
                             Some(island_pill::LiveActivity::Music) => {

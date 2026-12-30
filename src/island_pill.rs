@@ -11,14 +11,16 @@
 //! - Right (always visible): Coffee mode (when on), DND (when on), Wi-Fi (when connected), battery
 //! - Transient OSD (volume/brightness) and quick pill toasts take over temporarily, then return.
 
+use crate::activity_strip::{ActivityStrip, StripItemSpec};
 use crate::pill_data::{BatteryInfo, WorkspaceInfo};
 use gtk4::cairo;
+use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerMotion,
     EventControllerScroll, EventControllerScrollFlags, GestureClick, Label, Orientation, Overlay,
-    Picture, Revealer, RevealerTransitionType, Stack, StackTransitionType,
+    Picture, Stack, StackTransitionType,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -33,8 +35,6 @@ const WS_DOT_EXTRA: f64 = WS_DOT_ACTIVE - WS_DOT_SMALL; // 10.0
 
 const SWIPE_THRESHOLD: f64 = 18.0;
 const SWIPE_COOLDOWN_MS: u128 = 260;
-const STRIP_ANIM_MS: u32 = 240;
-const INNER_ANIM_MS: u32 = 210;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OsdKind {
@@ -62,9 +62,15 @@ pub enum LiveActivity {
 pub struct ActivityOrder {
     order: Vec<LiveActivity>,
     active_idx: usize,
+    focus_history: Vec<LiveActivity>,
 }
 
 impl ActivityOrder {
+    fn touch_history(&mut self, act: LiveActivity) {
+        self.focus_history.retain(|&a| a != act);
+        self.focus_history.push(act);
+    }
+
     pub fn set_active(&mut self, act: LiveActivity, active: bool) -> bool {
         let pos = self.order.iter().position(|&a| a == act);
         if active {
@@ -75,9 +81,7 @@ impl ActivityOrder {
                 self.order.push(act);
                 self.active_idx = 0;
             } else {
-                // Balance left vs right around the currently active slot so
-                // pausing/resuming an item always puts it back on the same side:
-                // [A] -> [A,B] -> [A,C,B] -> [A,C,D,B] -> [A,C,E,D,B].
+                // Put the old middle on the side with fewer circles, or left if equal.
                 let left_count = self.active_idx;
                 let right_count = self.order.len().saturating_sub(self.active_idx + 1);
                 if left_count <= right_count {
@@ -90,18 +94,31 @@ impl ActivityOrder {
                     self.active_idx = insert_at;
                 }
             }
+            self.touch_history(act);
             true
         } else {
             let Some(i) = pos else {
                 return false;
             };
+            let was_focused = i == self.active_idx;
             self.order.remove(i);
+            self.focus_history.retain(|&a| a != act);
             if self.order.is_empty() {
                 self.active_idx = 0;
+            } else if was_focused {
+                // Restore the previously focused activity still in the strip.
+                if let Some(prev_idx) = self
+                    .focus_history
+                    .iter()
+                    .rev()
+                    .find_map(|&a| self.order.iter().position(|&x| x == a))
+                {
+                    self.active_idx = prev_idx;
+                } else if self.active_idx >= self.order.len() {
+                    self.active_idx = self.order.len() - 1;
+                }
             } else if i < self.active_idx {
                 self.active_idx -= 1;
-            } else if self.active_idx >= self.order.len() {
-                self.active_idx = self.order.len() - 1;
             }
             true
         }
@@ -111,6 +128,8 @@ impl ActivityOrder {
         if let Some(i) = self.order.iter().position(|&a| a == old) {
             self.order[i] = new;
             self.active_idx = i;
+            self.focus_history.retain(|&a| a != old && a != new);
+            self.focus_history.push(new);
         } else {
             self.set_active(new, true);
         }
@@ -126,6 +145,8 @@ impl ActivityOrder {
             return false;
         }
         self.active_idx = next;
+        let act = self.order[next];
+        self.touch_history(act);
         true
     }
 
@@ -133,6 +154,7 @@ impl ActivityOrder {
         if let Some(p) = self.order.iter().position(|&a| a == act) {
             if p != self.active_idx {
                 self.active_idx = p;
+                self.touch_history(act);
                 return true;
             }
         }
@@ -162,16 +184,6 @@ struct WsDotState {
 }
 
 #[derive(Clone)]
-struct ActivitySlot {
-    outer_rev: Revealer,
-    root: GtkBox,
-    revealer: Revealer,
-    want_active: Rc<Cell<bool>>,
-    want_front: Rc<Cell<bool>>,
-    anim_gen: Rc<Cell<u64>>,
-}
-
-#[derive(Clone)]
 pub struct IslandPill {
     pub stack: Stack,
     pub ws_area: DrawingArea,
@@ -180,17 +192,10 @@ pub struct IslandPill {
     ws_hover_idx: Rc<Cell<Option<usize>>>,
     pub clock_label: Label,
 
-    // Persistent smooth-expanding live activity slots (zero destroy/recreate jitter!)
-    strip_rev: Revealer,
-    strip_want_visible: Rc<Cell<bool>>,
-    strip_anim_gen: Rc<Cell<u64>>,
-    live_strip: GtkBox,
-    slot_music: ActivitySlot,
-    slot_rec: ActivitySlot,
-    slot_timer: ActivitySlot,
-    slot_done: ActivitySlot,
-    slot_tray: ActivitySlot,
-    pub music_chip: GtkBox,
+    // Single continuous-focus live activity strip (zero nested Revealers)
+    activity_strip: ActivityStrip,
+    strip_specs: Vec<StripItemSpec>,
+    host_expanded: Rc<Cell<bool>>,
     music_art_pic: Picture,
     music_art_fallback: Overlay,
     music_title: Label,
@@ -407,73 +412,19 @@ impl IslandPill {
         clock_label.set_valign(Align::Center);
 
         // ------------------------------------------------------------------
-        // Live Activities persistent strip with smooth 240ms outer + 210ms inner
-        // Revealer expand/shrink (0 <-> 1 <-> 2+ with zero instant pops or jumps).
+        // Live Activities custom strip: single continuous focus/presence float
+        // per activity, 30px circles overlapping by 9px with 2px @island ring,
+        // middle capsule capped at 200px (zero nested GtkRevealers!).
         // ------------------------------------------------------------------
-        let strip_rev = Revealer::new();
-        strip_rev.set_transition_type(RevealerTransitionType::SlideLeft);
-        strip_rev.set_transition_duration(STRIP_ANIM_MS);
-        strip_rev.set_valign(Align::Center);
-        strip_rev.set_reveal_child(false);
-        strip_rev.set_visible(false);
-        let strip_want_visible = Rc::new(Cell::new(false));
-        let strip_anim_gen = Rc::new(Cell::new(0_u64));
+        let activity_strip = ActivityStrip::new();
+        let host_expanded = Rc::new(Cell::new(false));
+        let rec_hovered = Rc::new(Cell::new(false));
 
-        let live_strip = GtkBox::new(Orientation::Horizontal, 0);
-        live_strip.add_css_class("island-live-strip");
-        live_strip.set_valign(Align::Center);
-        live_strip.set_halign(Align::Start);
-        strip_rev.set_child(Some(&live_strip));
-
-        strip_rev.connect_child_revealed_notify(move |rev| {
-            if !rev.reveals_child() && !rev.is_child_revealed() {
-                rev.set_visible(false);
-            }
-        });
-
-        let make_slot = |cls: &str| -> (Revealer, GtkBox, Revealer) {
-            let outer_rev = Revealer::new();
-            outer_rev.add_css_class("island-act-outer");
-            outer_rev.set_overflow(gtk4::Overflow::Hidden);
-            outer_rev.set_transition_type(RevealerTransitionType::SlideLeft);
-            outer_rev.set_transition_duration(STRIP_ANIM_MS);
-            outer_rev.set_valign(Align::Center);
-            outer_rev.set_reveal_child(false);
-            outer_rev.set_visible(false);
-
-            let root = GtkBox::new(Orientation::Horizontal, 0);
-            root.add_css_class("island-act-slot");
-            root.add_css_class(cls);
-            root.set_valign(Align::Center);
-            root.set_halign(Align::Start);
-            root.set_opacity(0.0);
-
-            let rev = Revealer::new();
-            rev.set_transition_type(RevealerTransitionType::SlideLeft);
-            rev.set_transition_duration(INNER_ANIM_MS);
-            rev.set_valign(Align::Center);
-            rev.set_reveal_child(false);
-
-            outer_rev.set_child(Some(&root));
-            outer_rev.connect_child_revealed_notify(move |r| {
-                if !r.reveals_child() && !r.is_child_revealed() {
-                    r.set_visible(false);
-                }
-            });
-            (outer_rev, root, rev)
+        let rgba_of = |rgb: (f64, f64, f64)| -> gdk::RGBA {
+            gdk::RGBA::new(rgb.0 as f32, rgb.1 as f32, rgb.2 as f32, 1.0)
         };
 
-        let finish_slot = |outer_rev: Revealer, root: GtkBox, revealer: Revealer| ActivitySlot {
-            outer_rev,
-            root,
-            revealer,
-            want_active: Rc::new(Cell::new(false)),
-            want_front: Rc::new(Cell::new(false)),
-            anim_gen: Rc::new(Cell::new(0)),
-        };
-
-        // Slot: Music (30x30 round art flush with 3px border + smoothly revealed title & EQ)
-        let (music_outer, music_root, music_rev) = make_slot("is-music");
+        // Music: 30x30 round art + title + EQ bars
         let music_art_fallback = Overlay::new();
         music_art_fallback.add_css_class("island-music-art");
         music_art_fallback.set_size_request(30, 30);
@@ -491,18 +442,20 @@ impl IslandPill {
         music_art_pic.set_visible(false);
         music_art_fallback.add_overlay(&music_art_pic);
 
-        let music_rev_inner = GtkBox::new(Orientation::Horizontal, 8);
-        music_rev_inner.add_css_class("island-act-inner-music");
-        music_rev_inner.set_valign(Align::Center);
+        let music_detail = GtkBox::new(Orientation::Horizontal, 6);
+        music_detail.set_valign(Align::Center);
         let music_title = Label::new(Some(""));
         music_title.add_css_class("island-music-title");
         music_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        music_title.set_max_width_chars(16);
+        music_title.set_max_width_chars(18);
+        music_title.set_halign(Align::Start);
+        music_title.set_hexpand(true);
+        music_title.set_xalign(0.0);
         music_title.set_valign(Align::Center);
         let eq_levels = Rc::new(RefCell::new([0.45_f64, 0.95_f64, 0.65_f64]));
         let music_eq = DrawingArea::new();
         music_eq.set_content_width(15);
-        music_eq.set_content_height(18);
+        music_eq.set_content_height(16);
         music_eq.set_valign(Align::Center);
         {
             let lvls = eq_levels.clone();
@@ -518,18 +471,12 @@ impl IslandPill {
                 }
             });
         }
-        music_rev_inner.append(&music_title);
-        music_rev_inner.append(&music_eq);
-        music_rev.set_child(Some(&music_rev_inner));
-        music_root.append(&music_art_fallback);
-        music_root.append(&music_rev);
-        let music_chip = music_root.clone();
-        let slot_music = finish_slot(music_outer, music_root, music_rev);
+        music_detail.append(&music_title);
+        music_detail.append(&music_eq);
 
-        // Slot: Recording (red dot + smoothly revealed "Recording 00:42" / crimson hover)
-        let (rec_outer, rec_root, rec_rev) = make_slot("is-rec");
+        // Recording: red dot + "Recording 00:42" (crimson "Stop recording" on hover)
         let rec_dot_wrap = GtkBox::new(Orientation::Horizontal, 0);
-        rec_dot_wrap.set_size_request(34, 34);
+        rec_dot_wrap.set_size_request(30, 30);
         rec_dot_wrap.set_halign(Align::Center);
         rec_dot_wrap.set_valign(Align::Center);
         let rec_dot = GtkBox::new(Orientation::Horizontal, 0);
@@ -539,92 +486,74 @@ impl IslandPill {
         rec_dot.set_valign(Align::Center);
         rec_dot.set_hexpand(true);
         rec_dot_wrap.append(&rec_dot);
-        let rec_rev_inner = GtkBox::new(Orientation::Horizontal, 6);
-        rec_rev_inner.add_css_class("island-act-inner");
-        rec_rev_inner.set_valign(Align::Center);
+        let rec_detail = GtkBox::new(Orientation::Horizontal, 6);
+        rec_detail.set_valign(Align::Center);
         let rec_word_lbl = Label::new(Some("Recording"));
         rec_word_lbl.add_css_class("island-rec-word");
         rec_word_lbl.set_valign(Align::Center);
         let rec_time_label = Label::new(Some("00:00"));
         rec_time_label.add_css_class("island-rec-time");
         rec_time_label.set_valign(Align::Center);
-        rec_rev_inner.append(&rec_word_lbl);
-        rec_rev_inner.append(&rec_time_label);
-        rec_rev.set_child(Some(&rec_rev_inner));
-        rec_root.append(&rec_dot_wrap);
-        rec_root.append(&rec_rev);
-        let slot_rec = finish_slot(rec_outer, rec_root, rec_rev);
+        rec_detail.append(&rec_word_lbl);
+        rec_detail.append(&rec_time_label);
 
-        // Slot: Timer (exact 34x34 Cairo stopwatch icon + smoothly revealed "Timer 04:59")
-        let (timer_outer, timer_root, timer_rev) = make_slot("is-timer");
+        // Timer: Cairo stopwatch + "Timer 04:59"
         let timer_ico = DrawingArea::new();
-        timer_ico.set_content_width(34);
-        timer_ico.set_content_height(34);
+        timer_ico.set_content_width(30);
+        timer_ico.set_content_height(30);
         timer_ico.set_halign(Align::Center);
         timer_ico.set_valign(Align::Center);
         timer_ico.set_draw_func(|_, cr, w, h| {
             let pal = crate::theme::active_palette();
             draw_stopwatch_icon(cr, w as f64 / 2.0, h as f64 / 2.0, pal.accent);
         });
-        let timer_rev_inner = GtkBox::new(Orientation::Horizontal, 6);
-        timer_rev_inner.add_css_class("island-act-inner");
-        timer_rev_inner.set_valign(Align::Center);
+        let timer_detail = GtkBox::new(Orientation::Horizontal, 6);
+        timer_detail.set_valign(Align::Center);
         let timer_lbl = Label::new(Some("Timer"));
         timer_lbl.add_css_class("island-timer-word");
         timer_lbl.set_valign(Align::Center);
         let timer_time_label = Label::new(Some("00:00"));
         timer_time_label.add_css_class("island-timer-time");
         timer_time_label.set_valign(Align::Center);
-        timer_rev_inner.append(&timer_lbl);
-        timer_rev_inner.append(&timer_time_label);
-        timer_rev.set_child(Some(&timer_rev_inner));
-        timer_root.append(&timer_ico);
-        timer_root.append(&timer_rev);
-        let slot_timer = finish_slot(timer_outer, timer_root, timer_rev);
+        timer_detail.append(&timer_lbl);
+        timer_detail.append(&timer_time_label);
 
-        // Slot: Timer finished (exact 34x34 circle with Cairo stopwatch + "Time is up" + Dismiss)
-        let (done_outer, done_root, done_rev) = make_slot("is-done");
+        // Timer finished: compact "Done" + "Dismiss" pill (well under 200px)
         let done_ico = DrawingArea::new();
-        done_ico.set_content_width(34);
-        done_ico.set_content_height(34);
+        done_ico.set_content_width(30);
+        done_ico.set_content_height(30);
         done_ico.set_halign(Align::Center);
         done_ico.set_valign(Align::Center);
         done_ico.set_draw_func(|_, cr, w, h| {
             let pal = crate::theme::active_palette();
             draw_stopwatch_icon(cr, w as f64 / 2.0, h as f64 / 2.0, pal.on_accent);
         });
-        let done_rev_inner = GtkBox::new(Orientation::Horizontal, 8);
-        done_rev_inner.add_css_class("island-act-inner-done");
-        done_rev_inner.set_valign(Align::Center);
-        let done_lbl = Label::new(Some("Time is up"));
+        let done_detail = GtkBox::new(Orientation::Horizontal, 6);
+        done_detail.set_valign(Align::Center);
+        let done_lbl = Label::new(Some("Done"));
         done_lbl.add_css_class("island-done-text");
         done_lbl.set_valign(Align::Center);
         let timer_dismiss_btn = Button::with_label("Dismiss");
         timer_dismiss_btn.add_css_class("island-done-dismiss-pill");
         timer_dismiss_btn.set_can_focus(false);
         timer_dismiss_btn.set_valign(Align::Center);
-        done_rev_inner.append(&done_lbl);
-        done_rev_inner.append(&timer_dismiss_btn);
-        done_rev.set_child(Some(&done_rev_inner));
-        done_root.append(&done_ico);
-        done_root.append(&done_rev);
-        let slot_done = finish_slot(done_outer, done_root, done_rev);
+        done_detail.append(&done_lbl);
+        done_detail.append(&timer_dismiss_btn);
 
-        // Slot: Drop Tray (compact fanned mini-sheets + smoothly revealed count inside a sleek pill)
-        let (tray_outer, tray_root, tray_rev) = make_slot("is-tray");
+        // Drop Tray: fanned mini-sheets + count
         let stack_ico = DrawingArea::new();
-        stack_ico.set_content_width(24);
-        stack_ico.set_content_height(16);
+        stack_ico.set_content_width(22);
+        stack_ico.set_content_height(15);
         stack_ico.set_valign(Align::Center);
         stack_ico.set_halign(Align::Center);
         stack_ico.set_draw_func(|_, cr, _, _| {
             let sheets: [(f64, (f64, f64, f64)); 3] = [
-                (0.5, (1.0, 0.835, 0.604)),   // #FFD59A amber
-                (7.0, (0.659, 0.796, 0.886)), // #A8CBE2 sky
-                (13.5, (1.0, 0.706, 0.671)),  // #FFB4AB pink
+                (0.5, (1.0, 0.835, 0.604)),
+                (6.5, (0.659, 0.796, 0.886)),
+                (12.5, (1.0, 0.706, 0.671)),
             ];
             for (x, (r, g, b)) in sheets {
-                draw_round_rect(cr, x, 1.0, 10.0, 14.0, 2.2);
+                draw_round_rect(cr, x, 1.0, 9.0, 13.0, 2.0);
                 cr.set_source_rgb(r, g, b);
                 let _ = cr.fill_preserve();
                 cr.set_source_rgb(0.043, 0.063, 0.055);
@@ -632,17 +561,80 @@ impl IslandPill {
                 let _ = cr.stroke();
             }
         });
-        let tray_rev_inner = GtkBox::new(Orientation::Horizontal, 0);
-        tray_rev_inner.add_css_class("island-act-inner-tray");
-        tray_rev_inner.set_valign(Align::Center);
+        let tray_detail = GtkBox::new(Orientation::Horizontal, 0);
+        tray_detail.set_valign(Align::Center);
         let tray_label = Label::new(Some("0"));
         tray_label.add_css_class("island-drop-count");
         tray_label.set_valign(Align::Center);
-        tray_rev_inner.append(&tray_label);
-        tray_rev.set_child(Some(&tray_rev_inner));
-        tray_root.append(&stack_ico);
-        tray_root.append(&tray_rev);
-        let slot_tray = finish_slot(tray_outer, tray_root, tray_rev);
+        tray_detail.append(&tray_label);
+
+        let rec_hov_bg = rec_hovered.clone();
+        let strip_specs = vec![
+            StripItemSpec {
+                act: LiveActivity::Music,
+                icon: music_art_fallback.clone().upcast(),
+                detail: music_detail.upcast(),
+                right_pad: 10.0,
+                detail_gap: 6.0,
+                icon_size: 30.0,
+                bg_color: Rc::new(move || rgba_of(crate::theme::active_palette().surface_high)),
+            },
+            StripItemSpec {
+                act: LiveActivity::Recording,
+                icon: rec_dot_wrap.upcast(),
+                detail: rec_detail.upcast(),
+                right_pad: 11.0,
+                detail_gap: 0.0,
+                icon_size: 30.0,
+                bg_color: Rc::new(move || {
+                    let pal = crate::theme::active_palette();
+                    if rec_hov_bg.get() {
+                        gdk::RGBA::new(
+                            (pal.danger.0 * 0.42) as f32,
+                            (pal.danger.1 * 0.30) as f32,
+                            (pal.danger.2 * 0.30) as f32,
+                            1.0,
+                        )
+                    } else {
+                        gdk::RGBA::new(0.212, 0.125, 0.114, 1.0)
+                    }
+                }),
+            },
+            StripItemSpec {
+                act: LiveActivity::Timer,
+                icon: timer_ico.upcast(),
+                detail: timer_detail.upcast(),
+                right_pad: 11.0,
+                detail_gap: 0.0,
+                icon_size: 30.0,
+                bg_color: Rc::new(move || rgba_of(crate::theme::active_palette().surface_high)),
+            },
+            StripItemSpec {
+                act: LiveActivity::TimerDone,
+                icon: done_ico.upcast(),
+                detail: done_detail.upcast(),
+                right_pad: 4.0,
+                detail_gap: 0.0,
+                icon_size: 30.0,
+                bg_color: Rc::new(move || rgba_of(crate::theme::active_palette().accent)),
+            },
+            StripItemSpec {
+                act: LiveActivity::Tray,
+                icon: stack_ico.upcast(),
+                detail: tray_detail.upcast(),
+                right_pad: 10.0,
+                detail_gap: 0.0,
+                icon_size: 22.0,
+                bg_color: Rc::new(move || {
+                    let pal = crate::theme::active_palette();
+                    rgba_of((
+                        pal.island.0 * 0.78 + pal.accent.0 * 0.22,
+                        pal.island.1 * 0.78 + pal.accent.1 * 0.22,
+                        pal.island.2 * 0.78 + pal.accent.2 * 0.22,
+                    ))
+                }),
+            },
+        ];
 
         // Hidden dummy button preserved for legacy `on_drop_click` bindings if any.
         let on_drop_click = Button::new();
@@ -757,7 +749,7 @@ impl IslandPill {
         right_cluster.append(&battery_box);
 
         idle_row.append(&left_cluster);
-        idle_row.append(&strip_rev);
+        idle_row.append(&activity_strip);
         idle_row.append(&right_cluster);
 
         // ------------------------------------------------------------------
@@ -846,16 +838,9 @@ impl IslandPill {
             ws_anim_gen,
             ws_hover_idx,
             clock_label,
-            strip_rev,
-            strip_want_visible,
-            strip_anim_gen,
-            live_strip,
-            slot_music,
-            slot_rec,
-            slot_timer,
-            slot_done,
-            slot_tray,
-            music_chip,
+            activity_strip,
+            strip_specs,
+            host_expanded,
             music_art_pic,
             music_art_fallback,
             music_title,
@@ -863,7 +848,7 @@ impl IslandPill {
             rec_word_lbl,
             rec_time_label,
             rec_dot,
-            rec_hovered: Rc::new(Cell::new(false)),
+            rec_hovered,
             timer_time_label,
             timer_dismiss_btn,
             tray_label,
@@ -899,44 +884,43 @@ impl IslandPill {
             on_bounds_change: Rc::new(RefCell::new(None)),
         };
 
-        // Clicking an inactive slot smoothly shrinks the old one and expands it in place.
-        for (act, root) in [
-            (LiveActivity::Music, pill.slot_music.root.clone()),
-            (LiveActivity::Recording, pill.slot_rec.root.clone()),
-            (LiveActivity::Timer, pill.slot_timer.root.clone()),
-            (LiveActivity::TimerDone, pill.slot_done.root.clone()),
-            (LiveActivity::Tray, pill.slot_tray.root.clone()),
-        ] {
+        // Clicking an inactive circle focuses it (widening smoothly into the middle).
+        {
             let click = GestureClick::new();
             click.set_button(1);
             let p = pill.clone();
-            click.connect_pressed(move |gesture, _, _, _| {
-                if p.activities.borrow().front() != Some(act) {
-                    gesture.set_state(gtk4::EventSequenceState::Claimed);
-                    p.select_activity(act);
+            click.connect_pressed(move |gesture, _, x, y| {
+                if let Some(act) = p.activity_strip.hit_activity(x, y) {
+                    if p.activities.borrow().front() != Some(act) {
+                        gesture.set_state(gtk4::EventSequenceState::Claimed);
+                        p.select_activity(act);
+                    }
                 }
             });
-            root.add_controller(click);
+            pill.activity_strip.add_controller(click);
         }
 
-        // Hovering Recording turns it crimson "■ Stop recording".
+        // Hovering the focused Recording capsule turns it crimson "■ Stop recording".
         {
             let motion = EventControllerMotion::new();
-            let p_enter = pill.clone();
-            motion.connect_enter(move |_, _, _| {
-                p_enter.rec_hovered.set(true);
-                p_enter.refresh_live_ui();
+            let p_move = pill.clone();
+            motion.connect_motion(move |_, x, y| {
+                let over_rec = p_move.activity_strip.hit_activity(x, y) == Some(LiveActivity::Recording)
+                    && p_move.activities.borrow().front() == Some(LiveActivity::Recording);
+                if p_move.rec_hovered.replace(over_rec) != over_rec {
+                    p_move.refresh_live_ui();
+                }
             });
             let p_leave = pill.clone();
             motion.connect_leave(move |_| {
-                p_leave.rec_hovered.set(false);
-                p_leave.refresh_live_ui();
+                if p_leave.rec_hovered.replace(false) {
+                    p_leave.refresh_live_ui();
+                }
             });
-            pill.slot_rec.root.add_controller(motion);
+            pill.activity_strip.add_controller(motion);
         }
 
-        // Two-finger horizontal swipe / scroll wheel shifts the expanded pill left/right
-        // across the strip (1 step per gesture, stops cleanly at ends).
+        // Keep simple discrete scroll switching until Step 3 (continuous finger-follow swipe).
         {
             let scroll = EventControllerScroll::new(
                 EventControllerScrollFlags::HORIZONTAL | EventControllerScrollFlags::VERTICAL,
@@ -972,7 +956,7 @@ impl IslandPill {
                 accum.set(next);
                 glib::Propagation::Stop
             });
-            pill.live_strip.add_controller(scroll);
+            pill.activity_strip.add_controller(scroll);
         }
 
         pill
@@ -982,42 +966,29 @@ impl IslandPill {
         self.activities.borrow().front()
     }
 
-    fn slot_for(&self, act: LiveActivity) -> &ActivitySlot {
-        match act {
-            LiveActivity::Music => &self.slot_music,
-            LiveActivity::Recording => &self.slot_rec,
-            LiveActivity::Timer => &self.slot_timer,
-            LiveActivity::TimerDone => &self.slot_done,
-            LiveActivity::Tray => &self.slot_tray,
+    pub fn set_host_expanded(&self, expanded: bool) {
+        self.host_expanded.set(expanded);
+    }
+
+    pub fn hit_activity_in(&self, rel: &gtk4::Widget, x: f64, y: f64) -> Option<LiveActivity> {
+        let b = self.activity_strip.compute_bounds(rel)?;
+        let lx = x - b.x() as f64;
+        let ly = y - b.y() as f64;
+        if lx < 0.0 || ly < 0.0 || lx > b.width() as f64 || ly > b.height() as f64 {
+            return None;
         }
+        self.activity_strip.hit_activity(lx, ly)
     }
 
     pub fn is_front_chip(&self, w: &gtk4::Widget) -> bool {
         let Some(front) = self.activities.borrow().front() else {
             return false;
         };
-        let root = &self.slot_for(front).root;
-        *w == *root.upcast_ref::<gtk4::Widget>() || w.is_ancestor(root)
+        self.activity_strip.is_child_of_activity(w, front)
     }
 
     pub fn is_side_chip(&self, w: &gtk4::Widget) -> bool {
-        let front = self.activities.borrow().front();
-        for act in [
-            LiveActivity::Music,
-            LiveActivity::Recording,
-            LiveActivity::Timer,
-            LiveActivity::TimerDone,
-            LiveActivity::Tray,
-        ] {
-            if Some(act) == front {
-                continue;
-            }
-            let root = &self.slot_for(act).root;
-            if root.is_visible() && (*w == *root.upcast_ref::<gtk4::Widget>() || w.is_ancestor(root)) {
-                return true;
-            }
-        }
-        false
+        self.activity_strip.is_child_of_any_side(w)
     }
 
     pub fn select_activity(&self, act: LiveActivity) {
@@ -1037,7 +1008,10 @@ impl IslandPill {
     }
 
     pub fn set_on_bounds_change(&self, cb: impl Fn() + 'static) {
-        *self.on_bounds_change.borrow_mut() = Some(Rc::new(cb));
+        let rc: Rc<dyn Fn()> = Rc::new(cb);
+        let rc_strip = rc.clone();
+        self.activity_strip.set_on_bounds_change(move || rc_strip());
+        *self.on_bounds_change.borrow_mut() = Some(rc);
     }
 
     fn notify_bounds_change(&self) {
@@ -1273,20 +1247,21 @@ impl IslandPill {
     pub fn set_music(&self, playing: bool, title: &str) {
         let active = playing && !title.trim().is_empty();
         self.music_playing.set(active);
+        let mut title_changed = false;
         if active {
             let trimmed = title.trim();
-            *self.music_title_txt.borrow_mut() = trimmed.to_string();
-            // Keep titles up to 16 chars un-ellipsized so GTK never squeezes
-            // them down when Recording or Timer opens alongside Music.
-            if trimmed.chars().count() <= 16 {
-                self.music_title.set_ellipsize(gtk4::pango::EllipsizeMode::None);
-            } else {
-                self.music_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            if *self.music_title_txt.borrow() != trimmed {
+                *self.music_title_txt.borrow_mut() = trimmed.to_string();
+                self.music_title.set_label(trimmed);
+                title_changed = true;
             }
-            self.music_title.set_label(trimmed);
         }
-        self.activities.borrow_mut().set_active(LiveActivity::Music, active);
-        self.refresh_live_ui();
+        let changed = self.activities.borrow_mut().set_active(LiveActivity::Music, active);
+        if changed {
+            self.refresh_live_ui();
+        } else if title_changed {
+            self.activity_strip.refresh_widths(LiveActivity::Music);
+        }
     }
 
     pub fn music_art_widget(&self) -> &Overlay {
@@ -1390,146 +1365,29 @@ impl IslandPill {
             (ao.items().to_vec(), ao.front())
         };
 
-        // Ensure every active slot sits in the exact physical order inside `live_strip`
-        // WITHOUT tearing down existing slots (so active Revealer animations keep running!).
-        let mut prev_widget: Option<gtk4::Widget> = None;
-        for &act in &items {
-            let outer = &self.slot_for(act).outer_rev;
-            let parent_ok = outer
-                .parent()
-                .map(|p| p == *self.live_strip.upcast_ref::<gtk4::Widget>())
-                .unwrap_or(false);
-            if !parent_ok {
-                self.live_strip.insert_child_after(outer, prev_widget.as_ref());
-            } else {
-                // Only reorder if this slot isn't already immediately after `prev_widget`.
-                let current_prev = outer.prev_sibling();
-                if current_prev.as_ref() != prev_widget.as_ref() {
-                    // Skip reordering when only hidden/exiting siblings sit in between.
-                    let mut scan = current_prev;
-                    let mut found_active_mismatch = false;
-                    while let Some(s) = scan {
-                        if prev_widget.as_ref() == Some(&s) {
-                            break;
-                        }
-                        let is_exiting = !items.iter().any(|&a| {
-                            *self.slot_for(a).outer_rev.upcast_ref::<gtk4::Widget>() == s
-                        });
-                        if !is_exiting {
-                            found_active_mismatch = true;
-                            break;
-                        }
-                        scan = s.prev_sibling();
-                    }
-                    if found_active_mismatch {
-                        self.live_strip.reorder_child_after(outer, prev_widget.as_ref());
-                    }
-                }
-            }
-            prev_widget = Some(outer.clone().upcast());
-        }
-
-        // Smoothly open/close the outer strip Revealer (0 <-> 1+ active activities).
-        let want_strip = front_opt.is_some();
-        if want_strip != self.strip_want_visible.get() {
-            self.strip_want_visible.set(want_strip);
-            let tok = self.strip_anim_gen.get().wrapping_add(1);
-            self.strip_anim_gen.set(tok);
-            if want_strip {
-                if !self.strip_rev.is_visible() {
-                    self.strip_rev.set_reveal_child(false);
-                    self.strip_rev.set_visible(true);
-                    let rev = self.strip_rev.clone();
-                    let gen = self.strip_anim_gen.clone();
-                    let want = self.strip_want_visible.clone();
-                    glib::idle_add_local_once(move || {
-                        if gen.get() == tok && want.get() {
-                            rev.set_reveal_child(true);
-                        }
-                    });
-                } else {
-                    self.strip_rev.set_reveal_child(true);
-                }
-            } else {
-                self.strip_rev.set_reveal_child(false);
-            }
-        }
-
-        // Animate each slot independently (outer width + inner text reveal/collapse).
-        for act in [
-            LiveActivity::Music,
-            LiveActivity::Recording,
-            LiveActivity::Timer,
-            LiveActivity::TimerDone,
-            LiveActivity::Tray,
-        ] {
-            let slot = self.slot_for(act);
-            let is_active = items.contains(&act);
-            let is_front = front_opt == Some(act);
-            let prev_active = slot.want_active.get();
-            let prev_front = slot.want_front.get();
-
-            if is_active != prev_active || is_front != prev_front {
-                slot.want_active.set(is_active);
-                slot.want_front.set(is_front);
-                let tok = slot.anim_gen.get().wrapping_add(1);
-                slot.anim_gen.set(tok);
-
-                if is_active {
-                    if is_front {
-                        slot.root.add_css_class("expanded");
-                    } else {
-                        slot.root.remove_css_class("expanded");
-                    }
-                    if !slot.outer_rev.is_visible() {
-                        // Map at 0px first, then trigger reveal on the next frame so GTK4
-                        // always plays the smooth expand animation instead of snapping!
-                        slot.outer_rev.set_reveal_child(false);
-                        slot.revealer.set_reveal_child(false);
-                        slot.root.set_opacity(0.0);
-                        slot.outer_rev.set_visible(true);
-                        let outer = slot.outer_rev.clone();
-                        let root_w = slot.root.clone();
-                        let inner = slot.revealer.clone();
-                        let gen = slot.anim_gen.clone();
-                        let wa = slot.want_active.clone();
-                        let wf = slot.want_front.clone();
-                        glib::idle_add_local_once(move || {
-                            if gen.get() == tok && wa.get() {
-                                outer.set_reveal_child(true);
-                                inner.set_reveal_child(wf.get());
-                                animate_opacity(&root_w, 1.0, 220.0, gen, tok);
-                            }
-                        });
-                    } else {
-                        slot.outer_rev.set_reveal_child(true);
-                        slot.revealer.set_reveal_child(is_front);
-                        animate_opacity(&slot.root, 1.0, 180.0, slot.anim_gen.clone(), tok);
-                    }
-                } else {
-                    slot.root.remove_css_class("expanded");
-                    slot.revealer.set_reveal_child(false);
-                    slot.outer_rev.set_reveal_child(false);
-                    animate_opacity(&slot.root, 0.0, 160.0, slot.anim_gen.clone(), tok);
-                }
-            }
-        }
-
-        // Update live text & recording crimson hover state
+        // Update live text & recording crimson hover state before measuring capsule widths.
         let rec_hov = self.rec_hovered.get() && front_opt == Some(LiveActivity::Recording);
         if rec_hov {
-            self.slot_rec.root.add_css_class("is-rec-hover");
             self.rec_dot.add_css_class("stop-square");
             self.rec_word_lbl.set_label("Stop recording");
             self.rec_time_label.set_visible(false);
         } else {
-            self.slot_rec.root.remove_css_class("is-rec-hover");
             self.rec_dot.remove_css_class("stop-square");
             self.rec_word_lbl.set_label("Recording");
             self.rec_time_label.set_label(&self.rec_text.borrow());
             self.rec_time_label.set_visible(true);
         }
         self.timer_time_label.set_label(&self.timer_text.borrow());
+
+        let ordered_specs: Vec<StripItemSpec> = items
+            .iter()
+            .filter_map(|&act| self.strip_specs.iter().find(|s| s.act == act).cloned())
+            .collect();
+        // When a card is open (pill hidden behind it), snap immediately so closing
+        // right after hitting Play lands on the exact settled pill layout & art spot.
+        let animate = !self.host_expanded.get();
+        self.activity_strip.sync_items(&ordered_specs, front_opt, animate);
+        self.activity_strip.queue_draw();
         self.notify_bounds_change();
     }
 
@@ -1629,42 +1487,6 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-fn animate_opacity(
-    widget: &GtkBox,
-    target: f64,
-    duration_ms: f64,
-    gen: Rc<Cell<u64>>,
-    token: u64,
-) {
-    let start = widget.opacity();
-    if (target - start).abs() < 0.01 {
-        widget.set_opacity(target);
-        return;
-    }
-    let start_us = Rc::new(Cell::new(None::<i64>));
-    widget.add_tick_callback(move |w, clock| {
-        if gen.get() != token {
-            return glib::ControlFlow::Break;
-        }
-        let now = clock.frame_time();
-        let s = match start_us.get() {
-            Some(v) => v,
-            None => {
-                start_us.set(Some(now));
-                now
-            }
-        };
-        let t = (((now - s) as f64 / 1000.0).max(0.0) / duration_ms).clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - t).powi(3);
-        w.set_opacity(lerp(start, target, eased));
-        if t >= 1.0 {
-            glib::ControlFlow::Break
-        } else {
-            glib::ControlFlow::Continue
-        }
-    });
-}
-
 fn draw_round_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     let radius = r.min(w / 2.0).min(h / 2.0);
     let deg = std::f64::consts::PI / 180.0;
@@ -1756,5 +1578,28 @@ mod tests {
         ao.set_active(LiveActivity::Music, false);
         ao.set_active(LiveActivity::Music, true);
         assert_eq!(ao.items(), &[LiveActivity::Recording, LiveActivity::Music]);
+    }
+
+    #[test]
+    fn test_closing_middle_restores_previously_focused_activity() {
+        let mut ao = ActivityOrder::default();
+        ao.set_active(LiveActivity::Music, true);
+        ao.set_active(LiveActivity::Timer, true);
+        ao.set_active(LiveActivity::Tray, true);
+        // Order: [M, Tray, T], focused: Tray, history: [M, T, Tray]
+        assert_eq!(ao.front(), Some(LiveActivity::Tray));
+
+        // Explicitly focus Music -> order unchanged, history: [T, Tray, M]
+        assert!(ao.select(LiveActivity::Music));
+        assert_eq!(
+            ao.items(),
+            &[LiveActivity::Music, LiveActivity::Tray, LiveActivity::Timer]
+        );
+        // Focus Tray again -> history: [T, M, Tray]
+        assert!(ao.select(LiveActivity::Tray));
+        // Close Tray -> must restore Music (previously focused), NOT Timer!
+        ao.set_active(LiveActivity::Tray, false);
+        assert_eq!(ao.front(), Some(LiveActivity::Music));
+        assert_eq!(ao.items(), &[LiveActivity::Music, LiveActivity::Timer]);
     }
 }
