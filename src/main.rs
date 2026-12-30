@@ -23,6 +23,7 @@ mod mpd_client;
 mod notif_banner;
 #[allow(dead_code)]
 mod notifications;
+mod page_stack;
 mod pill_data;
 mod player_view;
 mod polkit_view;

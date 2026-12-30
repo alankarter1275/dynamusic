@@ -14,12 +14,12 @@ use crate::island_widgets::{
     action_btn, chip_btn, empty_state, panel_header, round_btn, ActionStyle, SplitSlider,
 };
 use crate::notifications::{NotificationItem, Urgency};
+use crate::page_stack::{CascadeBox, PageStack, SlideItem};
 use crate::system::{self, SystemSnapshot};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, Grid, Label, Orientation, ScrolledWindow, Stack,
-    StackTransitionType, Switch,
+    Align, Box as GtkBox, Button, Entry, Grid, Label, Orientation, ScrolledWindow, Switch,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -125,7 +125,7 @@ pub const ACTION_CENTER_MODE_CLASSES: &[&str] = &[
 #[derive(Clone)]
 pub struct ActionCenterPanel {
     pub container: GtkBox,
-    stack: Stack,
+    stack: PageStack,
     main_page: GtkBox,
     wifi_tile: Tile,
     bt_tile: Tile,
@@ -144,7 +144,10 @@ pub struct ActionCenterPanel {
     // Wi-Fi drill-down
     wifi_switch: Switch,
     wifi_switch_guard: Rc<Cell<bool>>,
-    wifi_list_box: GtkBox,
+    wifi_list_box: CascadeBox,
+    wifi_has_rows: Rc<Cell<bool>>,
+    wifi_pending_cascade: Rc<Cell<bool>>,
+    wifi_suppress_cold_cascade: Rc<Cell<bool>>,
     wifi_pw_ssid_lbl: Label,
     wifi_pw_entry: Entry,
     wifi_pw_target: Rc<RefCell<String>>,
@@ -204,6 +207,9 @@ impl ActionCenterPanel {
         let night_debounce = Rc::new(Cell::new(0_u64));
         let wifi_switch_guard = Rc::new(Cell::new(false));
         let bt_switch_guard = Rc::new(Cell::new(false));
+        let wifi_has_rows = Rc::new(Cell::new(false));
+        let wifi_pending_cascade = Rc::new(Cell::new(false));
+        let wifi_suppress_cold_cascade = Rc::new(Cell::new(false));
         let wifi_pw_target = Rc::new(RefCell::new(String::new()));
 
         let container = GtkBox::new(Orientation::Vertical, 0);
@@ -211,11 +217,7 @@ impl ActionCenterPanel {
         container.set_hexpand(true);
         container.set_vexpand(true);
 
-        let stack = Stack::new();
-        stack.set_transition_type(StackTransitionType::Crossfade);
-        stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
-        stack.set_hhomogeneous(true);
-        stack.set_vhomogeneous(false);
+        let stack = PageStack::new();
         container.append(&stack);
 
         // ====================================================================
@@ -343,7 +345,7 @@ impl ActionCenterPanel {
         notif_box.append(&notif_list_box);
         main_page.append(&notif_box);
 
-        stack.add_named(&main_page, Some("main"));
+        stack.add_named(&main_page, "main", 0);
 
         // ====================================================================
         // SOUND DRILL-DOWN (05-sound.png)
@@ -388,7 +390,7 @@ impl ActionCenterPanel {
         sound_inner.append(&sound_apps_box);
         sound_scroll.set_child(Some(&sound_inner));
         sound_page.append(&sound_scroll);
-        stack.add_named(&sound_page, Some("sound"));
+        stack.add_named(&sound_page, "sound", 1);
 
         // ====================================================================
         // WI-FI DRILL-DOWN (09-wi-fi.png, 33-wi-fi-password.png, 34-wi-fi-off.png)
@@ -402,14 +404,15 @@ impl ActionCenterPanel {
             true,
         );
         let wifi_switch = w_sw.expect("toggle requested");
-        let wifi_list_box = GtkBox::new(Orientation::Vertical, 8);
+        let w_hdr_slot = SlideItem::new(&w_hdr);
+        let wifi_list_box = CascadeBox::new(8);
         let wifi_scroll = ScrolledWindow::new();
         wifi_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
         wifi_scroll.set_max_content_height(468);
         wifi_scroll.set_vexpand(true);
         wifi_scroll.set_propagate_natural_height(true);
         wifi_scroll.set_child(Some(&wifi_list_box));
-        wifi_page.append(&w_hdr);
+        wifi_page.append(&w_hdr_slot);
         wifi_page.append(&wifi_scroll);
         let impala_btn = action_btn("󰞷  Open impala", ActionStyle::Control);
         impala_btn.set_halign(Align::End);
@@ -424,8 +427,20 @@ impl ActionCenterPanel {
                 }
             });
         }
-        wifi_page.append(&impala_btn);
-        stack.add_named(&wifi_page, Some("wifi"));
+        let impala_slot = SlideItem::new(&impala_btn);
+        impala_slot.set_halign(Align::End);
+        wifi_page.append(&impala_slot);
+        stack.add_named(&wifi_page, "wifi", 1);
+        {
+            let hr = wifi_has_rows.clone();
+            stack.register_cascade(
+                "wifi",
+                w_hdr_slot,
+                wifi_list_box.clone(),
+                Some(impala_slot),
+                move || hr.get(),
+            );
+        }
 
         // Wi-Fi password sub-page (33-wi-fi-password.png)
         let wifi_pw_page = GtkBox::new(Orientation::Vertical, 12);
@@ -462,7 +477,7 @@ impl ActionCenterPanel {
         wifi_pw_page.append(&wifi_pw_ssid_lbl);
         wifi_pw_page.append(&wifi_pw_entry);
         wifi_pw_page.append(&pw_btns);
-        stack.add_named(&wifi_pw_page, Some("wifi_pw"));
+        stack.add_named(&wifi_pw_page, "wifi_pw", 2);
 
         // ====================================================================
         // BLUETOOTH DRILL-DOWN (10-bluetooth.png)
@@ -499,7 +514,7 @@ impl ActionCenterPanel {
             });
         }
         bt_page.append(&bluetui_btn);
-        stack.add_named(&bt_page, Some("bt"));
+        stack.add_named(&bt_page, "bt", 1);
 
         // ====================================================================
         // DISPLAY & NIGHT LIGHT DRILL-DOWN (11-display.png)
@@ -544,7 +559,7 @@ impl ActionCenterPanel {
         display_page.append(&d_hdr);
         display_page.append(&display_outputs_box);
         display_page.append(&night_box);
-        stack.add_named(&display_page, Some("display"));
+        stack.add_named(&display_page, "display", 1);
 
         // ====================================================================
         // COFFEE PRESETS SUB-PAGE
@@ -623,7 +638,7 @@ impl ActionCenterPanel {
         coffee_page.append(&dur_row);
         coffee_page.append(&custom_row);
         coffee_page.append(&coffee_off_btn);
-        stack.add_named(&coffee_page, Some("coffee"));
+        stack.add_named(&coffee_page, "coffee", 1);
 
         // ====================================================================
         // NOTIFICATIONS DRILL-DOWN (sorted newest-first & grouped by date)
@@ -656,9 +671,9 @@ impl ActionCenterPanel {
         notif_scroll.set_child(Some(&notif_page_list_box));
         notif_page.append(&n_hdr);
         notif_page.append(&notif_scroll);
-        stack.add_named(&notif_page, Some("notifications"));
+        stack.add_named(&notif_page, "notifications", 1);
 
-        stack.set_visible_child_name("main");
+        stack.snap_to("main");
 
         let panel = Self {
             container,
@@ -678,6 +693,9 @@ impl ActionCenterPanel {
             wifi_switch,
             wifi_switch_guard,
             wifi_list_box,
+            wifi_has_rows,
+            wifi_pending_cascade,
+            wifi_suppress_cold_cascade,
             wifi_pw_ssid_lbl,
             wifi_pw_entry,
             wifi_pw_target,
@@ -894,12 +912,18 @@ impl ActionCenterPanel {
         // Load drill-down contents lazily whenever the user navigates to them.
         {
             let p = panel.clone();
-            panel.stack.connect_visible_child_name_notify(move |st| {
-                match st.visible_child_name().as_deref() {
-                    Some("sound") => p.refresh_sound(),
-                    Some("wifi") => p.refresh_wifi(),
-                    Some("bt") => p.refresh_bt(),
-                    Some("display") => p.refresh_display(),
+            panel.stack.set_on_change(move |page, _dir, instant| {
+                if instant && page == "wifi" {
+                    p.wifi_suppress_cold_cascade.set(true);
+                }
+                if page != "wifi" {
+                    p.wifi_pending_cascade.set(false);
+                }
+                match page {
+                    "sound" => p.refresh_sound(),
+                    "wifi" => p.refresh_wifi(),
+                    "bt" => p.refresh_bt(),
+                    "display" => p.refresh_display(),
                     _ => {}
                 }
                 p.emit_subpage_mode();
@@ -1215,19 +1239,26 @@ impl ActionCenterPanel {
     }
 
     fn open_subpage_with_snap(&self, page: &str, instant: bool) {
+        let already = self.stack.visible_child_name().as_deref() == Some(page);
         if instant {
-            crate::state::snap_stack(&self.stack, page);
+            if page == "wifi" {
+                self.wifi_suppress_cold_cascade.set(true);
+                self.wifi_pending_cascade.set(false);
+            }
+            self.stack.snap_to(page);
         } else {
             self.stack.set_visible_child_name(page);
         }
-        match page {
-            "sound" => self.refresh_sound(),
-            "wifi" => self.refresh_wifi(),
-            "bt" => self.refresh_bt(),
-            "display" => self.refresh_display(),
-            _ => {}
+        if already {
+            match page {
+                "sound" => self.refresh_sound(),
+                "wifi" => self.refresh_wifi(),
+                "bt" => self.refresh_bt(),
+                "display" => self.refresh_display(),
+                _ => {}
+            }
+            self.emit_subpage_mode();
         }
-        self.emit_subpage_mode();
     }
 
     pub fn toggle_night_light(&self) -> Result<bool, String> {
@@ -1241,7 +1272,8 @@ impl ActionCenterPanel {
     }
 
     pub fn reset_power_confirms(&self) {
-        crate::state::snap_stack(&self.stack, "main");
+        self.wifi_pending_cascade.set(false);
+        self.stack.snap_to("main");
     }
 
     /// Navigate back one level inside Control centre (used by `Alt+Esc`).
@@ -1377,7 +1409,11 @@ impl ActionCenterPanel {
     fn refresh_wifi(&self) {
         let p = self.clone();
         if !self.wifi_switch.is_active() {
-            clear_box(&self.wifi_list_box);
+            self.wifi_pending_cascade.set(false);
+            self.wifi_has_rows.set(false);
+            self.wifi_suppress_cold_cascade.set(false);
+            self.wifi_list_box.cancel_cascade();
+            self.wifi_list_box.remove_all();
             self.wifi_list_box.append(&empty_state(
                 "󰤮",
                 "Wi-Fi is off",
@@ -1385,12 +1421,29 @@ impl ActionCenterPanel {
             ));
             return;
         }
+        if !self.wifi_has_rows.get() {
+            self.wifi_list_box.cancel_cascade();
+            self.wifi_list_box.remove_all();
+            self.wifi_list_box.append(&empty_state(
+                "󰤨",
+                "Scanning…",
+                "Looking for nearby networks",
+            ));
+            if !self.wifi_suppress_cold_cascade.replace(false) {
+                self.wifi_pending_cascade.set(true);
+                self.wifi_list_box
+                    .trigger_cascade(crate::page_stack::NEW_DELAY_MS);
+            }
+        }
         spawn_task(
             || controls::wifi_list_networks(controls::DEFAULT_WIFI_IFACE),
             move |res| match res {
                 Ok(nets) => p.populate_wifi(&nets),
                 Err(err) => {
-                    clear_box(&p.wifi_list_box);
+                    p.wifi_pending_cascade.set(false);
+                    p.wifi_has_rows.set(false);
+                    p.wifi_list_box.cancel_cascade();
+                    p.wifi_list_box.remove_all();
                     p.wifi_list_box
                         .append(&empty_state("󰤮", "Couldn't load Wi-Fi", &err));
                 }
@@ -1399,8 +1452,13 @@ impl ActionCenterPanel {
     }
 
     fn populate_wifi(&self, nets: &[WifiNetwork]) {
-        clear_box(&self.wifi_list_box);
+        let want_cascade = self.wifi_pending_cascade.replace(false)
+            && !nets.is_empty()
+            && self.stack.visible_child_name().as_deref() == Some("wifi");
+        self.wifi_list_box.remove_all();
         if nets.is_empty() {
+            self.wifi_has_rows.set(false);
+            self.wifi_list_box.cancel_cascade();
             self.wifi_list_box.append(&empty_state(
                 "󰤮",
                 "No networks found",
@@ -1408,6 +1466,7 @@ impl ActionCenterPanel {
             ));
             return;
         }
+        self.wifi_has_rows.set(true);
         for net in nets {
             let row = GtkBox::new(Orientation::Horizontal, 12);
             row.add_css_class("iv2-row");
@@ -1486,6 +1545,9 @@ impl ActionCenterPanel {
             row.append(&col);
             row.append(&btn);
             self.wifi_list_box.append(&row);
+        }
+        if want_cascade {
+            self.wifi_list_box.trigger_cascade(0.0);
         }
     }
 
@@ -1656,7 +1718,7 @@ impl ActionCenterPanel {
     }
 }
 
-fn make_section_link(title: &str, target: &'static str, stack: &Stack) -> Button {
+fn make_section_link(title: &str, target: &'static str, stack: &PageStack) -> Button {
     let row = GtkBox::new(Orientation::Horizontal, 6);
     let lbl = Label::new(Some(title));
     lbl.add_css_class("iv2-tile-title");

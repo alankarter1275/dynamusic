@@ -102,7 +102,7 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 
 /// Evaluates CSS `cubic-bezier(0.2, 0.55, 0.25, 1.0)` (dynisland's curve).
 #[inline]
-fn dynisland_bezier(t: f64) -> f64 {
+pub(crate) fn dynisland_bezier(t: f64) -> f64 {
     let u = t.clamp(0.0, 1.0);
     if u <= 0.0 || u >= 1.0 {
         return u;
