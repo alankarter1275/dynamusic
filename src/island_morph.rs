@@ -126,10 +126,22 @@ fn dynisland_bezier(t: f64) -> f64 {
 }
 
 fn measure_child(child: &Widget) -> (f64, f64) {
+    let (req_w, req_h) = child.size_request();
+    if req_w > 0 && req_h > 0 {
+        return (req_w as f64, req_h as f64);
+    }
     let (min_w, nat_w, _, _) = child.measure(Orientation::Horizontal, -1);
-    let w = min_w.max(nat_w).max(1);
+    let w = if req_w > 0 {
+        req_w
+    } else {
+        min_w.max(nat_w).max(1)
+    };
     let (min_h, nat_h, _, _) = child.measure(Orientation::Vertical, w);
-    let h = min_h.max(nat_h).max(1);
+    let h = if req_h > 0 {
+        req_h
+    } else {
+        min_h.max(nat_h).max(1)
+    };
     (w as f64, h as f64)
 }
 
@@ -633,14 +645,15 @@ impl IslandMorph {
 
     /// Smoothly tween card size while already expanded (room switch, queue/lyrics,
     /// subpage resize, calendar expand) without ever showing the pill.
-    pub fn morph_card_to(&self, target_w: f64, target_h: f64) {
-        self.morph_size_only(MorphTarget::Card, target_w, target_h);
+    /// Returns `true` if a morph animation started (or updated in flight).
+    pub fn morph_card_to(&self, target_w: f64, target_h: f64) -> bool {
+        self.morph_size_only(MorphTarget::Card, target_w, target_h)
     }
 
-    fn morph_size_only(&self, target: MorphTarget, target_w: f64, target_h: f64) {
+    fn morph_size_only(&self, target: MorphTarget, target_w: f64, target_h: f64) -> bool {
         let imp = self.imp();
         if imp.child_for(target).is_none() {
-            return;
+            return false;
         }
 
         let tw = target_w.max(1.0);
@@ -653,7 +666,7 @@ impl IslandMorph {
                 // Mid crossfade into `target`: update target size without cutting off fade.
                 st.target_w = tw;
                 st.target_h = th;
-                return;
+                return true;
             }
         }
 
@@ -677,7 +690,7 @@ impl IslandMorph {
             (sw.max(1.0), sh.max(1.0), sr, same)
         };
         if same_target {
-            return;
+            return false;
         }
 
         if let Some(id) = imp.tick_id.borrow_mut().take() {
@@ -727,6 +740,7 @@ impl IslandMorph {
         };
 
         self.start_tick(token);
+        true
     }
 
     fn apply_can_target(&self, target: MorphTarget) {

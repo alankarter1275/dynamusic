@@ -2223,8 +2223,8 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                             }
                             Some(island_pill::LiveActivity::Timer) => {
                                 lp_skip_pill.set(true);
-                                lp_pill.open_mode("timer");
                                 wc.open_room(Room::Launcher);
+                                lp_pill.open_mode("timer");
                             }
                             Some(island_pill::LiveActivity::TimerDone) => {
                                 cd_pill.borrow_mut().reset();

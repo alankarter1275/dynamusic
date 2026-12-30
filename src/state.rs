@@ -477,7 +477,10 @@ impl WindowController {
                 self.pending_card_size.set(None);
                 self.main_container.set_size_request(w, h);
             }
-            self.morph_box.morph_card_to(w as f64, h as f64);
+            if !self.morph_box.morph_card_to(w as f64, h as f64) {
+                self.pending_card_size.set(None);
+                self.main_container.set_size_request(w, h);
+            }
         } else {
             self.pending_card_size.set(None);
             self.main_container.set_size_request(w, h);
