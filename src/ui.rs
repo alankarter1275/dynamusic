@@ -394,24 +394,30 @@ pub fn build(app: &Application) -> AppWidgets {
 
     let title_label = Label::new(Some("Song Title"));
     title_label.add_css_class("song-title");
-    title_label.set_halign(Align::Start);
+    title_label.set_halign(Align::Fill);
+    title_label.set_hexpand(true);
+    title_label.set_xalign(0.0);
     title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    title_label.set_max_width_chars(18);
+    title_label.set_max_width_chars(1);
 
     let artist_label = Label::new(Some("Artist Name"));
     artist_label.add_css_class("song-artist");
-    artist_label.set_halign(Align::Start);
+    artist_label.set_halign(Align::Fill);
+    artist_label.set_hexpand(true);
+    artist_label.set_xalign(0.0);
     artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    artist_label.set_max_width_chars(22);
+    artist_label.set_max_width_chars(1);
 
     let album_label = Label::new(Some("MPD"));
     album_label.add_css_class("song-album");
-    album_label.set_halign(Align::Start);
+    album_label.set_halign(Align::Fill);
+    album_label.set_hexpand(true);
+    album_label.set_xalign(0.0);
     album_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    album_label.set_max_width_chars(26);
+    album_label.set_max_width_chars(1);
 
     let text_box = Box::new(Orientation::Vertical, 1);
-    text_box.set_halign(Align::Start);
+    text_box.set_halign(Align::Fill);
     text_box.set_hexpand(true);
     text_box.append(&title_label);
     text_box.append(&artist_label);
@@ -520,6 +526,7 @@ pub fn build(app: &Application) -> AppWidgets {
     queue_btn.set_tooltip_text(Some("Open Queue & Search"));
 
     let top_meta_row = Box::new(Orientation::Horizontal, 6);
+    top_meta_row.set_hexpand(true);
     top_meta_row.append(&text_box);
     top_meta_row.append(&lyrics_btn);
     top_meta_row.append(&queue_btn);

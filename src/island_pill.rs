@@ -1289,6 +1289,14 @@ impl IslandPill {
         self.refresh_live_ui();
     }
 
+    pub fn music_art_widget(&self) -> &Overlay {
+        &self.music_art_fallback
+    }
+
+    pub fn has_music_art(&self) -> bool {
+        self.music_art_pic.is_visible() && self.music_art_pic.paintable().is_some()
+    }
+
     pub fn set_music_art(&self, paintable: Option<&gtk4::gdk::Paintable>) {
         if let Some(p) = paintable {
             self.music_art_pic.set_paintable(Some(p));

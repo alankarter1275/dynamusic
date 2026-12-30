@@ -29,9 +29,45 @@ const CLOSE_DURATION_MS: f64 = 350.0;
 const PILL_RADIUS: f32 = 22.0;
 const BANNER_RADIUS: f32 = 26.0;
 const CARD_RADIUS: f32 = 36.0;
+const PILL_ART_RADIUS: f64 = 15.0;
+const CARD_ART_RADIUS: f64 = 18.0;
 const FADE_OUT_END: f64 = 0.2;
 const FADE_IN_START: f64 = 0.1;
 const FADE_IN_END: f64 = 0.6;
+
+/// `(x, y, width, height, radius)` inside `IslandMorph` coordinates.
+type HeroRect = (f64, f64, f64, f64, f64);
+
+struct HeroArt {
+    pill_art: Widget,
+    card_art: Widget,
+    texture: RefCell<Option<gdk::Texture>>,
+    can_animate: Rc<dyn Fn() -> bool>,
+}
+
+#[inline]
+fn lerp_hero(a: HeroRect, b: HeroRect, t: f64) -> HeroRect {
+    (
+        lerp(a.0, b.0, t),
+        lerp(a.1, b.1, t),
+        lerp(a.2, b.2, t),
+        lerp(a.3, b.3, t),
+        lerp(a.4, b.4, t),
+    )
+}
+
+fn measure_widget_rect(widget: &Widget, relative_to: &Widget, radius: f64) -> Option<HeroRect> {
+    if !widget.is_visible() {
+        return None;
+    }
+    let b = widget.compute_bounds(relative_to)?;
+    let w = b.width() as f64;
+    let h = b.height() as f64;
+    if w < 4.0 || h < 4.0 {
+        return None;
+    }
+    Some((b.x() as f64, b.y() as f64, w, h, radius))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum MorphTarget {
@@ -127,6 +163,12 @@ pub(crate) struct MorphState {
     size_only_morph: bool,
     anim_gen: u64,
     needs_target_refresh: bool,
+    hero_active: bool,
+    hero_needs_measure: bool,
+    hero_has_start: bool,
+    hero_start: HeroRect,
+    hero_end: HeroRect,
+    hero_cur: HeroRect,
 }
 
 impl Default for MorphState {
@@ -152,6 +194,12 @@ impl Default for MorphState {
             size_only_morph: false,
             anim_gen: 0,
             needs_target_refresh: false,
+            hero_active: false,
+            hero_needs_measure: false,
+            hero_has_start: false,
+            hero_start: (0.0, 0.0, 30.0, 30.0, PILL_ART_RADIUS),
+            hero_end: (0.0, 0.0, 136.0, 136.0, CARD_ART_RADIUS),
+            hero_cur: (0.0, 0.0, 30.0, 30.0, PILL_ART_RADIUS),
         }
     }
 }
@@ -164,6 +212,7 @@ mod imp {
         pub pill: RefCell<Option<Widget>>,
         pub banner: RefCell<Option<Widget>>,
         pub card: RefCell<Option<Widget>>,
+        pub(super) hero: RefCell<Option<HeroArt>>,
         pub(super) state: Rc<RefCell<MorphState>>,
         pub on_finish: RefCell<Option<Rc<dyn Fn(bool)>>>,
         pub on_collapsed_alloc: RefCell<Option<Rc<dyn Fn()>>>,
@@ -320,6 +369,32 @@ mod imp {
                 }
             }
 
+            // Single shared-element hero album art drawn above both fading children.
+            if st.hero_active && !st.hero_needs_measure {
+                if let Some(hero) = self.hero.borrow().as_ref() {
+                    if let Some(tex) = hero.texture.borrow().as_ref() {
+                        let (hx, hy, hw, hh, hr) = st.hero_cur;
+                        let tw = tex.width() as f32;
+                        let th = tex.height() as f32;
+                        if hw > 1.0 && hh > 1.0 && tw > 0.5 && th > 0.5 {
+                            let hrect = graphene::Rect::new(hx as f32, hy as f32, hw as f32, hh as f32);
+                            let hround = gsk::RoundedRect::from_rect(
+                                hrect,
+                                (hr as f32).min(hw as f32 * 0.5).min(hh as f32 * 0.5),
+                            );
+                            let scale = (hw as f32 / tw).max(hh as f32 / th);
+                            let dw = tw * scale;
+                            let dh = th * scale;
+                            let dx = hx as f32 + (hw as f32 - dw) * 0.5;
+                            let dy = hy as f32 + (hh as f32 - dh) * 0.5;
+                            snapshot.push_rounded_clip(&hround);
+                            snapshot.append_texture(tex, &graphene::Rect::new(dx, dy, dw, dh));
+                            snapshot.pop();
+                        }
+                    }
+                }
+            }
+
             snapshot.pop();
 
             // Subtle accent outline when dragging files over the island.
@@ -385,6 +460,33 @@ impl IslandMorph {
         *imp.banner.borrow_mut() = Some(banner_w);
     }
 
+    pub fn set_hero_art(
+        &self,
+        pill_art: &impl IsA<Widget>,
+        card_art: &impl IsA<Widget>,
+        can_animate: impl Fn() -> bool + 'static,
+    ) {
+        *self.imp().hero.borrow_mut() = Some(HeroArt {
+            pill_art: pill_art.clone().upcast(),
+            card_art: card_art.clone().upcast(),
+            texture: RefCell::new(None),
+            can_animate: Rc::new(can_animate),
+        });
+    }
+
+    pub fn set_hero_texture(&self, texture: Option<&gdk::Texture>) {
+        if let Some(hero) = self.imp().hero.borrow().as_ref() {
+            *hero.texture.borrow_mut() = texture.cloned();
+        }
+    }
+
+    fn restore_hero_real_widgets(&self) {
+        if let Some(hero) = self.imp().hero.borrow().as_ref() {
+            hero.pill_art.set_opacity(1.0);
+            hero.card_art.set_opacity(1.0);
+        }
+    }
+
     pub fn set_on_finish(&self, cb: impl Fn(bool) + 'static) {
         *self.imp().on_finish.borrow_mut() = Some(Rc::new(cb));
     }
@@ -437,10 +539,18 @@ impl IslandMorph {
         // Force `on_collapsed_alloc` to fire again once layout settles after non-card finish.
         imp.last_collapsed_alloc.set((0, 0));
 
-        let (start_w, start_h, start_r, start_alphas) = {
+        let (start_w, start_h, start_r, start_alphas, prev_target, prev_hero_active, prev_hero_cur) = {
             let st = imp.state.borrow();
             if st.animating {
-                (st.cur_w, st.cur_h, st.cur_r, st.alphas)
+                (
+                    st.cur_w,
+                    st.cur_h,
+                    st.cur_r,
+                    st.alphas,
+                    st.target,
+                    st.hero_active && !st.hero_needs_measure,
+                    st.hero_cur,
+                )
             } else {
                 let w = self.width() as f64;
                 let h = self.height() as f64;
@@ -454,9 +564,26 @@ impl IslandMorph {
                 };
                 let mut a = [0.0; 3];
                 a[st.target.index()] = 1.0;
-                (sw, sh, r, a)
+                (sw, sh, r, a, st.target, false, st.hero_cur)
             }
         };
+
+        let is_pill_card_pair = matches!(
+            (prev_target, target),
+            (MorphTarget::Pill, MorphTarget::Card) | (MorphTarget::Card, MorphTarget::Pill)
+        );
+        let hero_active = is_pill_card_pair
+            && imp.hero.borrow().as_ref().is_some_and(|h| {
+                h.texture.borrow().is_some() && (h.can_animate)()
+            });
+        if hero_active {
+            if let Some(hero) = imp.hero.borrow().as_ref() {
+                hero.pill_art.set_opacity(0.0);
+                hero.card_art.set_opacity(0.0);
+            }
+        } else {
+            self.restore_hero_real_widgets();
+        }
 
         self.apply_can_target(target);
 
@@ -491,6 +618,12 @@ impl IslandMorph {
                 size_only_morph: false,
                 anim_gen: next_gen,
                 needs_target_refresh: true,
+                hero_active,
+                hero_needs_measure: hero_active,
+                hero_has_start: prev_hero_active && hero_active,
+                hero_start: prev_hero_cur,
+                hero_end: prev_hero_cur,
+                hero_cur: prev_hero_cur,
             };
             next_gen
         };
@@ -554,6 +687,7 @@ impl IslandMorph {
             imp.last_collapsed_alloc.set((0, 0));
         }
 
+        self.restore_hero_real_widgets();
         self.apply_can_target(target);
         let mut alphas = [0.0; 3];
         alphas[target.index()] = 1.0;
@@ -582,6 +716,12 @@ impl IslandMorph {
                 size_only_morph: true,
                 anim_gen: next_gen,
                 needs_target_refresh: false,
+                hero_active: false,
+                hero_needs_measure: false,
+                hero_has_start: false,
+                hero_start: st.hero_cur,
+                hero_end: st.hero_cur,
+                hero_cur: st.hero_cur,
             };
             next_gen
         };
@@ -632,6 +772,7 @@ impl IslandMorph {
             let elapsed_ms = ((now_us - start_us) as f64 / 1000.0).max(0.0);
             let mut finish_target = None;
             let mut need_resize = false;
+            let mut abort_hero = false;
             {
                 let mut st = state_r.borrow_mut();
                 // Re-measure target once on frame 1 after size requests have settled.
@@ -650,6 +791,30 @@ impl IslandMorph {
                         }
                     }
                 }
+                // Wait until `alloc_w/alloc_h` isn't growing before locking hero art rects.
+                if st.hero_active && st.hero_needs_measure && !need_resize {
+                    let measured = this.imp().hero.borrow().as_ref().and_then(|hero| {
+                        let self_w: &Widget = this.upcast_ref();
+                        let pill_r = measure_widget_rect(&hero.pill_art, self_w, PILL_ART_RADIUS)?;
+                        let card_r = measure_widget_rect(&hero.card_art, self_w, CARD_ART_RADIUS)?;
+                        Some((pill_r, card_r))
+                    });
+                    if let Some((pill_r, card_r)) = measured {
+                        let (s, e) = if st.target == MorphTarget::Card {
+                            (pill_r, card_r)
+                        } else {
+                            (card_r, pill_r)
+                        };
+                        st.hero_start = if st.hero_has_start { st.hero_start } else { s };
+                        st.hero_end = e;
+                        st.hero_cur = st.hero_start;
+                        st.hero_needs_measure = false;
+                    } else {
+                        st.hero_active = false;
+                        st.hero_needs_measure = false;
+                        abort_hero = true;
+                    }
+                }
 
                 let t = (elapsed_ms / st.duration_ms).clamp(0.0, 1.0);
                 let eased = dynisland_bezier(t);
@@ -658,6 +823,9 @@ impl IslandMorph {
                 st.cur_w = lerp(st.start_w, st.target_w, eased);
                 st.cur_h = lerp(st.start_h, st.target_h, eased);
                 st.cur_r = lerp(st.start_r, st.target_r, eased);
+                if st.hero_active && !st.hero_needs_measure {
+                    st.hero_cur = lerp_hero(st.hero_start, st.hero_end, eased);
+                }
 
                 if st.size_only_morph {
                     let mut a = [0.0; 3];
@@ -682,6 +850,8 @@ impl IslandMorph {
                 if t >= 1.0 {
                     st.animating = false;
                     st.size_only_morph = false;
+                    st.hero_active = false;
+                    st.hero_needs_measure = false;
                     st.cur_w = st.target_w;
                     st.cur_h = st.target_h;
                     st.cur_r = st.target_r;
@@ -692,12 +862,17 @@ impl IslandMorph {
                 }
             }
 
+            if abort_hero {
+                this.restore_hero_real_widgets();
+            }
+
             if need_resize || finish_target.is_some() {
                 this.queue_resize();
             }
             this.queue_draw();
 
             if let Some(tgt) = finish_target {
+                this.restore_hero_real_widgets();
                 this.apply_can_target(tgt);
                 let cb = this.imp().on_finish.borrow().clone();
                 if let Some(cb) = cb {
@@ -726,6 +901,7 @@ impl IslandMorph {
         let Some(tgt) = imp.child_for(target) else {
             return;
         };
+        self.restore_hero_real_widgets();
         self.apply_can_target(target);
         let (tw, th) = measure_child(&tgt);
         let tr = target.radius();
@@ -735,6 +911,8 @@ impl IslandMorph {
         st.anim_gen = st.anim_gen.wrapping_add(1);
         st.target = target;
         st.animating = false;
+        st.hero_active = false;
+        st.hero_needs_measure = false;
         st.progress = 1.0;
         st.cur_w = tw;
         st.cur_h = th;

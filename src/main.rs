@@ -1883,6 +1883,20 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let was_expanded = Cell::new(false);
         let mw = widgets.clone();
         {
+            let wc_hero = win_ctrl.clone();
+            let vs_hero = widgets.view_stack.clone();
+            let pill_hero = widgets.island_pill.clone();
+            widgets.morph_box.set_hero_art(
+                widgets.island_pill.music_art_widget(),
+                &widgets.large_art_stack,
+                move || {
+                    wc_hero.active_room() == Room::Music
+                        && vs_hero.visible_child_name().as_deref() == Some("player_page")
+                        && pill_hero.has_music_art()
+                },
+            );
+        }
+        {
             let mb_show = widgets.morph_box.clone();
             let mb_hide = widgets.morph_box.clone();
             let wc_hide = win_ctrl.clone();
@@ -2620,6 +2634,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let pl = player.clone();
         let lp_art = lyrics_panel.clone();
         let pill_art = widgets.island_pill.clone();
+        let mb_art = widgets.morph_box.clone();
         let gen_ref = track_generation.clone();
         glib::spawn_future_local(async move {
             while let Ok(ev) = event_rx.recv().await {
@@ -2634,6 +2649,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         if generation == gen_ref.load(Ordering::SeqCst) {
                             pl.set_album_art(texture.as_ref());
                             lp_art.set_cover_art(texture.as_ref());
+                            mb_art.set_hero_texture(texture.as_ref());
                             let paintable = texture
                                 .as_ref()
                                 .map(|t| t.upcast_ref::<gtk4::gdk::Paintable>());
