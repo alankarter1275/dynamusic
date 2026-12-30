@@ -1,5 +1,6 @@
 use crate::island_morph::IslandMorph;
 pub use crate::mpd_client::MpdState;
+use crate::page_stack::PageStack;
 
 use gtk4::prelude::*;
 use gtk4::{ApplicationWindow, GestureClick, Label, PropagationPhase, Stack};
@@ -248,7 +249,7 @@ pub struct WindowController {
     idle_view: Label,
     playing_view: gtk4::Box,
     paused_view: gtk4::Box,
-    room_stack: Stack,
+    room_stack: PageStack,
     close_gesture: GestureClick,
     last_input_rect: Rc<Cell<Option<(i32, i32, i32, i32)>>>,
     pending_card_size: Rc<Cell<Option<(i32, i32)>>>,
@@ -266,7 +267,7 @@ impl WindowController {
         idle_view: Label,
         playing_view: gtk4::Box,
         paused_view: gtk4::Box,
-        room_stack: Stack,
+        room_stack: PageStack,
     ) -> Self {
         let close_gesture = GestureClick::new();
         close_gesture.set_button(1);
@@ -601,9 +602,9 @@ impl WindowController {
             Room::ClipboardImage => Room::ClipboardText.as_name(),
             other => other.as_name(),
         };
-        if self.room_stack.child_by_name(name).is_some() {
+        if self.room_stack.has_child(name) {
             if instant {
-                snap_stack(&self.room_stack, name);
+                self.room_stack.snap_to(name);
             } else {
                 self.room_stack.set_visible_child_name(name);
             }

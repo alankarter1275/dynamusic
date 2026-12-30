@@ -240,10 +240,10 @@ fn prepare_music_page(
     }
 
     if state.current_mpd_state.get() == MpdState::Stopped {
-        state::snap_stack(&widgets.view_stack, "queue_page");
+        widgets.view_stack.snap_to("queue_page");
         scroll_queue_to_current(q_panel, latest_snap);
     } else {
-        state::snap_stack(&widgets.view_stack, "player_page");
+        widgets.view_stack.snap_to("player_page");
     }
 }
 
@@ -633,11 +633,11 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
                     "power" | "timer" | "weather" | "battery" | "theme" | "calc" | "convert"
                 ))
             .then_some(room.as_str());
-            if launcher_submode.is_some() {
-                ctx.lp_skip_default.set(true);
-            }
             let was_in_launcher =
                 ctx.win_ctrl.is_expanded() && ctx.win_ctrl.active_room() == Room::Launcher;
+            if launcher_submode.is_some() && !was_in_launcher {
+                ctx.lp_skip_default.set(true);
+            }
             ctx.win_ctrl
                 .open_room_sized(target, launcher_submode.map(launcher_subpage_size));
             if let Some(sub) = launcher_submode {
@@ -1277,7 +1277,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     q_panel.set_art_config(ep.clone(), music_dir.clone());
     widgets
         .view_stack
-        .add_named(&q_panel.container, Some("queue_page"));
+        .add_named(&q_panel.container, "queue_page", 1);
 
     let lyrics_panel = Rc::new(lyrics_view::LyricsPanel::new(
         widgets.view_stack.clone(),
@@ -1285,7 +1285,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     ));
     widgets
         .view_stack
-        .add_named(&lyrics_panel.container, Some("lyrics_page"));
+        .add_named(&lyrics_panel.container, "lyrics_page", 1);
 
     let win_ctrl = Rc::new(WindowController::new(
         state.clone(),
@@ -1336,7 +1336,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     };
     widgets
         .room_stack
-        .add_named(&drop_tray.container, Some(Room::DropTray.as_name()));
+        .add_named(&drop_tray.container, Room::DropTray.as_name(), 0);
 
     let coffee_for_shutdown = coffee.clone();
     let rec_trigger_slot: Rc<RefCell<Option<Rc<dyn Fn(RecordMode, bool)>>>> =
@@ -1407,7 +1407,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     });
     widgets
         .room_stack
-        .add_named(&action_center.container, Some(Room::ActionCenter.as_name()));
+        .add_named(&action_center.container, Room::ActionCenter.as_name(), 0);
 
     let clipboard_panel = {
         let toast_ref = widgets.toast.clone();
@@ -1422,7 +1422,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     };
     widgets
         .room_stack
-        .add_named(&clipboard_panel.container, Some(Room::ClipboardText.as_name()));
+        .add_named(&clipboard_panel.container, Room::ClipboardText.as_name(), 0);
 
     let calendar_panel = calendar_view::CalendarPanel::new();
     {
@@ -1437,7 +1437,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     }
     widgets
         .room_stack
-        .add_named(&calendar_panel.container, Some(Room::Extras.as_name()));
+        .add_named(&calendar_panel.container, Room::Extras.as_name(), 0);
 
     let countdown = Rc::new(RefCell::new(pill_data::CountdownTimer::new()));
     let timer_tick_running = Rc::new(Cell::new(false));
@@ -1670,16 +1670,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     });
     widgets
         .room_stack
-        .add_named(&launcher_panel.container, Some(Room::Launcher.as_name()));
+        .add_named(&launcher_panel.container, Room::Launcher.as_name(), 0);
 
     let player = player_view::attach(&widgets, &state, cfg, cmd_tx.clone());
     {
         let st_h = state.clone();
         let wc_m = win_ctrl.clone();
-        widgets.view_stack.connect_visible_child_name_notify(move |vs| {
-            let h = match vs.visible_child_name().as_deref() {
-                Some("queue_page") => 492,
-                Some("lyrics_page") => 520,
+        widgets.view_stack.set_on_change(move |page, _dir, _instant| {
+            let h = match page {
+                "queue_page" => 492,
+                "lyrics_page" => 520,
                 _ => 188,
             };
             st_h.music_card_h.set(h);
@@ -1710,7 +1710,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     };
     widgets
         .room_stack
-        .add_named(&polkit_panel.container, Some(Room::Polkit.as_name()));
+        .add_named(&polkit_panel.container, Room::Polkit.as_name(), 0);
 
     let notif_store = Rc::new(RefCell::new(notifications::NotificationStore::new(
         notifications::DEFAULT_HISTORY_CAP,

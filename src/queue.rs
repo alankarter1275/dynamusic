@@ -1,5 +1,6 @@
 use crate::island_widgets::SmoothScroll;
 use crate::mpd_client::{self, BackendCommand, MpdEndpoint};
+use crate::page_stack::PageStack;
 use crate::search::SearchScope;
 use gtk4::gdk::Texture;
 use gtk4::glib;
@@ -513,7 +514,7 @@ pub struct QueuePanel {
 }
 
 impl QueuePanel {
-    pub fn new(view_stack: Stack, cmd_tx: async_channel::Sender<BackendCommand>) -> Self {
+    pub fn new(view_stack: PageStack, cmd_tx: async_channel::Sender<BackendCommand>) -> Self {
         let container = Overlay::new();
 
         let main_vbox = Box::new(Orientation::Vertical, 12);

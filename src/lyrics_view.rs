@@ -13,6 +13,7 @@
 use crate::island_widgets::SmoothScroll;
 use crate::lyrics::{self, LyricLine, LyricsData};
 use crate::mpd_client::BackendCommand;
+use crate::page_stack::PageStack;
 use gtk4::gdk::Texture;
 use gtk4::gdk_pixbuf::{InterpType, PixbufLoader};
 use gtk4::glib;
@@ -62,7 +63,7 @@ pub struct LyricsPanel {
 }
 
 impl LyricsPanel {
-    pub fn new(view_stack: Stack, cmd_tx: async_channel::Sender<BackendCommand>) -> Self {
+    pub fn new(view_stack: PageStack, cmd_tx: async_channel::Sender<BackendCommand>) -> Self {
         let container = GtkBox::new(Orientation::Vertical, 12);
         container.add_css_class("iv2-lyrics-panel");
         container.set_hexpand(true);

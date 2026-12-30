@@ -7,13 +7,14 @@ use crate::island_widgets::{action_btn, chip_btn, empty_state, panel_header, Act
 use crate::launcher_backend::{
     self, eval_calculator, eval_conversion, CommandAction, DesktopApp, LauncherResult,
 };
+use crate::page_stack::{CascadeBox, PageStack};
 use crate::pill_data;
 use crate::system::{self, PowerProfile};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, DrawingArea, DropDown, Entry, Grid, Image, Label, Orientation,
-    ScrolledWindow, Stack, StackTransitionType, StringList,
+    Align, Box as GtkBox, Button, DrawingArea, DropDown, Entry, Image, Label, Orientation,
+    ScrolledWindow, StringList,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -43,7 +44,7 @@ enum SearchMode {
 #[derive(Clone)]
 pub struct LauncherPanel {
     pub container: GtkBox,
-    stack: Stack,
+    stack: PageStack,
     entry: Entry,
     calc_back_btn: Button,
     search_mode: Rc<Cell<SearchMode>>,
@@ -121,11 +122,7 @@ impl LauncherPanel {
         container.set_hexpand(true);
         container.set_vexpand(true);
 
-        let stack = Stack::new();
-        stack.set_transition_type(StackTransitionType::Crossfade);
-        stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
-        stack.set_hhomogeneous(false);
-        stack.set_vhomogeneous(false);
+        let stack = PageStack::new();
         container.append(&stack);
 
         // ====================================================================
@@ -195,7 +192,7 @@ impl LauncherPanel {
         search_page.append(&calc_card);
         search_page.append(&conv_card);
         search_page.append(&scroll);
-        stack.add_named(&search_page, Some("search"));
+        stack.add_named(&search_page, "search", 0);
 
         // ====================================================================
         // Page 2: Command: Battery / Power profile (21-command-battery.png)
@@ -237,7 +234,7 @@ impl LauncherPanel {
         bat_box.append(&modes_row);
         bat_page.append(&b_hdr);
         bat_page.append(&bat_box);
-        stack.add_named(&bat_page, Some("battery"));
+        stack.add_named(&bat_page, "battery", 1);
 
         // ====================================================================
         // Page 3: Power Menu (07-power-menu.png)
@@ -245,11 +242,12 @@ impl LauncherPanel {
         let power_page = GtkBox::new(Orientation::Vertical, 0);
         power_page.add_css_class("iv2-power-panel");
         power_page.set_vexpand(true);
-        power_page.set_valign(Align::Center);
-        let power_grid = Grid::new();
-        power_grid.set_column_homogeneous(true);
-        power_grid.set_column_spacing(8);
-        power_grid.set_valign(Align::Center);
+        power_page.set_valign(Align::Start);
+        power_page.set_size_request(-1, 120);
+        let power_row = CascadeBox::new_horizontal(8, true);
+        power_row.set_hexpand(true);
+        power_row.set_vexpand(true);
+        power_row.set_valign(Align::Center);
 
         let pending_power: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let confirm_title = Label::new(Some("Power off?"));
@@ -309,11 +307,12 @@ impl LauncherPanel {
                     }
                 }
             });
-            power_grid.attach(&b, i as i32, 0, 1, 1);
+            power_row.append(&b);
             power_buttons.push(b);
         }
-        power_page.append(&power_grid);
-        stack.add_named(&power_page, Some("power"));
+        power_page.append(&power_row);
+        stack.add_named(&power_page, "power", 1);
+        stack.register_cascade_opt("power", None, power_row, None, || true);
 
         // ====================================================================
         // Page 4: Power Confirm (37-power-confirm.png)
@@ -335,7 +334,7 @@ impl LauncherPanel {
         confirm_page.append(&confirm_title);
         confirm_page.append(&confirm_sub);
         confirm_page.append(&confirm_btns);
-        stack.add_named(&confirm_page, Some("power_confirm"));
+        stack.add_named(&confirm_page, "power_confirm", 2);
 
         // ====================================================================
         // Page 5: Timer Setup + Active Timer Controls (38-timer-set.png)
@@ -398,7 +397,7 @@ impl LauncherPanel {
         timer_page.append(&t_hdr);
         timer_page.append(&timer_setup_box);
         timer_page.append(&timer_active_box);
-        stack.add_named(&timer_page, Some("timer"));
+        stack.add_named(&timer_page, "timer", 1);
 
         // ====================================================================
         // Page 6: Weather (17-weather.png / 43-error-weather.png)
@@ -414,7 +413,7 @@ impl LauncherPanel {
         let weather_content = GtkBox::new(Orientation::Vertical, 10);
         weather_page.append(&w_hdr);
         weather_page.append(&weather_content);
-        stack.add_named(&weather_page, Some("weather"));
+        stack.add_named(&weather_page, "weather", 1);
 
         // ====================================================================
         // Page 7: Interactive Unit Converter App (category chips + dropdowns)
@@ -620,7 +619,7 @@ impl LauncherPanel {
         conv_app_page.append(&conv_value_entry);
         conv_app_page.append(&drop_row);
         conv_app_page.append(&conv_app_res_btn);
-        stack.add_named(&conv_app_page, Some("converter"));
+        stack.add_named(&conv_app_page, "converter", 1);
 
         // ====================================================================
         // Page 8: Full-width Theme Picker (28-theme-picker.png)
@@ -630,9 +629,16 @@ impl LauncherPanel {
             on_toast.clone(),
             on_close.clone(),
         );
-        stack.add_named(&theme_picker.container, Some("theme"));
+        stack.add_named(&theme_picker.container, "theme", 1);
+        stack.register_cascade_opt(
+            "theme",
+            Some(theme_picker.top_slot.clone()),
+            theme_picker.cards_box.clone(),
+            None,
+            || true,
+        );
 
-        stack.set_visible_child_name("search");
+        stack.snap_to("search");
 
         let panel = Self {
             container,
@@ -693,15 +699,13 @@ impl LauncherPanel {
         // Update outer card size whenever the active launcher subpage changes.
         {
             let p = panel.clone();
-            panel.stack.connect_visible_child_name_notify(move |_| {
-                if p.stack.visible_child_name().as_deref() == Some("timer") {
+            panel.stack.set_on_change(move |page, _dir, _instant| {
+                if page == "timer" {
                     p.refresh_timer_view();
                 } else {
                     p.stop_timer_ui_tick();
                 }
-                if p.stack.visible_child_name().as_deref() == Some("search")
-                    && p.search_mode.get() == SearchMode::Normal
-                {
+                if page == "search" && p.search_mode.get() == SearchMode::Normal {
                     p.ensure_apps_loaded();
                 }
                 p.emit_subpage_mode();
@@ -983,7 +987,7 @@ impl LauncherPanel {
     pub fn open_mode_with_snap(&self, mode: &str, instant: bool) {
         let set_page = |name: &str| {
             if instant {
-                crate::state::snap_stack(&self.stack, name);
+                self.stack.snap_to(name);
             } else {
                 self.stack.set_visible_child_name(name);
             }

@@ -317,6 +317,8 @@ mod cascade_box_imp {
 
     pub struct CascadeBox {
         pub spacing: Cell<i32>,
+        pub orientation: Cell<Orientation>,
+        pub homogeneous: Cell<bool>,
         pub(super) state: Rc<RefCell<CascadeState>>,
         pub tick_id: RefCell<Option<gtk4::TickCallbackId>>,
     }
@@ -325,6 +327,8 @@ mod cascade_box_imp {
         fn default() -> Self {
             Self {
                 spacing: Cell::new(8),
+                orientation: Cell::new(Orientation::Vertical),
+                homogeneous: Cell::new(false),
                 state: Rc::new(RefCell::new(CascadeState::default())),
                 tick_id: RefCell::new(None),
             }
@@ -351,42 +355,89 @@ mod cascade_box_imp {
 
     impl WidgetImpl for CascadeBox {
         fn request_mode(&self) -> SizeRequestMode {
-            SizeRequestMode::HeightForWidth
+            if self.orientation.get() == Orientation::Horizontal {
+                SizeRequestMode::ConstantSize
+            } else {
+                SizeRequestMode::HeightForWidth
+            }
         }
 
         fn measure(&self, orientation: Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             let spacing = self.spacing.get();
+            let my_orient = self.orientation.get();
+            let homo = self.homogeneous.get();
             let mut min_acc = 0_i32;
             let mut nat_acc = 0_i32;
+            let mut min_max = 0_i32;
+            let mut nat_max = 0_i32;
             let mut count = 0_i32;
             let mut next = self.obj().first_child();
             while let Some(child) = next {
                 if child.is_visible() {
                     let (cmin, cnat, _, _) = child.measure(orientation, for_size);
-                    match orientation {
-                        Orientation::Horizontal => {
-                            min_acc = min_acc.max(cmin);
-                            nat_acc = nat_acc.max(cnat);
+                    if orientation == my_orient {
+                        if count > 0 {
+                            min_acc += spacing;
+                            nat_acc += spacing;
                         }
-                        Orientation::Vertical => {
-                            if count > 0 {
-                                min_acc += spacing;
-                                nat_acc += spacing;
-                            }
-                            min_acc += cmin;
-                            nat_acc += cnat;
-                        }
-                        _ => {}
+                        min_acc += cmin;
+                        nat_acc += cnat;
+                        min_max = min_max.max(cmin);
+                        nat_max = nat_max.max(cnat);
+                    } else {
+                        min_acc = min_acc.max(cmin);
+                        nat_acc = nat_acc.max(cnat);
                     }
                     count += 1;
                 }
                 next = child.next_sibling();
             }
-            (min_acc, nat_acc, -1, -1)
+            if orientation == my_orient && homo && count > 0 {
+                let gaps = spacing * (count - 1);
+                (min_max * count + gaps, nat_max * count + gaps, -1, -1)
+            } else {
+                (min_acc, nat_acc, -1, -1)
+            }
         }
 
-        fn size_allocate(&self, width: i32, _height: i32, baseline: i32) {
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             let spacing = self.spacing.get();
+            if self.orientation.get() == Orientation::Horizontal {
+                let homo = self.homogeneous.get();
+                let mut children = Vec::new();
+                let mut next = self.obj().first_child();
+                while let Some(c) = next {
+                    if c.is_visible() {
+                        children.push(c.clone());
+                    }
+                    next = c.next_sibling();
+                }
+                if children.is_empty() {
+                    return;
+                }
+                let n = children.len() as i32;
+                let gaps = spacing * (n - 1);
+                if homo {
+                    let avail = (width - gaps).max(0);
+                    let base_w = avail / n;
+                    let rem = avail % n;
+                    let mut x = 0_i32;
+                    for (i, child) in children.iter().enumerate() {
+                        let cw = base_w + if (i as i32) < rem { 1 } else { 0 };
+                        child.size_allocate(&gtk4::Allocation::new(x, 0, cw, height), baseline);
+                        x += cw + spacing;
+                    }
+                } else {
+                    let mut x = 0_i32;
+                    for child in &children {
+                        let (cmin, cnat, _, _) = child.measure(Orientation::Horizontal, height);
+                        let cw = cnat.max(cmin);
+                        child.size_allocate(&gtk4::Allocation::new(x, 0, cw, height), baseline);
+                        x += cw + spacing;
+                    }
+                }
+                return;
+            }
             let mut y = 0_i32;
             let mut next = self.obj().first_child();
             while let Some(child) = next {
@@ -461,6 +512,14 @@ impl CascadeBox {
         let obj: Self = glib::Object::new();
         obj.imp().spacing.set(spacing);
         obj.set_hexpand(true);
+        obj
+    }
+
+    pub fn new_horizontal(spacing: i32, homogeneous: bool) -> Self {
+        let obj: Self = glib::Object::new();
+        obj.imp().spacing.set(spacing);
+        obj.imp().orientation.set(Orientation::Horizontal);
+        obj.imp().homogeneous.set(homogeneous);
         obj
     }
 
@@ -558,7 +617,7 @@ impl CascadeBox {
 // ============================================================================
 
 struct CascadeHook {
-    header: SlideItem,
+    header: Option<SlideItem>,
     list: CascadeBox,
     footer: Option<SlideItem>,
     has_rows: Rc<dyn Fn() -> bool>,
@@ -784,6 +843,17 @@ impl PageStack {
         footer: Option<SlideItem>,
         has_rows: impl Fn() -> bool + 'static,
     ) {
+        self.register_cascade_opt(name, Some(header), list, footer, has_rows);
+    }
+
+    pub fn register_cascade_opt(
+        &self,
+        name: &str,
+        header: Option<SlideItem>,
+        list: CascadeBox,
+        footer: Option<SlideItem>,
+        has_rows: impl Fn() -> bool + 'static,
+    ) {
         let mut st = self.imp().state.borrow_mut();
         if let Some(p) = st.pages.iter_mut().find(|p| p.name == name) {
             p.cascade = Some(CascadeHook {
@@ -793,6 +863,10 @@ impl PageStack {
                 has_rows: Rc::new(has_rows),
             });
         }
+    }
+
+    pub fn has_child(&self, name: &str) -> bool {
+        self.imp().state.borrow().pages.iter().any(|p| p.name == name)
     }
 
     /// Callback invoked whenever the visible page changes:
@@ -822,7 +896,9 @@ impl PageStack {
             st.active_idx = Some(next_idx);
             for (i, p) in st.pages.iter_mut().enumerate() {
                 if let Some(ch) = p.cascade.as_ref() {
-                    ch.header.settle_now();
+                    if let Some(h) = ch.header.as_ref() {
+                        h.settle_now();
+                    }
                     if let Some(f) = ch.footer.as_ref() {
                         f.settle_now();
                     }
@@ -901,13 +977,16 @@ impl PageStack {
 
             // Clean up any third page that might still have been lingering,
             // and prepare outgoing / incoming from their CURRENT visual state.
-            let mut cascade_start: Option<(SlideItem, CascadeBox, Option<SlideItem>, bool)> = None;
+            let mut cascade_start: Option<(Option<SlideItem>, CascadeBox, Option<SlideItem>, bool)> =
+                None;
             for (i, p) in st.pages.iter_mut().enumerate() {
                 if i == prev_idx {
                     // If we're leaving a page whose internal cascade was active,
                     // smoothly settle its header/footer over OLD_FADE_MS and let PageStack fade it out.
                     if let Some(ch) = p.cascade.as_ref() {
-                        ch.header.settle_over(OLD_FADE_MS);
+                        if let Some(h) = ch.header.as_ref() {
+                            h.settle_over(OLD_FADE_MS);
+                        }
                         if let Some(f) = ch.footer.as_ref() {
                             f.settle_over(OLD_FADE_MS);
                         }
@@ -965,7 +1044,9 @@ impl PageStack {
                         }
                     } else {
                         if let Some(ch) = p.cascade.as_ref() {
-                            ch.header.settle_now();
+                            if let Some(h) = ch.header.as_ref() {
+                                h.settle_now();
+                            }
                             if let Some(f) = ch.footer.as_ref() {
                                 f.settle_now();
                             }
@@ -1000,7 +1081,9 @@ impl PageStack {
                     p.widget.set_can_focus(true);
                 } else {
                     if let Some(ch) = p.cascade.as_ref() {
-                        ch.header.settle_now();
+                        if let Some(h) = ch.header.as_ref() {
+                            h.settle_now();
+                        }
                         if let Some(f) = ch.footer.as_ref() {
                             f.settle_now();
                         }
@@ -1026,7 +1109,9 @@ impl PageStack {
         };
 
         if let Some((header, list, footer, has_rows)) = cascade_trigger {
-            header.play(HEADER_SLIDE_PX, 0.0, 0.0, 0.0, HEADER_FADE_MS, HEADER_SLIDE_MS);
+            if let Some(h) = header {
+                h.play(HEADER_SLIDE_PX, 0.0, 0.0, 0.0, HEADER_FADE_MS, HEADER_SLIDE_MS);
+            }
             if let Some(f) = footer {
                 f.play(HEADER_SLIDE_PX, 0.0, 0.0, 0.0, HEADER_FADE_MS, HEADER_SLIDE_MS);
             }

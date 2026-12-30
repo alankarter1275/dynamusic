@@ -5,6 +5,7 @@
 //! `~/.config/dynamusic/theme`, and supports extracting a matching dark theme
 //! directly from `~/.config/sway/current_wallpaper`.
 
+use crate::page_stack::{CascadeBox, SlideItem};
 use crate::theme::{self, Theme};
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -24,9 +25,10 @@ const WALLPAPER_ID: &str = "wallpaper";
 #[derive(Clone)]
 pub struct ThemePickerPanel {
     pub container: GtkBox,
+    pub top_slot: SlideItem,
     search_entry: Entry,
     count_label: Label,
-    cards_box: GtkBox,
+    pub cards_box: CascadeBox,
     all_themes: Rc<RefCell<Vec<Theme>>>,
     visible_themes: Rc<RefCell<Vec<Theme>>>,
     card_buttons: Rc<RefCell<Vec<Button>>>,
@@ -46,6 +48,8 @@ impl ThemePickerPanel {
         let container = GtkBox::new(Orientation::Vertical, 12);
         container.add_css_class("iv2-theme-panel");
         container.set_hexpand(true);
+        container.set_valign(Align::Start);
+        container.set_size_request(-1, 170);
 
         // Top row: search icon + borderless input + counter hint
         let top_row = GtkBox::new(Orientation::Horizontal, 10);
@@ -62,16 +66,18 @@ impl ThemePickerPanel {
         top_row.append(&search_entry);
         top_row.append(&count_label);
 
+        let top_slot = SlideItem::new(&top_row);
+
         // Horizontal strip of theme swatch cards
         let scroll = ScrolledWindow::new();
         scroll.set_policy(PolicyType::Automatic, PolicyType::Never);
         scroll.set_hexpand(true);
-        let cards_box = GtkBox::new(Orientation::Horizontal, 10);
+        let cards_box = CascadeBox::new_horizontal(10, false);
         cards_box.set_halign(Align::Center);
         cards_box.set_valign(Align::Center);
         scroll.set_child(Some(&cards_box));
 
-        container.append(&top_row);
+        container.append(&top_slot);
         container.append(&scroll);
 
         let mut list = theme::builtin_themes();
@@ -83,6 +89,7 @@ impl ThemePickerPanel {
 
         let panel = Self {
             container,
+            top_slot,
             search_entry,
             count_label,
             cards_box,
@@ -222,9 +229,7 @@ impl ThemePickerPanel {
     }
 
     fn rebuild_cards(&self, query: &str) {
-        while let Some(c) = self.cards_box.first_child() {
-            self.cards_box.remove(&c);
-        }
+        self.cards_box.remove_all();
         self.card_buttons.borrow_mut().clear();
 
         let filtered = theme::search_themes(query, &self.all_themes.borrow());

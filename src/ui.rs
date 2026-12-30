@@ -2,6 +2,7 @@ use crate::config;
 use crate::island_morph::IslandMorph;
 use crate::island_pill::IslandPill;
 use crate::notif_banner::NotifBanner;
+use crate::page_stack::PageStack;
 use crate::state::Room;
 use crate::toast::ToastBanner;
 use gtk4::gio;
@@ -37,9 +38,9 @@ pub struct AppWidgets {
     pub rec_pill_stop_btn: Button,
     pub island_pill: IslandPill,
     pub notif_banner: NotifBanner,
-    pub room_stack: Stack,
+    pub room_stack: PageStack,
     pub content_stack: Stack,
-    pub view_stack: Stack,
+    pub view_stack: PageStack,
     pub toast: ToastBanner,
     pub css_provider: CssProvider,
     // Held on AppWidgets solely to keep the FileMonitor alive for hot-reload.
@@ -301,13 +302,7 @@ pub fn build(app: &Application) -> AppWidgets {
     room_tabs.set_halign(Align::Center);
     room_tabs.set_valign(Align::Start);
 
-    let room_stack = Stack::new();
-    room_stack.set_transition_type(StackTransitionType::Crossfade);
-    room_stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
-    room_stack.set_hhomogeneous(false);
-    room_stack.set_vhomogeneous(false);
-    room_stack.set_hexpand(true);
-    room_stack.set_vexpand(true);
+    let room_stack = PageStack::new();
 
     let music_tab_btn = Button::with_label("Music");
     music_tab_btn.add_css_class("room-tab-btn");
@@ -335,13 +330,7 @@ pub fn build(app: &Application) -> AppWidgets {
     drop_tab_btn.set_visible(false);
     room_tabs.append(&drop_tab_btn);
 
-    let view_stack = Stack::new();
-    view_stack.set_transition_type(StackTransitionType::Crossfade);
-    view_stack.set_transition_duration(crate::state::STACK_CROSSFADE_MS);
-    view_stack.set_hhomogeneous(false);
-    view_stack.set_vhomogeneous(false);
-    view_stack.set_hexpand(true);
-    view_stack.set_vexpand(true);
+    let view_stack = PageStack::new();
 
     let player_box = Box::new(Orientation::Vertical, 0);
     player_box.set_size_request(-1, -1);
@@ -557,7 +546,7 @@ pub fn build(app: &Application) -> AppWidgets {
     let player_overlay = Overlay::new();
     player_overlay.set_child(Some(&player_box));
 
-    view_stack.add_named(&player_overlay, Some("player_page"));
+    view_stack.add_named(&player_overlay, "player_page", 0);
 
     // Assembly
     let media_box = Box::new(Orientation::Horizontal, 0);
@@ -567,8 +556,8 @@ pub fn build(app: &Application) -> AppWidgets {
     media_box.set_valign(Align::Fill);
     media_box.append(&view_stack);
 
-    room_stack.add_named(&media_box, Some(Room::Music.as_name()));
-    room_stack.set_visible_child_name(Room::Music.as_name());
+    room_stack.add_named(&media_box, Room::Music.as_name(), 0);
+    room_stack.snap_to(Room::Music.as_name());
 
     let main_content = Box::new(Orientation::Vertical, 0);
     main_content.set_hexpand(true);

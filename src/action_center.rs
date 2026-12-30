@@ -155,7 +155,10 @@ pub struct ActionCenterPanel {
     // Bluetooth drill-down
     bt_switch: Switch,
     bt_switch_guard: Rc<Cell<bool>>,
-    bt_list_box: GtkBox,
+    bt_list_box: CascadeBox,
+    bt_has_rows: Rc<Cell<bool>>,
+    bt_pending_cascade: Rc<Cell<bool>>,
+    bt_suppress_cold_cascade: Rc<Cell<bool>>,
 
     // Display & Night light drill-down
     display_outputs_box: GtkBox,
@@ -173,7 +176,7 @@ pub struct ActionCenterPanel {
     // Live Notifications box + dedicated Notifications subpage
     notif_list_box: GtkBox,
     notif_clear_btn: Button,
-    notif_page_list_box: GtkBox,
+    notif_page_list_box: CascadeBox,
     notif_page_clear_btn: Button,
     on_notif_dismiss: Rc<RefCell<Option<Rc<dyn Fn(u32)>>>>,
     on_notif_clear: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
@@ -210,6 +213,9 @@ impl ActionCenterPanel {
         let wifi_has_rows = Rc::new(Cell::new(false));
         let wifi_pending_cascade = Rc::new(Cell::new(false));
         let wifi_suppress_cold_cascade = Rc::new(Cell::new(false));
+        let bt_has_rows = Rc::new(Cell::new(false));
+        let bt_pending_cascade = Rc::new(Cell::new(false));
+        let bt_suppress_cold_cascade = Rc::new(Cell::new(false));
         let wifi_pw_target = Rc::new(RefCell::new(String::new()));
 
         let container = GtkBox::new(Orientation::Vertical, 0);
@@ -488,6 +494,8 @@ impl ActionCenterPanel {
         // ====================================================================
         let bt_page = GtkBox::new(Orientation::Vertical, 12);
         bt_page.add_css_class("iv2-panel");
+        bt_page.set_valign(Align::Start);
+        bt_page.set_size_request(-1, 540);
         let st_bb = stack.clone();
         let (b_hdr, b_sw) = panel_header(
             "Bluetooth",
@@ -495,14 +503,15 @@ impl ActionCenterPanel {
             true,
         );
         let bt_switch = b_sw.expect("toggle requested");
-        let bt_list_box = GtkBox::new(Orientation::Vertical, 8);
+        let b_hdr_slot = SlideItem::new(&b_hdr);
+        let bt_list_box = CascadeBox::new(8);
         let bt_scroll = ScrolledWindow::new();
         bt_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
         bt_scroll.set_max_content_height(468);
         bt_scroll.set_vexpand(true);
         bt_scroll.set_propagate_natural_height(true);
         bt_scroll.set_child(Some(&bt_list_box));
-        bt_page.append(&b_hdr);
+        bt_page.append(&b_hdr_slot);
         bt_page.append(&bt_scroll);
         let bluetui_btn = action_btn("󰞷  Open bluetui", ActionStyle::Control);
         bluetui_btn.set_halign(Align::End);
@@ -517,8 +526,20 @@ impl ActionCenterPanel {
                 }
             });
         }
-        bt_page.append(&bluetui_btn);
+        let bluetui_slot = SlideItem::new(&bluetui_btn);
+        bluetui_slot.set_halign(Align::End);
+        bt_page.append(&bluetui_slot);
         stack.add_named(&bt_page, "bt", 1);
+        {
+            let hr = bt_has_rows.clone();
+            stack.register_cascade(
+                "bt",
+                b_hdr_slot,
+                bt_list_box.clone(),
+                Some(bluetui_slot),
+                move || hr.get(),
+            );
+        }
 
         // ====================================================================
         // DISPLAY & NIGHT LIGHT DRILL-DOWN (11-display.png)
@@ -649,6 +670,8 @@ impl ActionCenterPanel {
         // ====================================================================
         let notif_page = GtkBox::new(Orientation::Vertical, 12);
         notif_page.add_css_class("iv2-panel");
+        notif_page.set_valign(Align::Start);
+        notif_page.set_size_request(-1, 540);
         let st_nb = stack.clone();
         let (n_hdr, _) = panel_header(
             "Notifications",
@@ -661,7 +684,8 @@ impl ActionCenterPanel {
         notif_page_clear_btn.set_valign(Align::Center);
         notif_page_clear_btn.set_visible(false);
         n_hdr.append(&notif_page_clear_btn);
-        let notif_page_list_box = GtkBox::new(Orientation::Vertical, 8);
+        let n_hdr_slot = SlideItem::new(&n_hdr);
+        let notif_page_list_box = CascadeBox::new(8);
         notif_page_list_box.append(&empty_state(
             "󰂚",
             "No notifications",
@@ -673,9 +697,16 @@ impl ActionCenterPanel {
         notif_scroll.set_vexpand(true);
         notif_scroll.set_propagate_natural_height(true);
         notif_scroll.set_child(Some(&notif_page_list_box));
-        notif_page.append(&n_hdr);
+        notif_page.append(&n_hdr_slot);
         notif_page.append(&notif_scroll);
         stack.add_named(&notif_page, "notifications", 1);
+        stack.register_cascade(
+            "notifications",
+            n_hdr_slot,
+            notif_page_list_box.clone(),
+            None,
+            || true,
+        );
 
         stack.snap_to("main");
 
@@ -706,6 +737,9 @@ impl ActionCenterPanel {
             bt_switch,
             bt_switch_guard,
             bt_list_box,
+            bt_has_rows,
+            bt_pending_cascade,
+            bt_suppress_cold_cascade,
             display_outputs_box,
             night_switch,
             night_temp_lbl,
@@ -920,8 +954,14 @@ impl ActionCenterPanel {
                 if instant && page == "wifi" {
                     p.wifi_suppress_cold_cascade.set(true);
                 }
+                if instant && page == "bt" {
+                    p.bt_suppress_cold_cascade.set(true);
+                }
                 if page != "wifi" {
                     p.wifi_pending_cascade.set(false);
+                }
+                if page != "bt" {
+                    p.bt_pending_cascade.set(false);
                 }
                 match page {
                     "sound" => p.refresh_sound(),
@@ -1090,7 +1130,7 @@ impl ActionCenterPanel {
 
     pub fn update_notifications(&self, items: &[NotificationItem]) {
         clear_box(&self.notif_list_box);
-        clear_box(&self.notif_page_list_box);
+        self.notif_page_list_box.remove_all();
 
         let mut active: Vec<&NotificationItem> = items.iter().filter(|n| !n.dismissed).collect();
         active.sort_by(|a, b| {
@@ -1249,6 +1289,10 @@ impl ActionCenterPanel {
                 self.wifi_suppress_cold_cascade.set(true);
                 self.wifi_pending_cascade.set(false);
             }
+            if page == "bt" {
+                self.bt_suppress_cold_cascade.set(true);
+                self.bt_pending_cascade.set(false);
+            }
             self.stack.snap_to(page);
         } else {
             self.stack.set_visible_child_name(page);
@@ -1277,6 +1321,7 @@ impl ActionCenterPanel {
 
     pub fn reset_power_confirms(&self) {
         self.wifi_pending_cascade.set(false);
+        self.bt_pending_cascade.set(false);
         self.stack.snap_to("main");
     }
 
@@ -1558,7 +1603,11 @@ impl ActionCenterPanel {
     fn refresh_bt(&self) {
         let p = self.clone();
         if !self.bt_switch.is_active() {
-            clear_box(&self.bt_list_box);
+            self.bt_pending_cascade.set(false);
+            self.bt_has_rows.set(false);
+            self.bt_suppress_cold_cascade.set(false);
+            self.bt_list_box.cancel_cascade();
+            self.bt_list_box.remove_all();
             self.bt_list_box.append(&empty_state(
                 "󰂲",
                 "Bluetooth is off",
@@ -1566,10 +1615,27 @@ impl ActionCenterPanel {
             ));
             return;
         }
+        if !self.bt_has_rows.get() {
+            self.bt_list_box.cancel_cascade();
+            self.bt_list_box.remove_all();
+            self.bt_list_box.append(&empty_state(
+                "󰂯",
+                "Scanning…",
+                "Looking for nearby devices",
+            ));
+            if !self.bt_suppress_cold_cascade.replace(false) {
+                self.bt_pending_cascade.set(true);
+                self.bt_list_box
+                    .trigger_cascade(crate::page_stack::NEW_DELAY_MS);
+            }
+        }
         spawn_task(controls::bt_list_devices, move |res| match res {
             Ok(devs) => p.populate_bt(&devs),
             Err(err) => {
-                clear_box(&p.bt_list_box);
+                p.bt_pending_cascade.set(false);
+                p.bt_has_rows.set(false);
+                p.bt_list_box.cancel_cascade();
+                p.bt_list_box.remove_all();
                 p.bt_list_box
                     .append(&empty_state("󰂲", "Couldn't load Bluetooth", &err));
             }
@@ -1577,8 +1643,13 @@ impl ActionCenterPanel {
     }
 
     fn populate_bt(&self, devs: &[BtDevice]) {
-        clear_box(&self.bt_list_box);
+        let want_cascade = self.bt_pending_cascade.replace(false)
+            && !devs.is_empty()
+            && self.stack.visible_child_name().as_deref() == Some("bt");
+        self.bt_list_box.remove_all();
         if devs.is_empty() {
+            self.bt_has_rows.set(false);
+            self.bt_list_box.cancel_cascade();
             self.bt_list_box.append(&empty_state(
                 "󰂯",
                 "No devices found",
@@ -1586,6 +1657,7 @@ impl ActionCenterPanel {
             ));
             return;
         }
+        self.bt_has_rows.set(true);
         for dev in devs {
             let row = GtkBox::new(Orientation::Horizontal, 12);
             row.add_css_class("iv2-row");
@@ -1656,6 +1728,9 @@ impl ActionCenterPanel {
             row.append(&col);
             row.append(&btn);
             self.bt_list_box.append(&row);
+        }
+        if want_cascade {
+            self.bt_list_box.trigger_cascade(0.0);
         }
     }
 
