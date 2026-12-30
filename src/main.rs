@@ -1388,6 +1388,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     };
     action_center.set_on_subpage_change({
         let wc_ac = win_ctrl.clone();
+        let ac_sz = action_center.clone();
         move |mode_cls| {
             if wc_ac.active_room() != Room::ActionCenter {
                 return;
@@ -1396,6 +1397,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 "coffee-active-card-mode" => (430, 274),
                 "coffee-card-mode" => (430, 222),
                 "wifi-pw-card-mode" => (430, 230),
+                "main-card-mode" => (430, ac_sz.main_height()),
                 _ => (430, 540),
             };
             wc_ac.morph_card_size(w, h);
@@ -1997,6 +1999,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         ac_win.refresh();
                         let items: Vec<_> = ns_win.borrow().history().to_vec();
                         ac_win.update_notifications(&items);
+                        wc.morph_card_size(430, ac_win.main_height());
                     }
                 } else if matches!(active_room, Room::ClipboardText | Room::ClipboardImage) {
                     dt_win.set_open(false);

@@ -126,6 +126,7 @@ pub const ACTION_CENTER_MODE_CLASSES: &[&str] = &[
 pub struct ActionCenterPanel {
     pub container: GtkBox,
     stack: Stack,
+    main_page: GtkBox,
     wifi_tile: Tile,
     bt_tile: Tile,
     coffee_tile: Tile,
@@ -662,6 +663,7 @@ impl ActionCenterPanel {
         let panel = Self {
             container,
             stack: stack.clone(),
+            main_page,
             wifi_tile,
             bt_tile,
             coffee_tile,
@@ -916,8 +918,14 @@ impl ActionCenterPanel {
             Some("coffee") if self.coffee_active.get() => "coffee-active-card-mode",
             Some("coffee") => "coffee-card-mode",
             Some("wifi_pw") => "wifi-pw-card-mode",
+            Some("main") => "main-card-mode",
             _ => "compact-card-mode",
         }
+    }
+
+    pub fn main_height(&self) -> i32 {
+        let (min_h, nat_h, _, _) = self.main_page.measure(Orientation::Vertical, 430);
+        min_h.max(nat_h).clamp(420, 620)
     }
 
     fn emit_subpage_mode(&self) {
@@ -1076,6 +1084,9 @@ impl ActionCenterPanel {
                 "No notifications",
                 "You're all caught up",
             ));
+            if self.stack.visible_child_name().as_deref() == Some("main") {
+                self.emit_subpage_mode();
+            }
             return;
         }
         self.notif_clear_btn.set_visible(true);
@@ -1098,6 +1109,9 @@ impl ActionCenterPanel {
             }
             self.notif_page_list_box
                 .append(&self.build_notif_card(item, true));
+        }
+        if self.stack.visible_child_name().as_deref() == Some("main") {
+            self.emit_subpage_mode();
         }
     }
 
