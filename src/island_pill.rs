@@ -927,23 +927,27 @@ impl IslandPill {
                 EventControllerScrollFlags::HORIZONTAL | EventControllerScrollFlags::VERTICAL,
             );
             let in_gesture = Rc::new(Cell::new(false));
+            let has_real_begin = Rc::new(Cell::new(false));
             let settle_gen = Rc::new(Cell::new(0_u64));
             let last_wheel = Rc::new(Cell::new(None::<Instant>));
 
             let p_begin = pill.clone();
             let ig_begin = in_gesture.clone();
+            let hrb_begin = has_real_begin.clone();
             let sg_begin = settle_gen.clone();
             scroll.connect_scroll_begin(move |_| {
                 if p_begin.activity_strip.logical_count() <= 1 {
                     return;
                 }
                 ig_begin.set(true);
+                hrb_begin.set(true);
                 sg_begin.set(sg_begin.get().wrapping_add(1));
                 p_begin.activity_strip.begin_drag();
             });
 
             let p_sc = pill.clone();
             let ig_sc = in_gesture.clone();
+            let hrb_sc = has_real_begin.clone();
             let sg_sc = settle_gen.clone();
             let lw_sc = last_wheel.clone();
             scroll.connect_scroll(move |ctrl, dx, dy| {
@@ -973,26 +977,31 @@ impl IslandPill {
                 }
                 p_sc.activity_strip.update_drag(primary);
 
-                // Fallback settle timer if compositor omits `scroll_end`.
-                let tok = sg_sc.get().wrapping_add(1);
-                sg_sc.set(tok);
-                let p_fb = p_sc.clone();
-                let ig_fb = ig_sc.clone();
-                let sg_fb = sg_sc.clone();
-                glib::timeout_add_local_once(Duration::from_millis(140), move || {
-                    if sg_fb.get() == tok && ig_fb.replace(false) {
-                        if let Some(act) = p_fb.activity_strip.end_drag() {
-                            p_fb.activities.borrow_mut().select(act);
+                // Only use the fallback settle timer when the compositor didn't emit `scroll_begin`,
+                // so pausing fingers briefly mid-swipe never cuts the gesture off early.
+                if !hrb_sc.get() {
+                    let tok = sg_sc.get().wrapping_add(1);
+                    sg_sc.set(tok);
+                    let p_fb = p_sc.clone();
+                    let ig_fb = ig_sc.clone();
+                    let sg_fb = sg_sc.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(140), move || {
+                        if sg_fb.get() == tok && ig_fb.replace(false) {
+                            if let Some(act) = p_fb.activity_strip.end_drag() {
+                                p_fb.activities.borrow_mut().select(act);
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 glib::Propagation::Stop
             });
 
             let p_end = pill.clone();
             let ig_end = in_gesture.clone();
+            let hrb_end = has_real_begin.clone();
             let sg_end = settle_gen.clone();
             scroll.connect_scroll_end(move |_| {
+                hrb_end.set(false);
                 sg_end.set(sg_end.get().wrapping_add(1));
                 if ig_end.replace(false) {
                     if let Some(act) = p_end.activity_strip.end_drag() {

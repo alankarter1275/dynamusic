@@ -671,6 +671,8 @@ impl ActivityStrip {
         }
         if resize_needed {
             self.queue_resize();
+        } else {
+            self.queue_allocate();
         }
         self.queue_draw();
     }
@@ -844,6 +846,8 @@ impl ActivityStrip {
 
             if need_resize {
                 this.queue_resize();
+            } else {
+                this.queue_allocate();
             }
             this.queue_draw();
 
