@@ -1290,6 +1290,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     let win_ctrl = Rc::new(WindowController::new(
         state.clone(),
         widgets.window.clone(),
+        widgets.strut_window.clone(),
         widgets.bg_catcher.clone(),
         widgets.morph_box.clone(),
         widgets.main_container.clone(),
@@ -3043,7 +3044,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
 
     // Sway input region fix.
     let initial_window = widgets.window;
+    let initial_strut = widgets.strut_window;
     glib::timeout_add_local_once(Duration::from_millis(300), move || {
+        initial_strut.present();
         initial_window.present();
     });
 }

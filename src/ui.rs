@@ -23,6 +23,7 @@ const CSS_RELOAD_DEBOUNCE: Duration = Duration::from_millis(40);
 #[derive(Clone)]
 pub struct AppWidgets {
     pub window: ApplicationWindow,
+    pub strut_window: ApplicationWindow,
     pub bg_catcher: Box,
     pub morph_box: IslandMorph,
     pub main_container: Box,
@@ -206,6 +207,52 @@ pub fn build(app: &Application) -> AppWidgets {
 
     // Keep layer-shell top margin at 0 so CSS `margin-top` on #morph_box controls spacing.
     window.set_margin(Edge::Top, 0);
+
+    // Invisible click-through strut window that reserves the top half of the
+    // idle pill (`22px` + Sway's normal `8px` gap = `y=30`) on all workspaces
+    // (including newly created ones) and automatically frees it on hide/exit.
+    let strut_window = ApplicationWindow::builder()
+        .application(app)
+        .title("Dynamic Island Strut")
+        .build();
+    strut_window.init_layer_shell();
+    strut_window.set_namespace(Some("control_center_strut"));
+    strut_window.set_layer(Layer::Bottom);
+    strut_window.set_keyboard_mode(gtk4_layer_shell::KeyboardMode::None);
+    strut_window.set_anchor(Edge::Top, true);
+    strut_window.set_anchor(Edge::Left, true);
+    strut_window.set_anchor(Edge::Right, true);
+    strut_window.set_exclusive_zone(22);
+    strut_window.set_default_size(1, 22);
+    strut_window.set_size_request(-1, 22);
+    strut_window.set_resizable(false);
+    strut_window.set_can_target(false);
+    strut_window.set_can_focus(false);
+    strut_window.connect_realize(|w| {
+        if let Some(surface) = w.surface() {
+            let empty = gtk4::cairo::Region::create();
+            surface.set_input_region(Some(&empty));
+        }
+    });
+    strut_window.connect_map(|w| {
+        if let Some(surface) = w.surface() {
+            let empty = gtk4::cairo::Region::create();
+            surface.set_input_region(Some(&empty));
+        }
+    });
+    // A 1×1 near-transparent pixel forces GSK Cairo to attach a real Wayland
+    // buffer; without a committed buffer, Sway ignores `exclusive_zone`.
+    let strut_area = DrawingArea::new();
+    strut_area.set_content_width(1);
+    strut_area.set_content_height(22);
+    strut_area.set_hexpand(true);
+    strut_area.set_can_target(false);
+    strut_area.set_draw_func(|_, cr, _w, _h| {
+        cr.set_source_rgba(0.0, 0.0, 0.0, 1.0 / 255.0);
+        cr.rectangle(0.0, 0.0, 1.0, 1.0);
+        let _ = cr.fill();
+    });
+    strut_window.set_child(Some(&strut_area));
 
     let bg_catcher = Box::new(Orientation::Vertical, 0);
     bg_catcher.set_widget_name("bg_catcher");
@@ -629,6 +676,7 @@ pub fn build(app: &Application) -> AppWidgets {
 
     AppWidgets {
         window,
+        strut_window,
         bg_catcher,
         morph_box,
         main_container,

@@ -243,6 +243,7 @@ impl Default for AppState {
 pub struct WindowController {
     state: Rc<AppState>,
     window: ApplicationWindow,
+    strut_window: ApplicationWindow,
     bg_catcher: gtk4::Box,
     morph_box: IslandMorph,
     main_container: gtk4::Box,
@@ -261,6 +262,7 @@ impl WindowController {
     pub fn new(
         state: Rc<AppState>,
         window: ApplicationWindow,
+        strut_window: ApplicationWindow,
         bg_catcher: gtk4::Box,
         morph_box: IslandMorph,
         main_container: gtk4::Box,
@@ -276,6 +278,7 @@ impl WindowController {
         let controller = Self {
             state,
             window,
+            strut_window,
             bg_catcher,
             morph_box,
             main_container,
@@ -588,7 +591,10 @@ impl WindowController {
             self.clear_mini_classes();
             self.morph_box.snap_to(false);
             self.window.set_visible(false);
+            self.strut_window.set_visible(false);
         } else {
+            self.strut_window.set_visible(true);
+            self.strut_window.present();
             self.bg_catcher.set_visible(true);
             self.window.set_visible(true);
             self.window.present();
