@@ -31,7 +31,6 @@ const SETTLED_EPS: f64 = 0.01;
 const DEFAULT_DT: f64 = 1.0 / 60.0;
 const MIN_DT: f64 = 0.001;
 const MAX_DT: f64 = 0.1;
-const VOLUME_RING_RADIUS: f64 = 34.0;
 const VOLUME_RING_TIMEOUT_SECS: f64 = 1.5;
 const DOUBLE_CLICK_THUMB_RADIUS: f64 = 20.0;
 const ICON_PLAY: &str = "";
@@ -272,51 +271,150 @@ impl PlayerHandles {
     }
 }
 
+fn trace_rounded_rect_border(
+    cr: &gtk4::cairo::Context,
+    w: f64,
+    h: f64,
+    inset: f64,
+    r: f64,
+    fraction: f64,
+) {
+    let f = fraction.clamp(0.0, 1.0);
+    if f <= 0.0 {
+        return;
+    }
+    let left = inset;
+    let right = w - inset;
+    let top = inset;
+    let bottom = h - inset;
+    let mid_x = w * 0.5;
+    let sw = (right - left - 2.0 * r).max(0.0);
+    let sh = (bottom - top - 2.0 * r).max(0.0);
+    let arc_len = std::f64::consts::FRAC_PI_2 * r;
+    let total = 2.0 * sw + 2.0 * sh + 4.0 * arc_len;
+    let mut rem = total * f;
+
+    cr.new_path();
+    cr.move_to(mid_x, top);
+
+    let seg = sw * 0.5;
+    if rem <= seg {
+        cr.line_to(mid_x + rem, top);
+        return;
+    }
+    cr.line_to(right - r, top);
+    rem -= seg;
+
+    if rem <= arc_len {
+        let a = -std::f64::consts::FRAC_PI_2 + (rem / r);
+        cr.arc(right - r, top + r, r, -std::f64::consts::FRAC_PI_2, a);
+        return;
+    }
+    cr.arc(right - r, top + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+    rem -= arc_len;
+
+    if rem <= sh {
+        cr.line_to(right, top + r + rem);
+        return;
+    }
+    cr.line_to(right, bottom - r);
+    rem -= sh;
+
+    if rem <= arc_len {
+        let a = rem / r;
+        cr.arc(right - r, bottom - r, r, 0.0, a);
+        return;
+    }
+    cr.arc(right - r, bottom - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+    rem -= arc_len;
+
+    if rem <= sw {
+        cr.line_to(right - r - rem, bottom);
+        return;
+    }
+    cr.line_to(left + r, bottom);
+    rem -= sw;
+
+    if rem <= arc_len {
+        let a = std::f64::consts::FRAC_PI_2 + (rem / r);
+        cr.arc(left + r, bottom - r, r, std::f64::consts::FRAC_PI_2, a);
+        return;
+    }
+    cr.arc(
+        left + r,
+        bottom - r,
+        r,
+        std::f64::consts::FRAC_PI_2,
+        std::f64::consts::PI,
+    );
+    rem -= arc_len;
+
+    if rem <= sh {
+        cr.line_to(left, bottom - r - rem);
+        return;
+    }
+    cr.line_to(left, top + r);
+    rem -= sh;
+
+    if rem <= arc_len {
+        let a = std::f64::consts::PI + (rem / r);
+        cr.arc(left + r, top + r, r, std::f64::consts::PI, a);
+        return;
+    }
+    cr.arc(
+        left + r,
+        top + r,
+        r,
+        std::f64::consts::PI,
+        1.5 * std::f64::consts::PI,
+    );
+    rem -= arc_len;
+
+    if rem < seg {
+        cr.line_to(left + r + rem, top);
+    } else {
+        cr.close_path();
+    }
+}
+
 fn draw_volume_ring(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &AppState) {
     let alpha = state.volume_alpha.get();
     if alpha <= SETTLED_EPS {
         return;
     }
-    let center_x = width as f64 / 2.0;
-    let center_y = height as f64 / 2.0;
+    let w = width as f64;
+    let h = height as f64;
+    let center_x = w / 2.0;
+    let center_y = h / 2.0;
+    let inset = 2.5;
+    let r = (18.0_f64 - inset).max(1.0);
 
-    // Soft dark disc backing so the ring stays legible over bright album covers.
-    cr.set_source_rgba(0.05, 0.06, 0.08, alpha * 0.62);
-    cr.arc(
-        center_x,
-        center_y,
-        VOLUME_RING_RADIUS + 11.0,
-        0.0,
-        std::f64::consts::TAU,
-    );
+    // Subtle dark wash over the cover so the border track and % pop cleanly on bright art.
+    trace_rounded_rect_border(cr, w, h, 0.0, 18.0, 1.0);
+    cr.set_source_rgba(0.03, 0.04, 0.06, alpha * 0.28);
     let _ = cr.fill();
 
-    cr.set_source_rgba(1.0, 1.0, 1.0, alpha * 0.22);
+    // Full rounded-square track hugging the cover art edge.
     cr.set_line_width(4.5);
     cr.set_line_cap(gtk4::cairo::LineCap::Round);
-    cr.arc(
-        center_x,
-        center_y,
-        VOLUME_RING_RADIUS,
-        0.0,
-        std::f64::consts::TAU,
-    );
+    cr.set_line_join(gtk4::cairo::LineJoin::Round);
+    trace_rounded_rect_border(cr, w, h, inset, r, 1.0);
+    cr.set_source_rgba(1.0, 1.0, 1.0, alpha * 0.24);
     let _ = cr.stroke();
 
+    // Active accent border sweeping clockwise from top-center.
     let vol = state.visual_volume.get().clamp(0.0, 100.0);
     if vol > 0.0 {
         let pal = crate::theme::active_palette();
-        let start = -std::f64::consts::FRAC_PI_2;
+        trace_rounded_rect_border(cr, w, h, inset, r, vol / 100.0);
         cr.set_source_rgba(pal.accent.0, pal.accent.1, pal.accent.2, alpha);
-        cr.arc(
-            center_x,
-            center_y,
-            VOLUME_RING_RADIUS,
-            start,
-            start + (vol / 100.0) * std::f64::consts::TAU,
-        );
         let _ = cr.stroke();
     }
+
+    // Soft dark disc behind the centered percentage for legibility on bright covers.
+    cr.set_source_rgba(0.05, 0.06, 0.08, alpha * 0.65);
+    cr.arc(center_x, center_y, 26.0, 0.0, std::f64::consts::TAU);
+    let _ = cr.fill();
 
     let pct_text = format!("{}%", vol.round() as i32);
     cr.select_font_face(
@@ -324,11 +422,11 @@ fn draw_volume_ring(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &
         gtk4::cairo::FontSlant::Normal,
         gtk4::cairo::FontWeight::Bold,
     );
-    cr.set_font_size(14.0);
+    cr.set_font_size(16.0);
     if let Ok(ext) = cr.text_extents(&pct_text) {
         let tx = center_x - (ext.width() / 2.0 + ext.x_bearing());
         let ty = center_y - (ext.height() / 2.0 + ext.y_bearing());
-        cr.set_source_rgba(0.95, 0.96, 0.98, alpha);
+        cr.set_source_rgba(0.96, 0.97, 0.99, alpha);
         cr.move_to(tx, ty);
         let _ = cr.show_text(&pct_text);
     }
