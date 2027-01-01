@@ -40,7 +40,7 @@ impl Tile {
         on_toggle: impl Fn(bool) + 'static,
         on_open: Option<Rc<dyn Fn()>>,
     ) -> (GtkBox, Self) {
-        let root = GtkBox::new(Orientation::Horizontal, 10);
+        let root = GtkBox::new(Orientation::Horizontal, 8);
         root.add_css_class("iv2-tile");
         root.set_hexpand(true);
         root.set_valign(Align::Center);
@@ -65,7 +65,7 @@ impl Tile {
         subtitle.add_css_class("iv2-sub");
         subtitle.set_halign(Align::Start);
         subtitle.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        subtitle.set_max_width_chars(14);
+        subtitle.set_max_width_chars(11);
 
         text_col.append(&title_lbl);
         text_col.append(&subtitle);
@@ -130,8 +130,7 @@ pub struct ActionCenterPanel {
     wifi_tile: Tile,
     bt_tile: Tile,
     coffee_tile: Tile,
-    dnd_btn: Button,
-    dnd_on: Rc<Cell<bool>>,
+    dnd_tile: Tile,
     night_btn: Button,
     sound_slider: SplitSlider,
     sound_pct_lbl: Label,
@@ -277,16 +276,20 @@ impl ActionCenterPanel {
         let coffee_cb = on_toggle_coffee.clone();
         let (coffee_w, coffee_tile) = Tile::new(
             "󰅶",
-            "Coffee mode",
+            "Coffee",
             "Off",
             move |enable| coffee_cb(enable),
             Some(Rc::new(move || st_cf.set_visible_child_name("coffee"))),
         );
 
-        // Compact circular icon-only buttons: DND, Night Light, Power menu
-        let quick_row = GtkBox::new(Orientation::Horizontal, 12);
-        quick_row.set_halign(Align::Center);
-        quick_row.set_valign(Align::Center);
+        let dnd_cb = on_toggle_dnd;
+        let (dnd_w, dnd_tile) = Tile::new("󰂛", "DND", "Off", move |enable| dnd_cb(enable), None);
+
+        // Compact circular icon-only buttons stacked vertically on the right edge:
+        // Night Light (top), Power menu (bottom)
+        let quick_col = GtkBox::new(Orientation::Vertical, 8);
+        quick_col.set_halign(Align::End);
+        quick_col.set_valign(Align::Center);
 
         let make_quick_btn = |glyph: &str, tooltip: &str| {
             let btn = Button::new();
@@ -303,14 +306,6 @@ impl ActionCenterPanel {
             btn
         };
 
-        let dnd_on = Rc::new(Cell::new(false));
-        let dnd_btn = make_quick_btn("󰂛", "Do not disturb");
-        {
-            let dnd_cb = on_toggle_dnd;
-            let on_r = dnd_on.clone();
-            dnd_btn.connect_clicked(move |_| dnd_cb(!on_r.get()));
-        }
-
         let night_btn = make_quick_btn("󰖔", "Night light");
         let power_btn = make_quick_btn("󰐥", "Power menu");
         power_btn.add_css_class("power");
@@ -324,15 +319,20 @@ impl ActionCenterPanel {
             });
         }
 
-        quick_row.append(&dnd_btn);
-        quick_row.append(&night_btn);
-        quick_row.append(&power_btn);
+        quick_col.append(&night_btn);
+        quick_col.append(&power_btn);
 
+        tiles_grid.set_hexpand(true);
         tiles_grid.attach(&wifi_w, 0, 0, 1, 1);
         tiles_grid.attach(&bt_w, 1, 0, 1, 1);
         tiles_grid.attach(&coffee_w, 0, 1, 1, 1);
-        tiles_grid.attach(&quick_row, 1, 1, 1, 1);
-        main_page.append(&tiles_grid);
+        tiles_grid.attach(&dnd_w, 1, 1, 1, 1);
+
+        let top_row = GtkBox::new(Orientation::Horizontal, 8);
+        top_row.set_hexpand(true);
+        top_row.append(&tiles_grid);
+        top_row.append(&quick_col);
+        main_page.append(&top_row);
 
         // Sound box with SplitSlider
         let sound_box = GtkBox::new(Orientation::Vertical, 10);
@@ -784,8 +784,7 @@ impl ActionCenterPanel {
             wifi_tile,
             bt_tile,
             coffee_tile,
-            dnd_btn,
-            dnd_on,
+            dnd_tile,
             night_btn,
             sound_slider,
             sound_pct_lbl,
@@ -1361,12 +1360,8 @@ impl ActionCenterPanel {
     }
 
     pub fn set_dnd_ui(&self, enabled: bool) {
-        self.dnd_on.set(enabled);
-        if enabled {
-            self.dnd_btn.add_css_class("active");
-        } else {
-            self.dnd_btn.remove_css_class("active");
-        }
+        self.dnd_tile
+            .set_state(enabled, if enabled { "On" } else { "Off" }, None);
     }
 
     pub fn set_notification_callbacks(
