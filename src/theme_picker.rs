@@ -241,14 +241,28 @@ impl ThemePickerPanel {
                 (self.on_toast)("No current wallpaper found", true);
                 return;
             }
-            match theme::extract_theme_from_wallpaper(&wp_path) {
+            let scheme = match self.active_filter.get() {
+                SchemeFilter::Light => ThemeScheme::Light,
+                SchemeFilter::All | SchemeFilter::Dark => ThemeScheme::Dark,
+            };
+            save_wallpaper_scheme(scheme);
+            match crate::system_theme::extract_theme_with_matugen(&wp_path, scheme) {
                 Ok(t) => {
                     save_theme_id(WALLPAPER_ID);
                     *self.active_id.borrow_mut() = WALLPAPER_ID.to_string();
                     (self.on_apply)(t);
                     (self.on_close)();
                 }
-                Err(err) => (self.on_toast)(&err, true),
+                Err(_) => match theme::extract_theme_from_wallpaper(&wp_path) {
+                    Ok(t) => {
+                        save_theme_id(WALLPAPER_ID);
+                        *self.active_id.borrow_mut() = WALLPAPER_ID.to_string();
+                        (self.on_toast)("Matugen not installed — using built-in extractor", false);
+                        (self.on_apply)(t);
+                        (self.on_close)();
+                    }
+                    Err(err) => (self.on_toast)(&err, true),
+                },
             }
         } else {
             save_theme_id(&chosen.id);
@@ -346,6 +360,8 @@ impl ThemePickerPanel {
             btn.set_size_request(138, 96);
 
             let overlay = Overlay::new();
+            overlay.set_halign(Align::Fill);
+            overlay.set_valign(Align::Fill);
             overlay.set_hexpand(true);
             overlay.set_vexpand(true);
             let col = GtkBox::new(Orientation::Vertical, 10);
@@ -472,12 +488,51 @@ pub fn load_saved_theme() -> Option<Theme> {
     if id == WALLPAPER_ID {
         let wp = wallpaper_path();
         if wp.exists() {
-            return theme::extract_theme_from_wallpaper(&wp).ok();
+            let scheme = read_wallpaper_scheme();
+            return crate::system_theme::extract_theme_with_matugen(&wp, scheme)
+                .or_else(|_| theme::extract_theme_from_wallpaper(&wp))
+                .ok();
         }
         return None;
     }
     let builtins = theme::builtin_themes();
     theme::find_theme(&builtins, &id)
+}
+
+pub fn wallpaper_theme_scheme_path() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h).join(".config/dynamusic/theme-scheme"))
+}
+
+pub fn save_wallpaper_scheme(scheme: ThemeScheme) {
+    if let Some(p) = wallpaper_theme_scheme_path() {
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let val = match scheme {
+            ThemeScheme::Dark => "dark\n",
+            ThemeScheme::Light => "light\n",
+        };
+        let _ = fs::write(p, val);
+    }
+}
+
+pub fn read_wallpaper_scheme() -> ThemeScheme {
+    wallpaper_theme_scheme_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|s| {
+            if s.trim().eq_ignore_ascii_case("light") {
+                ThemeScheme::Light
+            } else {
+                ThemeScheme::Dark
+            }
+        })
+        .unwrap_or(ThemeScheme::Dark)
+}
+
+pub fn is_wallpaper_theme_active() -> bool {
+    read_saved_theme_id().as_deref() == Some(WALLPAPER_ID)
 }
 
 fn theme_state_path() -> Option<PathBuf> {

@@ -31,6 +31,7 @@ mod queue;
 mod search;
 mod state;
 mod system;
+mod system_theme;
 mod theme;
 mod theme_picker;
 mod toast;
@@ -1607,6 +1608,13 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             theme::set_active_palette(&th);
             tp_apply.load_from_data(&th.to_css_overrides());
             redraw_all_drawing_areas(&w_th.window);
+            let th_bg = th.clone();
+            let _ = std::thread::Builder::new()
+                .name("dynamusic-sys-theme".to_string())
+                .stack_size(256 * 1024)
+                .spawn(move || {
+                    let _ = system_theme::apply_system_theme(&th_bg);
+                });
             show_ctx_pill_toast(
                 &w_th,
                 &ra_th,
