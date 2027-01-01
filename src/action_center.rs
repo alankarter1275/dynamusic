@@ -130,7 +130,9 @@ pub struct ActionCenterPanel {
     wifi_tile: Tile,
     bt_tile: Tile,
     coffee_tile: Tile,
-    dnd_tile: Tile,
+    dnd_btn: Button,
+    dnd_on: Rc<Cell<bool>>,
+    night_btn: Button,
     sound_slider: SplitSlider,
     display_slider: SplitSlider,
 
@@ -238,41 +240,31 @@ impl ActionCenterPanel {
         tiles_grid.set_row_spacing(8);
 
         let st_wifi = stack.clone();
-        let toast_w = on_toast.clone();
+        let wifi_toggle_slot: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>> = Rc::new(RefCell::new(None));
+        let wts = wifi_toggle_slot.clone();
         let (wifi_w, wifi_tile) = Tile::new(
             "󰤨",
             "Wi-Fi",
             "Checking…",
             move |enable| {
-                let t = toast_w.clone();
-                spawn_task(
-                    move || system::toggle_wifi(enable),
-                    move |res| {
-                        if let Err(err) = res {
-                            t(&err, true);
-                        }
-                    },
-                );
+                if let Some(cb) = wts.borrow().as_ref() {
+                    cb(enable);
+                }
             },
             Some(Rc::new(move || st_wifi.set_visible_child_name("wifi"))),
         );
 
         let st_bt = stack.clone();
-        let toast_b = on_toast.clone();
+        let bt_toggle_slot: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>> = Rc::new(RefCell::new(None));
+        let bts = bt_toggle_slot.clone();
         let (bt_w, bt_tile) = Tile::new(
             "󰂯",
             "Bluetooth",
             "Checking…",
             move |enable| {
-                let t = toast_b.clone();
-                spawn_task(
-                    move || system::toggle_bt(enable),
-                    move |res| {
-                        if let Err(err) = res {
-                            t(&err, true);
-                        }
-                    },
-                );
+                if let Some(cb) = bts.borrow().as_ref() {
+                    cb(enable);
+                }
             },
             Some(Rc::new(move || st_bt.set_visible_child_name("bt"))),
         );
@@ -287,19 +279,37 @@ impl ActionCenterPanel {
             Some(Rc::new(move || st_cf.set_visible_child_name("coffee"))),
         );
 
-        let dnd_cb = on_toggle_dnd;
-        let (dnd_w, dnd_tile) = Tile::new(
-            "󰂛",
-            "Do not disturb",
-            "Off",
-            move |enable| dnd_cb(enable),
-            None,
-        );
+        // Compact icon-only toggle buttons for Do Not Disturb & Night Light
+        let quick_row = GtkBox::new(Orientation::Horizontal, 8);
+        quick_row.set_homogeneous(true);
+        quick_row.set_hexpand(true);
+        quick_row.set_valign(Align::Fill);
+
+        let dnd_on = Rc::new(Cell::new(false));
+        let dnd_btn = Button::new();
+        dnd_btn.add_css_class("iv2-quick-btn");
+        dnd_btn.set_can_focus(false);
+        dnd_btn.set_tooltip_text(Some("Do not disturb"));
+        dnd_btn.set_child(Some(&Label::new(Some("󰂛"))));
+        {
+            let dnd_cb = on_toggle_dnd;
+            let on_r = dnd_on.clone();
+            dnd_btn.connect_clicked(move |_| dnd_cb(!on_r.get()));
+        }
+
+        let night_btn = Button::new();
+        night_btn.add_css_class("iv2-quick-btn");
+        night_btn.set_can_focus(false);
+        night_btn.set_tooltip_text(Some("Night light"));
+        night_btn.set_child(Some(&Label::new(Some("󰖔"))));
+
+        quick_row.append(&dnd_btn);
+        quick_row.append(&night_btn);
 
         tiles_grid.attach(&wifi_w, 0, 0, 1, 1);
         tiles_grid.attach(&bt_w, 1, 0, 1, 1);
         tiles_grid.attach(&coffee_w, 0, 1, 1, 1);
-        tiles_grid.attach(&dnd_w, 1, 1, 1, 1);
+        tiles_grid.attach(&quick_row, 1, 1, 1, 1);
         main_page.append(&tiles_grid);
 
         // Sound box with SplitSlider
@@ -414,6 +424,8 @@ impl ActionCenterPanel {
             true,
         );
         let wifi_switch = w_sw.expect("toggle requested");
+        let w_refresh_btn = round_btn("󰑐", "Rescan Wi-Fi");
+        w_hdr.insert_child_after(&w_refresh_btn, wifi_switch.prev_sibling().as_ref());
         let w_hdr_slot = SlideItem::new(&w_hdr);
         let wifi_list_box = CascadeBox::new(8);
         let wifi_scroll = ScrolledWindow::new();
@@ -503,6 +515,8 @@ impl ActionCenterPanel {
             true,
         );
         let bt_switch = b_sw.expect("toggle requested");
+        let b_refresh_btn = round_btn("󰑐", "Rescan Bluetooth");
+        b_hdr.insert_child_after(&b_refresh_btn, bt_switch.prev_sibling().as_ref());
         let b_hdr_slot = SlideItem::new(&b_hdr);
         let bt_list_box = CascadeBox::new(8);
         let bt_scroll = ScrolledWindow::new();
@@ -717,7 +731,9 @@ impl ActionCenterPanel {
             wifi_tile,
             bt_tile,
             coffee_tile,
-            dnd_tile,
+            dnd_btn,
+            dnd_on,
+            night_btn,
             sound_slider,
             display_slider,
             sound_outputs_box,
@@ -792,10 +808,87 @@ impl ActionCenterPanel {
             });
         }
 
-        // Click Display slider icon -> toggle Night Light directly.
+        // Optimistic Wi-Fi & Bluetooth tile toggles with sync + error revert.
+        {
+            let p_w = panel.clone();
+            *wifi_toggle_slot.borrow_mut() = Some(Rc::new(move |enable| {
+                p_w.wifi_tile.set_state(
+                    enable,
+                    if enable { "Turning on…" } else { "Turning off…" },
+                    Some(if enable { "󰤨" } else { "󰤮" }),
+                );
+                p_w.wifi_switch_guard.set(true);
+                p_w.wifi_switch.set_state(enable);
+                p_w.wifi_switch.set_active(enable);
+                p_w.wifi_switch_guard.set(false);
+                let p_done = p_w.clone();
+                spawn_task(
+                    move || system::toggle_wifi(enable),
+                    move |res| match res {
+                        Ok(()) => {
+                            p_done.refresh();
+                            if enable {
+                                let p_ssid = p_done.clone();
+                                glib::timeout_add_local_once(
+                                    Duration::from_millis(2200),
+                                    move || p_ssid.refresh(),
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            p_done.wifi_tile.set_state(
+                                !enable,
+                                if !enable { "On" } else { "Off" },
+                                Some(if !enable { "󰤨" } else { "󰤮" }),
+                            );
+                            p_done.wifi_switch_guard.set(true);
+                            p_done.wifi_switch.set_state(!enable);
+                            p_done.wifi_switch.set_active(!enable);
+                            p_done.wifi_switch_guard.set(false);
+                            (p_done.on_toast)(&err, true);
+                        }
+                    },
+                );
+            }));
+        }
+        {
+            let p_b = panel.clone();
+            *bt_toggle_slot.borrow_mut() = Some(Rc::new(move |enable| {
+                p_b.bt_tile.set_state(
+                    enable,
+                    if enable { "Turning on…" } else { "Turning off…" },
+                    Some(if enable { "󰂯" } else { "󰂲" }),
+                );
+                p_b.bt_switch_guard.set(true);
+                p_b.bt_switch.set_state(enable);
+                p_b.bt_switch.set_active(enable);
+                p_b.bt_switch_guard.set(false);
+                let p_done = p_b.clone();
+                spawn_task(
+                    move || system::toggle_bt(enable),
+                    move |res| match res {
+                        Ok(()) => p_done.refresh(),
+                        Err(err) => {
+                            p_done.bt_tile.set_state(
+                                !enable,
+                                if !enable { "On" } else { "Off" },
+                                Some(if !enable { "󰂯" } else { "󰂲" }),
+                            );
+                            p_done.bt_switch_guard.set(true);
+                            p_done.bt_switch.set_state(!enable);
+                            p_done.bt_switch.set_active(!enable);
+                            p_done.bt_switch_guard.set(false);
+                            (p_done.on_toast)(&err, true);
+                        }
+                    },
+                );
+            }));
+        }
+
+        // Compact Night Light quick button on the main card.
         {
             let p_nl = panel.clone();
-            panel.display_slider.set_on_icon_click(move || {
+            panel.night_btn.connect_clicked(move |_| {
                 match p_nl.toggle_night_light() {
                     Ok(on) => (p_nl.on_toast)(
                         if on {
@@ -807,6 +900,58 @@ impl ActionCenterPanel {
                     ),
                     Err(err) => (p_nl.on_toast)(&err, true),
                 }
+            });
+        }
+
+        // Header rescan buttons for Wi-Fi and Bluetooth (update in place, no cascade replay).
+        {
+            let p_r = panel.clone();
+            let btn_r = w_refresh_btn.clone();
+            w_refresh_btn.connect_clicked(move |_| {
+                if !p_r.wifi_switch.is_active() {
+                    return;
+                }
+                btn_r.set_sensitive(false);
+                let p_done = p_r.clone();
+                let b_done = btn_r.clone();
+                spawn_task(
+                    || {
+                        let _ = controls::wifi_scan(controls::DEFAULT_WIFI_IFACE);
+                        controls::wifi_list_networks(controls::DEFAULT_WIFI_IFACE)
+                    },
+                    move |res| {
+                        b_done.set_sensitive(true);
+                        match res {
+                            Ok(nets) => p_done.populate_wifi(&nets),
+                            Err(err) => (p_done.on_toast)(&err, true),
+                        }
+                    },
+                );
+            });
+        }
+        {
+            let p_r = panel.clone();
+            let btn_r = b_refresh_btn.clone();
+            b_refresh_btn.connect_clicked(move |_| {
+                if !p_r.bt_switch.is_active() {
+                    return;
+                }
+                btn_r.set_sensitive(false);
+                let p_done = p_r.clone();
+                let b_done = btn_r.clone();
+                spawn_task(
+                    || {
+                        let _ = controls::bt_scan(4);
+                        controls::bt_list_devices()
+                    },
+                    move |res| {
+                        b_done.set_sensitive(true);
+                        match res {
+                            Ok(devs) => p_done.populate_bt(&devs),
+                            Err(err) => (p_done.on_toast)(&err, true),
+                        }
+                    },
+                );
             });
         }
 
@@ -846,6 +991,11 @@ impl ActionCenterPanel {
                 if p.wifi_switch_guard.get() {
                     return glib::Propagation::Proceed;
                 }
+                p.wifi_tile.set_state(
+                    active,
+                    if active { "Turning on…" } else { "Turning off…" },
+                    Some(if active { "󰤨" } else { "󰤮" }),
+                );
                 let t = p.on_toast.clone();
                 let p_r = p.clone();
                 spawn_task(
@@ -854,6 +1004,7 @@ impl ActionCenterPanel {
                         if let Err(err) = res {
                             t(&err, true);
                         }
+                        p_r.refresh();
                         p_r.refresh_wifi();
                     },
                 );
@@ -868,6 +1019,11 @@ impl ActionCenterPanel {
                 if p.bt_switch_guard.get() {
                     return glib::Propagation::Proceed;
                 }
+                p.bt_tile.set_state(
+                    active,
+                    if active { "Turning on…" } else { "Turning off…" },
+                    Some(if active { "󰂯" } else { "󰂲" }),
+                );
                 let t = p.on_toast.clone();
                 let p_r = p.clone();
                 spawn_task(
@@ -876,6 +1032,7 @@ impl ActionCenterPanel {
                         if let Err(err) = res {
                             t(&err, true);
                         }
+                        p_r.refresh();
                         p_r.refresh_bt();
                     },
                 );
@@ -888,16 +1045,16 @@ impl ActionCenterPanel {
             let nc = panel.night_ctrl.clone();
             let toast = panel.on_toast.clone();
             let ico = night_ico.clone();
-            let d_sl = panel.display_slider.clone();
+            let nb = panel.night_btn.clone();
             panel.night_switch.connect_state_set(move |_, active| {
                 match nc.borrow_mut().set_enabled(active) {
                     Ok(on) => {
                         if on {
                             ico.add_css_class("active");
-                            d_sl.set_icon("󰖔");
+                            nb.add_css_class("active");
                         } else {
                             ico.remove_css_class("active");
-                            d_sl.set_icon("󰃠");
+                            nb.remove_css_class("active");
                         }
                     }
                     Err(err) => toast(&err, true),
@@ -1113,8 +1270,12 @@ impl ActionCenterPanel {
     }
 
     pub fn set_dnd_ui(&self, enabled: bool) {
-        self.dnd_tile
-            .set_state(enabled, if enabled { "On" } else { "Off" }, None);
+        self.dnd_on.set(enabled);
+        if enabled {
+            self.dnd_btn.add_css_class("active");
+        } else {
+            self.dnd_btn.remove_css_class("active");
+        }
     }
 
     pub fn set_notification_callbacks(
@@ -1314,8 +1475,11 @@ impl ActionCenterPanel {
         let on = self.night_ctrl.borrow_mut().set_enabled(next)?;
         self.night_switch.set_state(on);
         self.night_switch.set_active(on);
-        self.display_slider
-            .set_icon(if on { "󰖔" } else { "󰃠" });
+        if on {
+            self.night_btn.add_css_class("active");
+        } else {
+            self.night_btn.remove_css_class("active");
+        }
         Ok(on)
     }
 
@@ -1519,7 +1683,13 @@ impl ActionCenterPanel {
         for net in nets {
             let row = GtkBox::new(Orientation::Horizontal, 12);
             row.add_css_class("iv2-row");
-            let ico = round_btn("󰤨", &net.ssid);
+            let glyph = match net.signal_bars {
+                0 | 1 => "󰤟",
+                2 => "󰤢",
+                3 => "󰤥",
+                _ => "󰤨",
+            };
+            let ico = round_btn(glyph, &net.ssid);
             if net.connected {
                 ico.add_css_class("active");
             }

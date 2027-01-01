@@ -135,6 +135,29 @@ button.iv2-tile-icon {
     border-radius: 20px;
 }
 
+button.iv2-quick-btn {
+    background-color: @surface;
+    color: @text;
+    border-radius: 30px;
+    border: none;
+    box-shadow: none;
+    min-height: 56px;
+    font-size: 19px;
+    padding: 0px;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+button.iv2-quick-btn:hover {
+    background-color: @surface_high;
+}
+button.iv2-quick-btn.active {
+    background-color: @accent;
+    color: @on_accent;
+}
+button.iv2-quick-btn.active:hover {
+    background-color: @accent;
+    opacity: 0.92;
+}
+
 button.iv2-tile-text {
     background: transparent;
     border: none;

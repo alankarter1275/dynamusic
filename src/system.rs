@@ -310,11 +310,8 @@ pub fn probe_snapshot() -> SystemSnapshot {
         .as_deref()
         .map(parse_bluetoothctl)
         .unwrap_or_default();
-    let dnd_paused = run_capture("dunstctl", &["is-paused"]).and_then(|out| match out.trim() {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    });
+    // DND is managed natively by Sway Island's built-in notification server (no dunst).
+    let dnd_paused = None;
     let (recording, recording_secs) = check_recording_detail();
 
     SystemSnapshot {

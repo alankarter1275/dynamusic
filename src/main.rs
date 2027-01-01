@@ -500,43 +500,25 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
 }
 
 fn set_dnd_state(ctx: &RuntimeCtx, enable: bool) {
+    // DND is owned natively by Sway Island's built-in notification store (dunst is masked).
     ctx.dnd_enabled.set(enable);
     ctx.notif_store.borrow_mut().set_dnd(enable);
     ctx.action_center.set_dnd_ui(enable);
     ctx.widgets.island_pill.set_dnd_active(enable);
-    let widgets = ctx.widgets.clone();
-    let rec_active = ctx.rec_active.clone();
-    let rec_secs = ctx.rec_secs.clone();
-    let countdown = ctx.countdown.clone();
-    let ac = ctx.action_center.clone();
-    let dnd_ref = ctx.dnd_enabled.clone();
-    let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
-    std::thread::spawn(move || {
-        let _ = tx.send_blocking(system::set_dunst_paused(enable));
-    });
-    glib::spawn_future_local(async move {
-        if let Ok(Err(err)) = rx.recv().await {
-            dnd_ref.set(!enable);
-            ac.set_dnd_ui(!enable);
-            widgets.island_pill.set_dnd_active(!enable);
-            widgets.toast.show(&err, true);
+    show_ctx_pill_toast(
+        &ctx.widgets,
+        &ctx.rec_active,
+        &ctx.rec_secs,
+        &ctx.countdown,
+        if enable { "󰂛" } else { "󰂚" },
+        if enable {
+            "Do Not Disturb on"
         } else {
-            show_ctx_pill_toast(
-                &widgets,
-                &rec_active,
-                &rec_secs,
-                &countdown,
-                if enable { "󰂛" } else { "󰂚" },
-                if enable {
-                    "Do Not Disturb on"
-                } else {
-                    "Do Not Disturb off"
-                },
-                None,
-                false,
-            );
-        }
-    });
+            "Do Not Disturb off"
+        },
+        None,
+        false,
+    );
 }
 
 fn trigger_recording(ctx: &RuntimeCtx, mode: RecordMode, audio: bool) -> Result<(), String> {
