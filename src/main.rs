@@ -1763,6 +1763,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     }
 
     let lp_skip_default = Rc::new(Cell::new(false));
+    {
+        let wc_pwr = win_ctrl.clone();
+        let lp_pwr = launcher_panel.clone();
+        let lp_skip_pwr = lp_skip_default.clone();
+        action_center.set_on_open_power(move || {
+            lp_skip_pwr.set(true);
+            wc_pwr.open_room_sized(Room::Launcher, Some(launcher_subpage_size("power")));
+            lp_pwr.open_mode_instant("power");
+        });
+    }
     let ctx = RuntimeCtx {
         widgets: widgets.clone(),
         state: state.clone(),

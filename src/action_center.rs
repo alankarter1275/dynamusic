@@ -191,6 +191,7 @@ pub struct ActionCenterPanel {
     on_toast: Rc<dyn Fn(&str, bool)>,
     on_recording_detected: Rc<RefCell<Option<Rc<dyn Fn(bool, u64)>>>>,
     on_subpage_change: Rc<RefCell<Option<Rc<dyn Fn(&'static str)>>>>,
+    on_open_power: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     vol_debounce: Rc<Cell<u64>>,
     bright_debounce: Rc<Cell<u64>>,
     night_debounce: Rc<Cell<u64>>,
@@ -282,37 +283,50 @@ impl ActionCenterPanel {
             Some(Rc::new(move || st_cf.set_visible_child_name("coffee"))),
         );
 
-        // Compact circular icon-only toggle buttons for Do Not Disturb & Night Light
-        let quick_row = GtkBox::new(Orientation::Horizontal, 18);
+        // Compact circular icon-only buttons: DND, Night Light, Power menu
+        let quick_row = GtkBox::new(Orientation::Horizontal, 12);
         quick_row.set_halign(Align::Center);
         quick_row.set_valign(Align::Center);
 
+        let make_quick_btn = |glyph: &str, tooltip: &str| {
+            let btn = Button::new();
+            btn.add_css_class("iv2-quick-btn");
+            btn.set_size_request(56, 56);
+            btn.set_halign(Align::Center);
+            btn.set_valign(Align::Center);
+            btn.set_can_focus(false);
+            btn.set_tooltip_text(Some(tooltip));
+            let lbl = Label::new(Some(glyph));
+            lbl.set_halign(Align::Center);
+            lbl.set_valign(Align::Center);
+            btn.set_child(Some(&lbl));
+            btn
+        };
+
         let dnd_on = Rc::new(Cell::new(false));
-        let dnd_btn = Button::new();
-        dnd_btn.add_css_class("iv2-quick-btn");
-        dnd_btn.set_size_request(56, 56);
-        dnd_btn.set_halign(Align::Center);
-        dnd_btn.set_valign(Align::Center);
-        dnd_btn.set_can_focus(false);
-        dnd_btn.set_tooltip_text(Some("Do not disturb"));
-        dnd_btn.set_child(Some(&Label::new(Some("󰂛"))));
+        let dnd_btn = make_quick_btn("󰂛", "Do not disturb");
         {
             let dnd_cb = on_toggle_dnd;
             let on_r = dnd_on.clone();
             dnd_btn.connect_clicked(move |_| dnd_cb(!on_r.get()));
         }
 
-        let night_btn = Button::new();
-        night_btn.add_css_class("iv2-quick-btn");
-        night_btn.set_size_request(56, 56);
-        night_btn.set_halign(Align::Center);
-        night_btn.set_valign(Align::Center);
-        night_btn.set_can_focus(false);
-        night_btn.set_tooltip_text(Some("Night light"));
-        night_btn.set_child(Some(&Label::new(Some("󰖔"))));
+        let night_btn = make_quick_btn("󰖔", "Night light");
+        let power_btn = make_quick_btn("󰐥", "Power menu");
+        power_btn.add_css_class("power");
+        let on_open_power: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        {
+            let cb_ref = on_open_power.clone();
+            power_btn.connect_clicked(move |_| {
+                if let Some(cb) = cb_ref.borrow().as_ref() {
+                    cb();
+                }
+            });
+        }
 
         quick_row.append(&dnd_btn);
         quick_row.append(&night_btn);
+        quick_row.append(&power_btn);
 
         tiles_grid.attach(&wifi_w, 0, 0, 1, 1);
         tiles_grid.attach(&bt_w, 1, 0, 1, 1);
@@ -817,6 +831,7 @@ impl ActionCenterPanel {
             on_notif_clear: Rc::new(RefCell::new(None)),
             on_notif_action: Rc::new(RefCell::new(None)),
             on_subpage_change: Rc::new(RefCell::new(None)),
+            on_open_power,
             vol_debounce,
             bright_debounce,
             night_debounce,
@@ -1183,6 +1198,10 @@ impl ActionCenterPanel {
 
     pub fn set_on_subpage_change<F: Fn(&'static str) + 'static>(&self, cb: F) {
         *self.on_subpage_change.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    pub fn set_on_open_power<F: Fn() + 'static>(&self, cb: F) {
+        *self.on_open_power.borrow_mut() = Some(Rc::new(cb));
     }
 
     fn current_mode_class(&self) -> &'static str {

@@ -143,12 +143,16 @@ button.iv2-quick-btn {
     box-shadow: none;
     min-width: 56px;
     min-height: 56px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
     font-size: 19px;
     padding: 0px;
     transition: background-color 140ms ease, color 140ms ease;
 }
 button.iv2-quick-btn:hover {
     background-color: @surface_high;
+}
+button.iv2-quick-btn.power:hover {
+    color: @danger;
 }
 button.iv2-quick-btn.active {
     background-color: @accent;
