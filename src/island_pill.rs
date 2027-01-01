@@ -644,12 +644,14 @@ impl IslandPill {
         coffee_icon.add_css_class("island-status-icon");
         coffee_icon.add_css_class("coffee");
         coffee_icon.set_valign(Align::Center);
+        coffee_icon.set_tooltip_text(Some("Coffee mode · On"));
         coffee_icon.set_visible(false);
 
         let dnd_icon = Label::new(Some("󰂛"));
         dnd_icon.add_css_class("island-status-icon");
         dnd_icon.add_css_class("dnd");
         dnd_icon.set_valign(Align::Center);
+        dnd_icon.set_tooltip_text(Some("Do not disturb · On"));
         dnd_icon.set_visible(false);
 
         let wifi_icon = Label::new(Some("󰤨"));
@@ -1103,10 +1105,30 @@ impl IslandPill {
         }
     }
 
-    pub fn set_wifi_state(&self, connected: bool, bars: Option<u8>) {
+    pub fn set_wifi_state(
+        &self,
+        connected: bool,
+        bars: Option<u8>,
+        dbm: Option<i32>,
+        ssid: Option<&str>,
+    ) {
         let glyph = crate::system::wifi_signal_glyph(bars.unwrap_or(4));
         if self.wifi_icon.label().as_str() != glyph {
             self.wifi_icon.set_label(glyph);
+        }
+        let tip = if connected {
+            let name = ssid.unwrap_or("Wi-Fi");
+            match (dbm, bars) {
+                (Some(d), Some(b)) => Some(format!("{name} · {d} dBm ({b}/4)")),
+                (Some(d), None) => Some(format!("{name} · {d} dBm")),
+                (None, Some(b)) => Some(format!("{name} · {b}/4 bars")),
+                (None, None) => Some(format!("{name} · Connected")),
+            }
+        } else {
+            None
+        };
+        if self.wifi_icon.tooltip_text().as_deref() != tip.as_deref() {
+            self.wifi_icon.set_tooltip_text(tip.as_deref());
         }
         if self.wifi_icon.is_visible() != connected {
             self.wifi_icon.set_visible(connected);
@@ -1122,6 +1144,19 @@ impl IslandPill {
                 self.battery_state.set(bat.capacity);
                 self.battery_charging.set(plugged);
                 self.battery_pct.set_label(&format!("{}%", bat.capacity));
+                let state = match bat.status {
+                    crate::pill_data::BatteryStatus::Charging => "Charging",
+                    crate::pill_data::BatteryStatus::Full => "Full",
+                    crate::pill_data::BatteryStatus::NotCharging if plugged => "Plugged in",
+                    crate::pill_data::BatteryStatus::Discharging if low => "Low battery",
+                    crate::pill_data::BatteryStatus::Discharging => "Discharging",
+                    _ if plugged => "Plugged in",
+                    _ => "Battery",
+                };
+                let tip = format!("{state} · {}%", bat.capacity);
+                if self.battery_box.tooltip_text().as_deref() != Some(tip.as_str()) {
+                    self.battery_box.set_tooltip_text(Some(&tip));
+                }
                 if low {
                     self.battery_pct.add_css_class("low");
                 } else {
@@ -1134,6 +1169,7 @@ impl IslandPill {
                 }
             }
             None => {
+                self.battery_box.set_tooltip_text(None);
                 if self.battery_box.is_visible() {
                     self.battery_box.set_visible(false);
                     self.notify_bounds_change();

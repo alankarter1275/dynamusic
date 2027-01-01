@@ -67,8 +67,8 @@ pub fn wifi_signal_glyph(bars: u8) -> &'static str {
     }
 }
 
-/// Read live Wi-Fi RSSI directly from `/proc/net/wireless` (zero subprocess overhead).
-pub fn read_wifi_signal_bars() -> Option<u8> {
+/// Read live Wi-Fi RSSI in dBm directly from `/proc/net/wireless` (zero subprocess overhead).
+pub fn read_wifi_signal_dbm() -> Option<i32> {
     let raw = std::fs::read_to_string("/proc/net/wireless").ok()?;
     for line in raw.lines().skip(2) {
         let mut cols = line.split_whitespace();
@@ -77,7 +77,27 @@ pub fn read_wifi_signal_bars() -> Option<u8> {
         let _link = cols.next()?;
         let level_str = cols.next()?.trim_end_matches('.');
         if let Ok(dbm) = level_str.parse::<i32>() {
-            return Some(wifi_bars_from_rssi(dbm));
+            return Some(dbm);
+        }
+    }
+    None
+}
+
+/// Read live Wi-Fi RSSI directly from `/proc/net/wireless` (zero subprocess overhead).
+pub fn read_wifi_signal_bars() -> Option<u8> {
+    read_wifi_signal_dbm().map(wifi_bars_from_rssi)
+}
+
+/// Read the connected Wi-Fi SSID via `iw dev <iface> link` (used on connect/startup only).
+pub fn read_wifi_ssid(iface: &str) -> Option<String> {
+    let out = run_capture("iw", &["dev", iface, "link"])?;
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if let Some(ssid) = trimmed.strip_prefix("SSID:") {
+            let s = ssid.trim();
+            if !s.is_empty() {
+                return Some(s.to_string());
+            }
         }
     }
     None

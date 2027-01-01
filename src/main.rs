@@ -2851,14 +2851,19 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     // Fast, zero-fork Wi-Fi icon updates via sysfs (every 2s, only on change)
     // alongside gentle battery refresh (every 30s; plug/unplug has its own event watcher).
     {
-        let (stat_tx, stat_rx) =
-            async_channel::bounded::<(Option<pill_data::BatteryInfo>, bool, Option<u8>)>(4);
+        let (stat_tx, stat_rx) = async_channel::bounded::<(
+            Option<pill_data::BatteryInfo>,
+            bool,
+            Option<u8>,
+            Option<i32>,
+            Option<String>,
+        )>(4);
         let pill_stat = widgets.island_pill.clone();
         let ac_stat = action_center.clone();
         glib::spawn_future_local(async move {
-            while let Ok((bat, wifi_on, wifi_bars)) = stat_rx.recv().await {
+            while let Ok((bat, wifi_on, wifi_bars, wifi_dbm, wifi_ssid)) = stat_rx.recv().await {
                 pill_stat.set_battery(bat);
-                pill_stat.set_wifi_state(wifi_on, wifi_bars);
+                pill_stat.set_wifi_state(wifi_on, wifi_bars, wifi_dbm, wifi_ssid.as_deref());
                 if wifi_on {
                     if let Some(bars) = wifi_bars {
                         ac_stat.set_wifi_signal(bars);
@@ -2871,30 +2876,50 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             .stack_size(256 * 1024)
             .spawn(move || {
                 let mut tick = 0_u32;
-                let mut last_wifi: Option<(bool, Option<u8>)> = None;
+                let mut last_wifi: Option<(bool, Option<u8>, Option<i32>, Option<String>)> = None;
                 let mut last_bat: Option<Option<pill_data::BatteryInfo>> = None;
+                let mut cached_ssid: Option<String> = None;
                 loop {
-                    let wifi_connected = read_wifi_operstate_up();
-                    let wifi_bars = if wifi_connected {
-                        system::read_wifi_signal_bars()
+                    let wifi_iface = read_wifi_operstate_iface();
+                    let wifi_connected = wifi_iface.is_some();
+                    let wifi_dbm = if wifi_connected {
+                        system::read_wifi_signal_dbm()
                     } else {
                         None
                     };
+                    let wifi_bars = wifi_dbm.map(system::wifi_bars_from_rssi);
+                    let was_connected = last_wifi.as_ref().map(|w| w.0).unwrap_or(false);
+                    if !wifi_connected {
+                        cached_ssid = None;
+                    } else if !was_connected || cached_ssid.is_none() || tick % 15 == 0 {
+                        if let Some(iface) = wifi_iface.as_deref() {
+                            cached_ssid = system::read_wifi_ssid(iface);
+                        }
+                    }
                     let refresh_bat = tick == 0 || tick % 15 == 0;
                     let bat = if refresh_bat {
                         pill_data::read_battery()
                     } else {
                         last_bat.clone().flatten()
                     };
-                    let wifi_now = (wifi_connected, wifi_bars);
-                    let wifi_changed = last_wifi != Some(wifi_now);
+                    let wifi_now = (wifi_connected, wifi_bars, wifi_dbm, cached_ssid.clone());
+                    let wifi_changed = last_wifi != Some(wifi_now.clone());
                     let bat_changed = refresh_bat && last_bat.as_ref() != Some(&bat);
                     if wifi_changed || bat_changed {
                         last_wifi = Some(wifi_now);
                         if refresh_bat {
                             last_bat = Some(bat.clone());
                         }
-                        if stat_tx.send_blocking((bat, wifi_connected, wifi_bars)).is_err() {
+                        if stat_tx
+                            .send_blocking((
+                                bat,
+                                wifi_connected,
+                                wifi_bars,
+                                wifi_dbm,
+                                cached_ssid.clone(),
+                            ))
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -3158,15 +3183,13 @@ fn next_drop_cache_path(ext: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Zero-fork Wi-Fi link check via sysfs (`operstate == "up"`).
-fn read_wifi_operstate_up() -> bool {
+fn read_wifi_operstate_iface() -> Option<String> {
     if let Ok(state) = std::fs::read_to_string("/sys/class/net/wlan0/operstate") {
         if state.trim() == "up" {
-            return true;
+            return Some("wlan0".to_string());
         }
     }
-    let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
-        return false;
-    };
+    let entries = std::fs::read_dir("/sys/class/net").ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
@@ -3177,11 +3200,11 @@ fn read_wifi_operstate_up() -> bool {
         }
         if let Ok(state) = std::fs::read_to_string(entry.path().join("operstate")) {
             if state.trim() == "up" {
-                return true;
+                return Some(name_str.to_string());
             }
         }
     }
-    false
+    None
 }
 
 /// Fast single-hop OSD volume/brightness step executed off the UI thread.
