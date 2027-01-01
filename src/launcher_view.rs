@@ -143,8 +143,11 @@ impl LauncherPanel {
         search_row.append(&entry);
 
         let results_box = GtkBox::new(Orientation::Vertical, 0);
+        results_box.set_valign(Align::Start);
         let app_results_box = GtkBox::new(Orientation::Vertical, 4);
+        app_results_box.set_valign(Align::Start);
         let dynamic_results_box = GtkBox::new(Orientation::Vertical, 4);
+        dynamic_results_box.set_valign(Align::Start);
         dynamic_results_box.set_visible(false);
         results_box.append(&app_results_box);
         results_box.append(&dynamic_results_box);
@@ -1305,7 +1308,6 @@ impl LauncherPanel {
                 img.set_pixel_size(28);
                 img.set_halign(Align::Center);
                 img.set_valign(Align::Center);
-                img.set_vexpand(true);
                 frame.append(&img);
                 return frame.upcast();
             }
@@ -1318,7 +1320,6 @@ impl LauncherPanel {
                 img.set_pixel_size(28);
                 img.set_halign(Align::Center);
                 img.set_valign(Align::Center);
-                img.set_vexpand(true);
                 frame.append(&img);
                 return frame.upcast();
             }

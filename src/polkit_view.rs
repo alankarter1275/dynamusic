@@ -55,6 +55,8 @@ impl PolkitPanel {
         msg_lbl.add_css_class("iv2-tile-title");
         msg_lbl.set_halign(Align::Start);
         msg_lbl.set_wrap(true);
+        msg_lbl.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        msg_lbl.set_max_width_chars(46);
         msg_lbl.set_xalign(0.0);
         let action_lbl = Label::new(Some("org.freedesktop.policykit.exec"));
         action_lbl.add_css_class("iv2-meta");

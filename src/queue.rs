@@ -1305,18 +1305,24 @@ impl QueuePanel {
         let scope_str = self.current_scope.borrow().clone();
         let curr_idx = *self.current_playback_index.borrow();
 
-        // Update pinned "Now playing" card when showing the live queue.
+        // Update pinned "Now playing" card and show only upcoming tracks in "Up next".
         let (now_track, display_tracks): (Option<TrackData>, Vec<TrackData>) = if !is_search {
             let mut np = None;
             let mut rest = Vec::with_capacity(tracks.len());
-            for t in tracks {
-                if np.is_none() && t.is_playing {
-                    np = Some(t);
-                } else {
-                    rest.push(t);
+            let mut found_playing = false;
+            for t in &tracks {
+                if !found_playing && t.is_playing {
+                    np = Some(t.clone());
+                    found_playing = true;
+                } else if found_playing {
+                    rest.push(t.clone());
                 }
             }
-            (np, rest)
+            if found_playing {
+                (np, rest)
+            } else {
+                (None, tracks)
+            }
         } else {
             (None, tracks)
         };

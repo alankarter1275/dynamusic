@@ -425,7 +425,7 @@ pub fn build(app: &Application) -> AppWidgets {
     volume_ring_area.set_size_request(136, 136);
     volume_ring_area.set_halign(Align::Center);
     volume_ring_area.set_valign(Align::Center);
-    volume_ring_area.set_visible(false);
+    volume_ring_area.set_can_target(false);
     art_volume_overlay.add_overlay(&volume_ring_area);
 
     let title_label = Label::new(Some("Song Title"));

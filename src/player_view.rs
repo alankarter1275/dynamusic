@@ -31,7 +31,7 @@ const SETTLED_EPS: f64 = 0.01;
 const DEFAULT_DT: f64 = 1.0 / 60.0;
 const MIN_DT: f64 = 0.001;
 const MAX_DT: f64 = 0.1;
-const VOLUME_RING_RADIUS: f64 = 92.0;
+const VOLUME_RING_RADIUS: f64 = 34.0;
 const VOLUME_RING_TIMEOUT_SECS: f64 = 1.5;
 const DOUBLE_CLICK_THUMB_RADIUS: f64 = 20.0;
 const ICON_PLAY: &str = "";
@@ -279,8 +279,20 @@ fn draw_volume_ring(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &
     }
     let center_x = width as f64 / 2.0;
     let center_y = height as f64 / 2.0;
-    cr.set_source_rgba(0.24, 0.26, 0.31, alpha * 0.4);
-    cr.set_line_width(4.0);
+
+    // Soft dark disc backing so the ring stays legible over bright album covers.
+    cr.set_source_rgba(0.05, 0.06, 0.08, alpha * 0.62);
+    cr.arc(
+        center_x,
+        center_y,
+        VOLUME_RING_RADIUS + 11.0,
+        0.0,
+        std::f64::consts::TAU,
+    );
+    let _ = cr.fill();
+
+    cr.set_source_rgba(1.0, 1.0, 1.0, alpha * 0.22);
+    cr.set_line_width(4.5);
     cr.set_line_cap(gtk4::cairo::LineCap::Round);
     cr.arc(
         center_x,
@@ -304,6 +316,21 @@ fn draw_volume_ring(cr: &gtk4::cairo::Context, width: i32, height: i32, state: &
             start + (vol / 100.0) * std::f64::consts::TAU,
         );
         let _ = cr.stroke();
+    }
+
+    let pct_text = format!("{}%", vol.round() as i32);
+    cr.select_font_face(
+        "sans-serif",
+        gtk4::cairo::FontSlant::Normal,
+        gtk4::cairo::FontWeight::Bold,
+    );
+    cr.set_font_size(14.0);
+    if let Ok(ext) = cr.text_extents(&pct_text) {
+        let tx = center_x - (ext.width() / 2.0 + ext.x_bearing());
+        let ty = center_y - (ext.height() / 2.0 + ext.y_bearing());
+        cr.set_source_rgba(0.95, 0.96, 0.98, alpha);
+        cr.move_to(tx, ty);
+        let _ = cr.show_text(&pct_text);
     }
 }
 
@@ -598,13 +625,19 @@ pub fn attach(
         let prev_amp = s_clock.cairo_anim_amp.get();
         let mut current_amp = prev_amp;
         if current_amp != target_amp {
-            current_amp = if current_amp < target_amp {
-                (current_amp + dt * WAVE_AMP_PLAYING).min(target_amp)
-            } else {
-                (current_amp - dt * WAVE_AMP_PLAYING).max(target_amp)
-            };
-            if target_amp == 0.0 && current_amp <= SETTLED_EPS {
+            if !expanded && target_amp == 0.0 {
+                // Snap flat immediately while collapsed so pausing via media keys
+                // never leaves the bar frozen mid-wave on the next open.
                 current_amp = 0.0;
+            } else {
+                current_amp = if current_amp < target_amp {
+                    (current_amp + dt * WAVE_AMP_PLAYING).min(target_amp)
+                } else {
+                    (current_amp - dt * WAVE_AMP_PLAYING).max(target_amp)
+                };
+                if target_amp == 0.0 && current_amp <= SETTLED_EPS {
+                    current_amp = 0.0;
+                }
             }
             s_clock.cairo_anim_amp.set(current_amp);
         }

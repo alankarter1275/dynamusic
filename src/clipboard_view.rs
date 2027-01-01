@@ -202,6 +202,7 @@ impl ClipboardPanel {
 
         let grid = Grid::new();
         grid.set_column_homogeneous(true);
+        grid.set_valign(Align::Start);
         grid.set_column_spacing(10);
         grid.set_row_spacing(10);
         grid.set_margin_top(2);
@@ -1077,10 +1078,11 @@ impl ClipboardPanel {
             pic_frame.add_css_class("iv2-clip-thumb");
             pic_frame.set_overflow(Overflow::Hidden);
             pic_frame.set_size_request(-1, 124);
-            pic_frame.set_vexpand(true);
+            pic_frame.set_valign(Align::Start);
             let pic = Picture::new();
             pic.set_content_fit(ContentFit::Contain);
             pic.set_can_shrink(true);
+            pic.set_valign(Align::Center);
             pic.set_size_request(-1, 124);
             pic_frame.append(&pic);
             body.append(&pic_frame);

@@ -206,22 +206,12 @@ fn restore_queue_from_snapshot(q_panel: &QueuePanel, latest_snap: &RefCell<Optio
 
 fn scroll_queue_to_current(
     q_panel: &Rc<QueuePanel>,
-    latest_snap: &Rc<RefCell<Option<MpdSnapshot>>>,
+    _latest_snap: &Rc<RefCell<Option<MpdSnapshot>>>,
 ) {
-    let (first_visible_idx, current_idx) = match latest_snap.borrow().as_ref() {
-        Some(snap) => {
-            let first = snap
-                .queue_window
-                .first()
-                .and_then(|t| t.queue_pos)
-                .unwrap_or_else(|| snap.curr_idx.saturating_sub(3));
-            (first, snap.curr_idx)
-        }
-        None => (0, *q_panel.current_playback_index.borrow()),
-    };
     let qp = q_panel.clone();
     glib::timeout_add_local_once(Duration::from_millis(50), move || {
-        qp.scroll_to_current(first_visible_idx, current_idx);
+        // Up next shows only tracks after Now playing, so always scroll to the top.
+        qp.scroll_to_current(0, 0);
     });
 }
 
@@ -243,6 +233,10 @@ fn prepare_music_page(
         widgets.view_stack.snap_to("queue_page");
         scroll_queue_to_current(q_panel, latest_snap);
     } else {
+        if !state.anim_playing.get() {
+            state.cairo_anim_amp.set(0.0);
+        }
+        widgets.progress_area.queue_draw();
         widgets.view_stack.snap_to("player_page");
     }
 }
@@ -408,7 +402,7 @@ fn launcher_subpage_size(sub: &str) -> (i32, i32) {
         "convert" | "convert-app-mode" => (446, 353),
         "theme" | "theme-picker-mode" => (920, 170),
         "power" | "power-card-mode" => (468, 120),
-        "power-confirm-mode" => (430, 156),
+        "power-confirm-mode" => (430, 134),
         "battery" | "battery-card-mode" => (430, 188),
         "timer" | "timer-card-mode" => (430, 256),
         "weather" | "weather-card-mode" => (430, 346),
@@ -2983,7 +2977,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         error.as_deref(),
                         Some(pk_tx),
                     );
-                    ctx_ipc.win_ctrl.open_room(Room::Polkit);
+                    ctx_ipc.win_ctrl.open_room_sized(Room::Polkit, Some((430, 286)));
                     std::thread::spawn(move || {
                         let resp = match pk_rx.recv_timeout(Duration::from_secs(115)) {
                             Ok(polkit_view::PolkitReply::Password(pw)) => IpcResponse {
