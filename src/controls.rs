@@ -663,6 +663,34 @@ pub fn build_wlsunset_args(temp_k: u32, output: Option<&str>) -> Vec<String> {
     args
 }
 
+fn parse_wlsunset_cmdline(args: &[String]) -> Option<Option<u32>> {
+    let bin = args.first()?;
+    let base = bin.rsplit('/').next().unwrap_or(bin.as_str());
+    if base != "wlsunset" {
+        return None;
+    }
+    let mut temp = None;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "-t" {
+            if let Some(val) = args.get(i + 1).and_then(|s| s.parse::<u32>().ok()) {
+                temp = Some(clamp_night_light_temp(val));
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    Some(temp)
+}
+
+fn find_wlsunset_processes() -> Vec<(u32, Option<u32>)> {
+    crate::system::iter_proc_cmdlines()
+        .into_iter()
+        .filter_map(|(pid, args)| parse_wlsunset_cmdline(&args).map(|t| (pid, t)))
+        .collect()
+}
+
 pub struct NightLightController {
     child: Option<Child>,
     temp_k: u32,
@@ -686,6 +714,19 @@ impl NightLightController {
         self.temp_k
     }
 
+    /// Adopts an already-running `wlsunset` process (for example across a
+    /// `dynamusic` reload) and pulls its `-t` temperature into `self.temp_k`.
+    pub fn adopt_existing(&mut self) -> bool {
+        let procs = find_wlsunset_processes();
+        if let Some((_, temp)) = procs.first() {
+            if let Some(t) = temp {
+                self.temp_k = clamp_night_light_temp(*t);
+            }
+            return true;
+        }
+        false
+    }
+
     pub fn is_enabled(&mut self) -> bool {
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
@@ -695,7 +736,7 @@ impl NightLightController {
                 }
             }
         }
-        false
+        !find_wlsunset_processes().is_empty()
     }
 
     pub fn set_enabled(&mut self, enable: bool) -> Result<bool, String> {
@@ -733,16 +774,23 @@ impl NightLightController {
     }
 
     pub fn stop(&mut self) {
+        let mut pids: Vec<u32> = find_wlsunset_processes()
+            .into_iter()
+            .map(|(pid, _)| pid)
+            .collect();
+        if let Some(child) = self.child.as_ref() {
+            let pid = child.id();
+            if !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+        crate::system::terminate_pids_graceful(&pids);
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
-    }
-}
-
-impl Drop for NightLightController {
-    fn drop(&mut self) {
-        self.stop();
     }
 }
 
@@ -902,5 +950,23 @@ Device C7:39:6A:D7:41:D7 (public)
         assert!(display_set_scale("eDP-1", 0.1).is_err());
         assert!(display_set_scale("eDP-1", 5.0).is_err());
         assert!(display_set_scale("eDP-1", f64::NAN).is_err());
+    }
+
+    #[test]
+    fn test_parse_wlsunset_cmdline() {
+        let args: Vec<String> = ["/usr/bin/wlsunset", "-t", "3833", "-T", "3834"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(parse_wlsunset_cmdline(&args), Some(Some(3833)));
+
+        let bare: Vec<String> = ["wlsunset"].into_iter().map(String::from).collect();
+        assert_eq!(parse_wlsunset_cmdline(&bare), Some(None));
+
+        let other: Vec<String> = ["swayidle", "-t", "3833"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(parse_wlsunset_cmdline(&other), None);
     }
 }

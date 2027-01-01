@@ -227,6 +227,114 @@ pub fn format_elapsed_mm_ss(secs: u64) -> String {
     format!("{mins:02}:{rem:02}")
 }
 
+fn proc_is_live(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(idx) = stat.rfind(')') else {
+        return false;
+    };
+    stat[idx + 1..].trim_start().chars().next() != Some('Z')
+}
+
+pub(crate) fn iter_proc_cmdlines() -> Vec<(u32, Vec<String>)> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        if !proc_is_live(pid) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        let args: Vec<String> = bytes
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        if !args.is_empty() {
+            out.push((pid, args));
+        }
+    }
+    out
+}
+
+fn find_direct_children(parent_pid: u32) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let Some(idx) = stat.rfind(')') else {
+            continue;
+        };
+        let mut fields = stat[idx + 1..].split_whitespace();
+        let state = fields.next();
+        let ppid = fields.next().and_then(|s| s.parse::<u32>().ok());
+        if state != Some("Z") && ppid == Some(parent_pid) {
+            out.push(pid);
+        }
+    }
+    out
+}
+
+pub(crate) fn terminate_pids_graceful(pids: &[u32]) {
+    if pids.is_empty() {
+        return;
+    }
+    for &pid in pids {
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    for _ in 0..10 {
+        if pids.iter().all(|&pid| !proc_is_live(pid)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn is_coffee_cmdline(args: &[String]) -> bool {
+    let Some(bin) = args.first() else {
+        return false;
+    };
+    let base = bin.rsplit('/').next().unwrap_or(bin.as_str());
+    base == "systemd-inhibit"
+        && args.iter().any(|a| a == "--who=dynamusic")
+        && args.iter().any(|a| a == "--why=Coffee mode")
+}
+
+fn find_coffee_pids() -> Vec<u32> {
+    iter_proc_cmdlines()
+        .into_iter()
+        .filter_map(|(pid, args)| is_coffee_cmdline(&args).then_some(pid))
+        .collect()
+}
+
 pub struct CoffeeInhibitor {
     child: Option<Child>,
 }
@@ -242,6 +350,12 @@ impl CoffeeInhibitor {
         Self { child: None }
     }
 
+    /// Returns true if a Coffee mode `systemd-inhibit` process is already running
+    /// (for example surviving a `dynamusic` reload).
+    pub fn adopt_existing(&mut self) -> bool {
+        self.is_enabled()
+    }
+
     pub fn is_enabled(&mut self) -> bool {
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
@@ -251,7 +365,7 @@ impl CoffeeInhibitor {
                 }
             }
         }
-        false
+        !find_coffee_pids().is_empty()
     }
 
     pub fn set_enabled(&mut self, enable: bool) -> Result<bool, String> {
@@ -281,16 +395,27 @@ impl CoffeeInhibitor {
     }
 
     pub fn stop(&mut self) {
+        let mut pids = find_coffee_pids();
+        if let Some(child) = self.child.as_ref() {
+            let pid = child.id();
+            if !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+        let mut children = Vec::new();
+        for &pid in &pids {
+            children.extend(find_direct_children(pid));
+        }
+        pids.extend(children);
+        pids.sort_unstable();
+        pids.dedup();
+        terminate_pids_graceful(&pids);
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
-    }
-}
-
-impl Drop for CoffeeInhibitor {
-    fn drop(&mut self) {
-        self.stop();
     }
 }
 
@@ -679,5 +804,28 @@ mod tests {
         assert_eq!(format_elapsed_mm_ss(0), "00:00");
         assert_eq!(format_elapsed_mm_ss(75), "01:15");
         assert_eq!(format_elapsed_mm_ss(3661), "61:01");
+    }
+
+    #[test]
+    fn test_is_coffee_cmdline() {
+        let ok: Vec<String> = [
+            "/usr/bin/systemd-inhibit",
+            "--what=idle",
+            "--who=dynamusic",
+            "--why=Coffee mode",
+            "sleep",
+            "infinity",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert!(is_coffee_cmdline(&ok));
+
+        let other: Vec<String> = ["systemd-inhibit", "--who=other", "--why=Coffee mode"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert!(!is_coffee_cmdline(&other));
+        assert!(!is_coffee_cmdline(&[]));
     }
 }

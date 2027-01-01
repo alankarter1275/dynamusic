@@ -1556,6 +1556,20 @@ impl ActionCenterPanel {
         }
     }
 
+    pub fn adopt_night_light(&self) {
+        let on = self.night_ctrl.borrow_mut().adopt_existing();
+        if !on {
+            return;
+        }
+        let temp = self.night_ctrl.borrow().temp_k();
+        let frac = ((temp as f64 - 1500.0) / 5000.0).clamp(0.0, 1.0);
+        self.night_temp_lbl.set_label(&format!("{temp} K"));
+        self.night_slider.set_value(frac);
+        self.night_btn.add_css_class("active");
+        self.night_switch.set_state(true);
+        self.night_switch.set_active(true);
+    }
+
     pub fn toggle_night_light(&self) -> Result<bool, String> {
         let next = !self.night_ctrl.borrow_mut().is_enabled();
         let on = self.night_ctrl.borrow_mut().set_enabled(next)?;

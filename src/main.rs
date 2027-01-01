@@ -1315,7 +1315,6 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         .room_stack
         .add_named(&drop_tray.container, Room::DropTray.as_name(), 0);
 
-    let coffee_for_shutdown = coffee.clone();
     let rec_trigger_slot: Rc<RefCell<Option<Rc<dyn Fn(RecordMode, bool)>>>> =
         Rc::new(RefCell::new(None));
     let coffee_state_slot: Rc<RefCell<Option<Rc<dyn Fn(bool, Option<u64>)>>>> =
@@ -1858,9 +1857,12 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             }
         });
     }
-    widgets.window.connect_destroy(move |_| {
-        coffee_for_shutdown.borrow_mut().stop();
-    });
+    // Adopt Coffee mode / Night Light processes left running across reloads.
+    if ctx.coffee.borrow_mut().adopt_existing() {
+        ctx.action_center.set_coffee_ui(true, None, None);
+        ctx.widgets.island_pill.set_coffee_active(true);
+    }
+    ctx.action_center.adopt_night_light();
 
     // Update tick wake and queue cleanup on window transitions.
     let hover_peek_active = Rc::new(Cell::new(false));
