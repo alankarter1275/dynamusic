@@ -1103,7 +1103,11 @@ impl IslandPill {
         }
     }
 
-    pub fn set_wifi_connected(&self, connected: bool) {
+    pub fn set_wifi_state(&self, connected: bool, bars: Option<u8>) {
+        let glyph = crate::system::wifi_signal_glyph(bars.unwrap_or(4));
+        if self.wifi_icon.label().as_str() != glyph {
+            self.wifi_icon.set_label(glyph);
+        }
         if self.wifi_icon.is_visible() != connected {
             self.wifi_icon.set_visible(connected);
             self.notify_bounds_change();

@@ -1277,10 +1277,15 @@ impl ActionCenterPanel {
         } else {
             "Off".to_string()
         };
+        let wifi_glyph = if snap.wifi.powered {
+            system::wifi_signal_glyph(snap.wifi.signal_bars.unwrap_or(4))
+        } else {
+            "󰤮"
+        };
         self.wifi_tile.set_state(
             snap.wifi.powered,
             &wifi_sub,
-            Some(if snap.wifi.powered { "󰤨" } else { "󰤮" }),
+            Some(wifi_glyph),
         );
         self.wifi_switch_guard.set(true);
         self.wifi_switch.set_state(snap.wifi.powered);
@@ -1338,6 +1343,19 @@ impl ActionCenterPanel {
                 btn.add_css_class("active");
             } else {
                 btn.remove_css_class("active");
+            }
+        }
+    }
+
+    pub fn set_wifi_signal(&self, bars: u8) {
+        if self.wifi_tile.is_on.get() {
+            if let Some(lbl) = self
+                .wifi_tile
+                .icon_btn
+                .child()
+                .and_then(|w| w.downcast::<Label>().ok())
+            {
+                lbl.set_label(system::wifi_signal_glyph(bars));
             }
         }
     }
@@ -1756,13 +1774,7 @@ impl ActionCenterPanel {
         for net in nets {
             let row = GtkBox::new(Orientation::Horizontal, 12);
             row.add_css_class("iv2-row");
-            let glyph = match net.signal_bars {
-                0 | 1 => "󰤟",
-                2 => "󰤢",
-                3 => "󰤥",
-                _ => "󰤨",
-            };
-            let ico = round_btn(glyph, &net.ssid);
+            let ico = round_btn(system::wifi_signal_glyph(net.signal_bars), &net.ssid);
             if net.connected {
                 ico.add_css_class("active");
             }

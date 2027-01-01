@@ -2850,12 +2850,18 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     // alongside gentle battery refresh (every 30s; plug/unplug has its own event watcher).
     {
         let (stat_tx, stat_rx) =
-            async_channel::bounded::<(Option<pill_data::BatteryInfo>, bool)>(4);
+            async_channel::bounded::<(Option<pill_data::BatteryInfo>, bool, Option<u8>)>(4);
         let pill_stat = widgets.island_pill.clone();
+        let ac_stat = action_center.clone();
         glib::spawn_future_local(async move {
-            while let Ok((bat, wifi_on)) = stat_rx.recv().await {
+            while let Ok((bat, wifi_on, wifi_bars)) = stat_rx.recv().await {
                 pill_stat.set_battery(bat);
-                pill_stat.set_wifi_connected(wifi_on);
+                pill_stat.set_wifi_state(wifi_on, wifi_bars);
+                if wifi_on {
+                    if let Some(bars) = wifi_bars {
+                        ac_stat.set_wifi_signal(bars);
+                    }
+                }
             }
         });
         let _ = std::thread::Builder::new()
@@ -2863,24 +2869,30 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             .stack_size(256 * 1024)
             .spawn(move || {
                 let mut tick = 0_u32;
-                let mut last_wifi: Option<bool> = None;
+                let mut last_wifi: Option<(bool, Option<u8>)> = None;
                 let mut last_bat: Option<Option<pill_data::BatteryInfo>> = None;
                 loop {
                     let wifi_connected = read_wifi_operstate_up();
+                    let wifi_bars = if wifi_connected {
+                        system::read_wifi_signal_bars()
+                    } else {
+                        None
+                    };
                     let refresh_bat = tick == 0 || tick % 15 == 0;
                     let bat = if refresh_bat {
                         pill_data::read_battery()
                     } else {
                         last_bat.clone().flatten()
                     };
-                    let wifi_changed = last_wifi != Some(wifi_connected);
+                    let wifi_now = (wifi_connected, wifi_bars);
+                    let wifi_changed = last_wifi != Some(wifi_now);
                     let bat_changed = refresh_bat && last_bat.as_ref() != Some(&bat);
                     if wifi_changed || bat_changed {
-                        last_wifi = Some(wifi_connected);
+                        last_wifi = Some(wifi_now);
                         if refresh_bat {
                             last_bat = Some(bat.clone());
                         }
-                        if stat_tx.send_blocking((bat, wifi_connected)).is_err() {
+                        if stat_tx.send_blocking((bat, wifi_connected, wifi_bars)).is_err() {
                             return;
                         }
                     }

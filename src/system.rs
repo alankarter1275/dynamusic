@@ -43,6 +43,44 @@ impl PowerProfile {
 pub struct RadioState {
     pub powered: bool,
     pub connected_label: Option<String>,
+    pub signal_bars: Option<u8>,
+}
+
+/// Convert live Wi-Fi RSSI in dBm to 1..=4 signal bars.
+pub fn wifi_bars_from_rssi(dbm: i32) -> u8 {
+    match dbm {
+        d if d >= -55 => 4,
+        d if d >= -65 => 3,
+        d if d >= -75 => 2,
+        _ => 1,
+    }
+}
+
+/// Nerd Font Wi-Fi glyph for 0..=4 signal bars.
+pub fn wifi_signal_glyph(bars: u8) -> &'static str {
+    match bars {
+        0 => "󰤮",
+        1 => "󰤟",
+        2 => "󰤢",
+        3 => "󰤥",
+        _ => "󰤨",
+    }
+}
+
+/// Read live Wi-Fi RSSI directly from `/proc/net/wireless` (zero subprocess overhead).
+pub fn read_wifi_signal_bars() -> Option<u8> {
+    let raw = std::fs::read_to_string("/proc/net/wireless").ok()?;
+    for line in raw.lines().skip(2) {
+        let mut cols = line.split_whitespace();
+        let _iface = cols.next()?;
+        let _status = cols.next()?;
+        let _link = cols.next()?;
+        let level_str = cols.next()?.trim_end_matches('.');
+        if let Ok(dbm) = level_str.parse::<i32>() {
+            return Some(wifi_bars_from_rssi(dbm));
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -116,6 +154,7 @@ pub fn parse_iwctl_device_powered(output: &str) -> bool {
 pub fn parse_iwctl_wifi(device_output: &str, station_output: Option<&str>) -> RadioState {
     let powered = parse_iwctl_device_powered(device_output);
     let mut connected_label = None;
+    let mut signal_bars = None;
 
     if powered {
         if let Some(st_out) = station_output {
@@ -129,6 +168,13 @@ pub fn parse_iwctl_wifi(device_output: &str, station_output: Option<&str>) -> Ra
                             connected_label = Some(ssid.to_string());
                         }
                     }
+                } else if lower.trim_start().starts_with("rssi") {
+                    if let Some(num) = line
+                        .split_whitespace()
+                        .find_map(|tok| tok.parse::<i32>().ok())
+                    {
+                        signal_bars = Some(wifi_bars_from_rssi(num));
+                    }
                 }
             }
         }
@@ -137,6 +183,7 @@ pub fn parse_iwctl_wifi(device_output: &str, station_output: Option<&str>) -> Ra
     RadioState {
         powered,
         connected_label,
+        signal_bars,
     }
 }
 
@@ -152,6 +199,7 @@ pub fn parse_bluetoothctl(output: &str) -> RadioState {
     RadioState {
         powered,
         connected_label: None,
+        signal_bars: None,
     }
 }
 
@@ -599,12 +647,13 @@ mod tests {
     fn test_parse_iwctl_wifi_states() {
         let dev_on = "\x1b[90mDevice: wlan0\x1b[0m\n  Powered              on\n";
         let station_connected =
-            "\x1b[90mStation: wlan0\x1b[0m\n  State                connected\n  Connected network    Redmi 10\n";
+            "\x1b[90mStation: wlan0\x1b[0m\n  State                connected\n  Connected network    Redmi 10\n  RSSI                 -72 dBm\n";
         assert_eq!(
             parse_iwctl_wifi(dev_on, Some(station_connected)),
             RadioState {
                 powered: true,
-                connected_label: Some("Redmi 10".to_string())
+                connected_label: Some("Redmi 10".to_string()),
+                signal_bars: Some(2),
             }
         );
 
@@ -613,7 +662,8 @@ mod tests {
             parse_iwctl_wifi(dev_off, Some(station_connected)),
             RadioState {
                 powered: false,
-                connected_label: None
+                connected_label: None,
+                signal_bars: None,
             }
         );
     }
