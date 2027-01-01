@@ -134,7 +134,10 @@ pub struct ActionCenterPanel {
     dnd_on: Rc<Cell<bool>>,
     night_btn: Button,
     sound_slider: SplitSlider,
+    sound_pct_lbl: Label,
+    sound_pct_val: Rc<Cell<u8>>,
     display_slider: SplitSlider,
+    display_pct_lbl: Label,
 
     // Sound drill-down
     sound_outputs_box: GtkBox,
@@ -279,15 +282,17 @@ impl ActionCenterPanel {
             Some(Rc::new(move || st_cf.set_visible_child_name("coffee"))),
         );
 
-        // Compact icon-only toggle buttons for Do Not Disturb & Night Light
-        let quick_row = GtkBox::new(Orientation::Horizontal, 8);
-        quick_row.set_homogeneous(true);
-        quick_row.set_hexpand(true);
-        quick_row.set_valign(Align::Fill);
+        // Compact circular icon-only toggle buttons for Do Not Disturb & Night Light
+        let quick_row = GtkBox::new(Orientation::Horizontal, 18);
+        quick_row.set_halign(Align::Center);
+        quick_row.set_valign(Align::Center);
 
         let dnd_on = Rc::new(Cell::new(false));
         let dnd_btn = Button::new();
         dnd_btn.add_css_class("iv2-quick-btn");
+        dnd_btn.set_size_request(56, 56);
+        dnd_btn.set_halign(Align::Center);
+        dnd_btn.set_valign(Align::Center);
         dnd_btn.set_can_focus(false);
         dnd_btn.set_tooltip_text(Some("Do not disturb"));
         dnd_btn.set_child(Some(&Label::new(Some("󰂛"))));
@@ -299,6 +304,9 @@ impl ActionCenterPanel {
 
         let night_btn = Button::new();
         night_btn.add_css_class("iv2-quick-btn");
+        night_btn.set_size_request(56, 56);
+        night_btn.set_halign(Align::Center);
+        night_btn.set_valign(Align::Center);
         night_btn.set_can_focus(false);
         night_btn.set_tooltip_text(Some("Night light"));
         night_btn.set_child(Some(&Label::new(Some("󰖔"))));
@@ -315,11 +323,26 @@ impl ActionCenterPanel {
         // Sound box with SplitSlider
         let sound_box = GtkBox::new(Orientation::Vertical, 10);
         sound_box.add_css_class("iv2-box");
-        let sound_hdr = make_section_link("Sound", "sound", &stack);
+        let (sound_hdr, sound_pct_lbl) = make_section_link_with_value("Sound", "sound", &stack);
+        let sound_pct_val = Rc::new(Cell::new(50_u8));
         let sound_slider = SplitSlider::new(0.5, "󰕾");
-        wire_debounced_slider(&sound_slider, &vol_debounce, on_toast.clone(), |pct| {
-            system::set_sink_volume(pct)
-        });
+        {
+            let lbl = sound_pct_lbl.clone();
+            let val = sound_pct_val.clone();
+            let sl = sound_slider.clone();
+            wire_debounced_slider_with_cb(
+                &sound_slider,
+                &vol_debounce,
+                on_toast.clone(),
+                move |pct| {
+                    val.set(pct);
+                    if !sl.is_muted() {
+                        lbl.set_label(&format!("{pct}%"));
+                    }
+                },
+                |pct| system::set_sink_volume(pct),
+            );
+        }
         sound_box.append(&sound_hdr);
         sound_box.append(&sound_slider.widget);
         main_page.append(&sound_box);
@@ -327,14 +350,19 @@ impl ActionCenterPanel {
         // Display box with SplitSlider
         let display_box = GtkBox::new(Orientation::Vertical, 10);
         display_box.add_css_class("iv2-box");
-        let display_hdr = make_section_link("Display", "display", &stack);
+        let (display_hdr, display_pct_lbl) =
+            make_section_link_with_value("Display", "display", &stack);
         let display_slider = SplitSlider::new(0.5, "󰃠");
-        wire_debounced_slider(
-            &display_slider,
-            &bright_debounce,
-            on_toast.clone(),
-            |pct| system::set_brightness(pct.max(1)),
-        );
+        {
+            let lbl = display_pct_lbl.clone();
+            wire_debounced_slider_with_cb(
+                &display_slider,
+                &bright_debounce,
+                on_toast.clone(),
+                move |pct| lbl.set_label(&format!("{}%", pct.max(1))),
+                |pct| system::set_brightness(pct.max(1)),
+            );
+        }
         display_box.append(&display_hdr);
         display_box.append(&display_slider.widget);
         main_page.append(&display_box);
@@ -382,12 +410,23 @@ impl ActionCenterPanel {
         let out_lbl = section_caption("Output");
         let sound_outputs_box = GtkBox::new(Orientation::Vertical, 8);
         let sound_out_slider = SplitSlider::new(0.5, "󰕾");
-        wire_debounced_slider(
-            &sound_out_slider,
-            &vol_debounce,
-            on_toast.clone(),
-            |pct| system::set_sink_volume(pct),
-        );
+        {
+            let lbl = sound_pct_lbl.clone();
+            let val = sound_pct_val.clone();
+            let sl = sound_slider.clone();
+            wire_debounced_slider_with_cb(
+                &sound_out_slider,
+                &vol_debounce,
+                on_toast.clone(),
+                move |pct| {
+                    val.set(pct);
+                    if !sl.is_muted() {
+                        lbl.set_label(&format!("{pct}%"));
+                    }
+                },
+                |pct| system::set_sink_volume(pct),
+            );
+        }
 
         let in_lbl = section_caption("Input");
         let sound_inputs_box = GtkBox::new(Orientation::Vertical, 8);
@@ -735,7 +774,10 @@ impl ActionCenterPanel {
             dnd_on,
             night_btn,
             sound_slider,
+            sound_pct_lbl,
+            sound_pct_val,
             display_slider,
+            display_pct_lbl,
             sound_outputs_box,
             sound_inputs_box,
             sound_apps_box,
@@ -799,6 +841,11 @@ impl ActionCenterPanel {
                 let ico = if next_muted { "󰝟" } else { "󰕾" };
                 p_m.sound_slider.set_icon(ico);
                 p_m.sound_out_slider.set_icon(ico);
+                p_m.sound_pct_lbl.set_label(&if next_muted {
+                    "Muted".to_string()
+                } else {
+                    format!("{}%", p_m.sound_pct_val.get())
+                });
                 let t_cb = p_m.on_toast.clone();
                 spawn_task(system::toggle_sink_mute, move |res| {
                     if let Err(err) = res {
@@ -1181,6 +1228,12 @@ impl ActionCenterPanel {
             } else {
                 "󰕾"
             };
+            self.sound_pct_val.set(sink.percent);
+            self.sound_pct_lbl.set_label(&if is_muted {
+                "Muted".to_string()
+            } else {
+                format!("{}%", sink.percent)
+            });
             self.sound_slider.set_value(pct);
             self.sound_slider.set_muted(is_muted);
             self.sound_slider.set_icon(ico);
@@ -1193,6 +1246,7 @@ impl ActionCenterPanel {
         }
         if let Some(bright) = snap.brightness_pct {
             self.display_slider.set_value(bright as f64 / 100.0);
+            self.display_pct_lbl.set_label(&format!("{bright}%"));
         }
 
         let wifi_sub = if snap.wifi.powered {
@@ -1968,14 +2022,42 @@ impl ActionCenterPanel {
 }
 
 fn make_section_link(title: &str, target: &'static str, stack: &PageStack) -> Button {
+    let (btn, _) = make_section_link_inner(title, target, stack, false);
+    btn
+}
+
+fn make_section_link_with_value(
+    title: &str,
+    target: &'static str,
+    stack: &PageStack,
+) -> (Button, Label) {
+    let (btn, val) = make_section_link_inner(title, target, stack, true);
+    (btn, val.expect("value label requested"))
+}
+
+fn make_section_link_inner(
+    title: &str,
+    target: &'static str,
+    stack: &PageStack,
+    with_value: bool,
+) -> (Button, Option<Label>) {
     let row = GtkBox::new(Orientation::Horizontal, 6);
     let lbl = Label::new(Some(title));
     lbl.add_css_class("iv2-tile-title");
     lbl.set_halign(Align::Start);
     lbl.set_hexpand(true);
+    row.append(&lbl);
+    let val_lbl = if with_value {
+        let vl = Label::new(Some(""));
+        vl.add_css_class("iv2-sub");
+        vl.set_margin_end(4);
+        row.append(&vl);
+        Some(vl)
+    } else {
+        None
+    };
     let chev = Label::new(Some("󰅂"));
     chev.add_css_class("iv2-sub");
-    row.append(&lbl);
     row.append(&chev);
 
     let btn = Button::new();
@@ -1984,7 +2066,7 @@ fn make_section_link(title: &str, target: &'static str, stack: &PageStack) -> Bu
     btn.set_child(Some(&row));
     let st = stack.clone();
     btn.connect_clicked(move |_| st.set_visible_child_name(target));
-    btn
+    (btn, val_lbl)
 }
 
 fn section_caption(text: &str) -> Label {
@@ -2006,6 +2088,16 @@ fn wire_debounced_slider(
     toast: Rc<dyn Fn(&str, bool)>,
     apply: impl Fn(u8) -> Result<(), String> + Send + Sync + 'static,
 ) {
+    wire_debounced_slider_with_cb(slider, debounce_gen, toast, |_| {}, apply);
+}
+
+fn wire_debounced_slider_with_cb(
+    slider: &SplitSlider,
+    debounce_gen: &Rc<Cell<u64>>,
+    toast: Rc<dyn Fn(&str, bool)>,
+    on_pct: impl Fn(u8) + 'static,
+    apply: impl Fn(u8) -> Result<(), String> + Send + Sync + 'static,
+) {
     // Throttle instead of pure debounce: apply immediately on drag start and
     // every ~50ms while sliding, plus one trailing apply so the final value sticks.
     let apply = std::sync::Arc::new(apply);
@@ -2018,6 +2110,7 @@ fn wire_debounced_slider(
     slider.set_on_change(move |frac| {
         let pct = (frac.clamp(0.0, 1.0) * 100.0).round() as u8;
         latest_pct.set(pct);
+        on_pct(pct);
         let tok = deb.get().wrapping_add(1);
         deb.set(tok);
 

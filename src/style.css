@@ -138,9 +138,10 @@ button.iv2-tile-icon {
 button.iv2-quick-btn {
     background-color: @surface;
     color: @text;
-    border-radius: 30px;
+    border-radius: 999px;
     border: none;
     box-shadow: none;
+    min-width: 56px;
     min-height: 56px;
     font-size: 19px;
     padding: 0px;
