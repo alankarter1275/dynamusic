@@ -1925,8 +1925,28 @@ button.iv2-theme-card.selected {
 .iv2-theme-name {
     color: @text;
     font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
+}
+
+button.iv2-theme-filter-btn {
+    background-color: @surface;
+    color: @text_dim;
+    border: none;
+    border-radius: 12px;
+    padding: 3px 10px;
+    min-height: 24px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+}
+button.iv2-theme-filter-btn:hover {
+    background-color: @surface_high;
+    color: @text;
+}
+button.iv2-theme-filter-btn.active {
+    background-color: @accent;
+    color: @on_accent;
 }
 
 /* --- STAGE 5B: UPDATED DROP TRAY (15 & 16 PNGs) --- */

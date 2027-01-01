@@ -6,7 +6,7 @@
 //! directly from `~/.config/sway/current_wallpaper`.
 
 use crate::page_stack::{CascadeBox, SlideItem};
-use crate::theme::{self, Theme};
+use crate::theme::{self, Theme, ThemeScheme};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
@@ -22,6 +22,13 @@ use std::rc::Rc;
 
 const WALLPAPER_ID: &str = "wallpaper";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SchemeFilter {
+    All,
+    Dark,
+    Light,
+}
+
 #[derive(Clone)]
 pub struct ThemePickerPanel {
     pub container: GtkBox,
@@ -29,6 +36,9 @@ pub struct ThemePickerPanel {
     search_entry: Entry,
     count_label: Label,
     pub cards_box: CascadeBox,
+    scroll: ScrolledWindow,
+    filter_btns: [(SchemeFilter, Button); 3],
+    active_filter: Rc<Cell<SchemeFilter>>,
     all_themes: Rc<RefCell<Vec<Theme>>>,
     visible_themes: Rc<RefCell<Vec<Theme>>>,
     card_buttons: Rc<RefCell<Vec<Button>>>,
@@ -62,8 +72,28 @@ impl ThemePickerPanel {
         search_entry.set_hexpand(true);
         let count_label = Label::new(Some(""));
         count_label.add_css_class("iv2-meta");
+
+        let filter_row = GtkBox::new(Orientation::Horizontal, 4);
+        filter_row.set_valign(Align::Center);
+        let make_filter_btn = |label: &str, active: bool| {
+            let b = Button::with_label(label);
+            b.add_css_class("iv2-theme-filter-btn");
+            if active {
+                b.add_css_class("active");
+            }
+            b.set_can_focus(false);
+            b
+        };
+        let f_all = make_filter_btn("All", true);
+        let f_dark = make_filter_btn("Dark", false);
+        let f_light = make_filter_btn("Light", false);
+        filter_row.append(&f_all);
+        filter_row.append(&f_dark);
+        filter_row.append(&f_light);
+
         top_row.append(&search_ico);
         top_row.append(&search_entry);
+        top_row.append(&filter_row);
         top_row.append(&count_label);
 
         let top_slot = SlideItem::new(&top_row);
@@ -73,7 +103,7 @@ impl ThemePickerPanel {
         scroll.set_policy(PolicyType::Automatic, PolicyType::Never);
         scroll.set_hexpand(true);
         let cards_box = CascadeBox::new_horizontal(10, false);
-        cards_box.set_halign(Align::Center);
+        cards_box.set_halign(Align::Start);
         cards_box.set_valign(Align::Center);
         scroll.set_child(Some(&cards_box));
 
@@ -86,6 +116,12 @@ impl ThemePickerPanel {
         let active_id = Rc::new(RefCell::new(
             read_saved_theme_id().unwrap_or_else(|| "ariadne".to_string()),
         ));
+        let active_filter = Rc::new(Cell::new(SchemeFilter::All));
+        let filter_btns = [
+            (SchemeFilter::All, f_all),
+            (SchemeFilter::Dark, f_dark),
+            (SchemeFilter::Light, f_light),
+        ];
 
         let panel = Self {
             container,
@@ -93,6 +129,9 @@ impl ThemePickerPanel {
             search_entry,
             count_label,
             cards_box,
+            scroll,
+            filter_btns,
+            active_filter,
             all_themes: Rc::new(RefCell::new(list)),
             visible_themes: Rc::new(RefCell::new(Vec::new())),
             card_buttons: Rc::new(RefCell::new(Vec::new())),
@@ -102,6 +141,14 @@ impl ThemePickerPanel {
             on_toast,
             on_close,
         };
+
+        for (mode, btn) in &panel.filter_btns {
+            let p = panel.clone();
+            let m = *mode;
+            btn.connect_clicked(move |_| {
+                p.set_filter(m);
+            });
+        }
 
         // Intercept Left/Right at capture phase so arrows move cards immediately
         // even while the search box holds keyboard focus for typing.
@@ -211,6 +258,20 @@ impl ThemePickerPanel {
         }
     }
 
+    fn set_filter(&self, filter: SchemeFilter) {
+        self.active_filter.set(filter);
+        for (m, b) in &self.filter_btns {
+            if *m == filter {
+                b.add_css_class("active");
+            } else {
+                b.remove_css_class("active");
+            }
+        }
+        let query = self.search_entry.text().to_string();
+        self.rebuild_cards(&query);
+        self.scroll.hadjustment().set_value(0.0);
+    }
+
     fn set_selected(&self, idx: usize) {
         let btns = self.card_buttons.borrow();
         let clamped = idx.min(btns.len().saturating_sub(1));
@@ -226,15 +287,45 @@ impl ThemePickerPanel {
         drop(btns);
         self.count_label
             .set_label(&format!("{}/{} · Enter to apply", clamped + 1, total));
+        let card_step = 148.0; // 138px card + 10px gap
+        let adj = self.scroll.hadjustment();
+        let page = adj.page_size();
+        if page > 0.0 {
+            let left = clamped as f64 * card_step;
+            let right = left + 138.0;
+            let cur = adj.value();
+            if left < cur {
+                adj.set_value(left);
+            } else if right > cur + page {
+                adj.set_value((right - page).max(0.0));
+            }
+        }
     }
 
     fn rebuild_cards(&self, query: &str) {
         self.cards_box.remove_all();
         self.card_buttons.borrow_mut().clear();
 
-        let filtered = theme::search_themes(query, &self.all_themes.borrow());
+        let filter = self.active_filter.get();
+        let filtered: Vec<Theme> = theme::search_themes(query, &self.all_themes.borrow())
+            .into_iter()
+            .filter(|t| {
+                t.id == WALLPAPER_ID
+                    || match filter {
+                        SchemeFilter::All => true,
+                        SchemeFilter::Dark => t.scheme == ThemeScheme::Dark,
+                        SchemeFilter::Light => t.scheme == ThemeScheme::Light,
+                    }
+            })
+            .collect();
         *self.visible_themes.borrow_mut() = filtered.clone();
         self.selected_idx.set(0);
+
+        self.cards_box.set_halign(if filtered.len() <= 6 {
+            Align::Center
+        } else {
+            Align::Start
+        });
 
         if filtered.is_empty() {
             self.count_label.set_label("0/0");
@@ -252,18 +343,22 @@ impl ThemePickerPanel {
                 btn.add_css_class("selected");
             }
             btn.set_can_focus(false);
-            btn.set_size_request(130, 96);
+            btn.set_size_request(138, 96);
 
             let overlay = Overlay::new();
-            let col = GtkBox::new(Orientation::Vertical, 12);
+            overlay.set_hexpand(true);
+            overlay.set_vexpand(true);
+            let col = GtkBox::new(Orientation::Vertical, 10);
             col.set_halign(Align::Center);
             col.set_valign(Align::Center);
 
-            // 5 live swatch dots drawn cleanly in Cairo
+            // Live mini palette pill (bg_surface + 5 swatch dots) drawn in Cairo
             let dots = DrawingArea::new();
-            dots.set_content_width(78);
-            dots.set_content_height(14);
+            dots.set_content_width(92);
+            dots.set_content_height(26);
             dots.set_halign(Align::Center);
+            let bg_col = hex_to_rgb(&th.bg_surface);
+            let border_col = hex_to_rgb(&th.border);
             let sw_colors: [(f64, f64, f64); 5] = [
                 hex_to_rgb(&th.swatches[0]),
                 hex_to_rgb(&th.swatches[1]),
@@ -271,12 +366,37 @@ impl ThemePickerPanel {
                 hex_to_rgb(&th.swatches[3]),
                 hex_to_rgb(&th.swatches[4]),
             ];
-            dots.set_draw_func(move |_, cr, _w, h| {
-                let cy = h as f64 / 2.0;
-                for (idx, &(r, g, b)) in sw_colors.iter().enumerate() {
-                    let cx = 7.0 + idx as f64 * 16.0;
-                    cr.set_source_rgb(r, g, b);
-                    cr.arc(cx, cy, 5.5, 0.0, std::f64::consts::TAU);
+            dots.set_draw_func(move |_, cr, w, h| {
+                let wf = w as f64;
+                let hf = h as f64;
+                let r = hf / 2.0;
+                cr.new_sub_path();
+                cr.arc(
+                    wf - r,
+                    r,
+                    r - 0.5,
+                    -std::f64::consts::FRAC_PI_2,
+                    std::f64::consts::FRAC_PI_2,
+                );
+                cr.arc(
+                    r,
+                    r,
+                    r - 0.5,
+                    std::f64::consts::FRAC_PI_2,
+                    3.0 * std::f64::consts::FRAC_PI_2,
+                );
+                cr.close_path();
+                cr.set_source_rgb(bg_col.0, bg_col.1, bg_col.2);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgb(border_col.0, border_col.1, border_col.2);
+                cr.set_line_width(1.0);
+                let _ = cr.stroke();
+
+                let cy = hf / 2.0;
+                for (idx, &(cr_r, cr_g, cr_b)) in sw_colors.iter().enumerate() {
+                    let cx = 14.0 + idx as f64 * 16.0;
+                    cr.set_source_rgb(cr_r, cr_g, cr_b);
+                    cr.arc(cx, cy, 5.2, 0.0, std::f64::consts::TAU);
                     let _ = cr.fill();
                 }
             });
@@ -284,10 +404,12 @@ impl ThemePickerPanel {
             let label_txt = if th.id == WALLPAPER_ID {
                 "from wallpaper".to_string()
             } else {
-                th.id.clone()
+                th.name.clone()
             };
             let lbl = Label::new(Some(&label_txt));
             lbl.add_css_class("iv2-theme-name");
+            lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            lbl.set_max_width_chars(18);
 
             col.append(&dots);
             col.append(&lbl);

@@ -83,11 +83,6 @@ pub fn read_wifi_signal_dbm() -> Option<i32> {
     None
 }
 
-/// Read live Wi-Fi RSSI directly from `/proc/net/wireless` (zero subprocess overhead).
-pub fn read_wifi_signal_bars() -> Option<u8> {
-    read_wifi_signal_dbm().map(wifi_bars_from_rssi)
-}
-
 /// Read the connected Wi-Fi SSID via `iw dev <iface> link` (used on connect/startup only).
 pub fn read_wifi_ssid(iface: &str) -> Option<String> {
     let out = run_capture("iw", &["dev", iface, "link"])?;
