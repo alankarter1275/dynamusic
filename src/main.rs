@@ -1765,6 +1765,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             move |id, key| {
                 if let Some(s) = srv_act.borrow().as_ref() {
                     s.emit_action_invoked(id, &key);
+                    s.emit_closed(id, notifications::CLOSE_REASON_DISMISSED);
                 }
                 ns_act.borrow_mut().remove(id);
                 let items: Vec<_> = ns_act.borrow().history().to_vec();
