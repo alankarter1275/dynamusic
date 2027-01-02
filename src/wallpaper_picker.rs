@@ -18,8 +18,8 @@ use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::glib::{self, Propagation};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, EventControllerKey, Label, Orientation, Overlay,
-    Picture, PolicyType, PropagationPhase, ScrolledWindow, Stack,
+    Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerKey, Label, Orientation,
+    Overlay, Picture, PolicyType, PropagationPhase, ScrolledWindow, Stack,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -34,7 +34,6 @@ const THUMB_W: i32 = 280;
 const THUMB_H: i32 = 160;
 const CARD_W: i32 = 168;
 const CARD_H: i32 = 108;
-const CARD_STEP: f64 = 178.0; // CARD_W + 10px gap
 
 #[derive(Debug, Clone)]
 pub struct WallpaperEntry {
@@ -563,12 +562,44 @@ impl WallpaperPickerPanel {
             overlay.set_vexpand(true);
 
             if let Some(thumb_path) = cached_thumb_path(&cache, &idx, entry) {
-                let pic = Picture::for_filename(&thumb_path);
-                pic.set_content_fit(ContentFit::Cover);
-                pic.set_can_shrink(true);
-                pic.add_css_class("iv2-wp-thumb");
-                pic.set_size_request(CARD_W - 8, CARD_H - 8);
-                overlay.set_child(Some(&pic));
+                if let Ok(pb) = Pixbuf::from_file(&thumb_path) {
+                    let area = DrawingArea::new();
+                    area.set_content_width(CARD_W - 12);
+                    area.set_content_height(CARD_H - 12);
+                    area.set_halign(Align::Center);
+                    area.set_valign(Align::Center);
+                    area.set_draw_func(move |_, cr, w, h| {
+                        let wf = w as f64;
+                        let hf = h as f64;
+                        let r = 14.0_f64;
+                        cr.new_sub_path();
+                        cr.arc(wf - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+                        cr.arc(wf - r, hf - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+                        cr.arc(r, hf - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+                        cr.arc(
+                            r,
+                            r,
+                            r,
+                            std::f64::consts::PI,
+                            3.0 * std::f64::consts::FRAC_PI_2,
+                        );
+                        cr.close_path();
+                        cr.clip();
+
+                        let pw = pb.width() as f64;
+                        let ph = pb.height() as f64;
+                        if pw > 0.0 && ph > 0.0 {
+                            let scale = (wf / pw).max(hf / ph);
+                            let ox = (wf - pw * scale) / 2.0;
+                            let oy = (hf - ph * scale) / 2.0;
+                            cr.translate(ox, oy);
+                            cr.scale(scale, scale);
+                            let _ = cr.set_source_pixbuf(&pb, 0.0, 0.0);
+                            let _ = cr.paint();
+                        }
+                    });
+                    overlay.set_child(Some(&area));
+                }
             } else {
                 missing_count += 1;
                 let ph = GtkBox::new(Orientation::Vertical, 4);
@@ -643,20 +674,31 @@ impl WallpaperPickerPanel {
         }
         self.selected_idx.set(clamped);
         let total = btns.len();
+        let target_btn = btns.get(clamped).cloned();
         drop(btns);
         self.count_label
             .set_label(&format!("{}/{} · Space preview", clamped + 1, total));
-        let adj = self.scroll.hadjustment();
-        let page = adj.page_size();
-        if page > 0.0 {
-            let left = clamped as f64 * CARD_STEP;
-            let right = left + CARD_W as f64;
-            let cur = adj.value();
-            if left < cur {
-                adj.set_value(left);
-            } else if right > cur + page {
-                adj.set_value((right - page).max(0.0));
-            }
+        if let Some(btn) = target_btn {
+            let scroll = self.scroll.clone();
+            let cards = self.cards_box.clone();
+            glib::idle_add_local_once(move || {
+                let adj = scroll.hadjustment();
+                let page = adj.page_size();
+                if page <= 0.0 {
+                    return;
+                }
+                if let Some(b) = btn.compute_bounds(&cards) {
+                    let left = (b.x() as f64 - 6.0).max(0.0);
+                    let right = b.x() as f64 + b.width() as f64 + 6.0;
+                    let cur = adj.value();
+                    let max_val = (adj.upper() - page).max(0.0);
+                    if left < cur {
+                        adj.set_value(left.clamp(0.0, max_val));
+                    } else if right > cur + page {
+                        adj.set_value((right - page).clamp(0.0, max_val));
+                    }
+                }
+            });
         }
     }
 

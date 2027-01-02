@@ -298,21 +298,31 @@ impl ThemePickerPanel {
         }
         self.selected_idx.set(clamped);
         let total = btns.len();
+        let target_btn = btns.get(clamped).cloned();
         drop(btns);
         self.count_label
             .set_label(&format!("{}/{} · Enter to apply", clamped + 1, total));
-        let card_step = 148.0; // 138px card + 10px gap
-        let adj = self.scroll.hadjustment();
-        let page = adj.page_size();
-        if page > 0.0 {
-            let left = clamped as f64 * card_step;
-            let right = left + 138.0;
-            let cur = adj.value();
-            if left < cur {
-                adj.set_value(left);
-            } else if right > cur + page {
-                adj.set_value((right - page).max(0.0));
-            }
+        if let Some(btn) = target_btn {
+            let scroll = self.scroll.clone();
+            let cards = self.cards_box.clone();
+            glib::idle_add_local_once(move || {
+                let adj = scroll.hadjustment();
+                let page = adj.page_size();
+                if page <= 0.0 {
+                    return;
+                }
+                if let Some(b) = btn.compute_bounds(&cards) {
+                    let left = (b.x() as f64 - 6.0).max(0.0);
+                    let right = b.x() as f64 + b.width() as f64 + 6.0;
+                    let cur = adj.value();
+                    let max_val = (adj.upper() - page).max(0.0);
+                    if left < cur {
+                        adj.set_value(left.clamp(0.0, max_val));
+                    } else if right > cur + page {
+                        adj.set_value((right - page).clamp(0.0, max_val));
+                    }
+                }
+            });
         }
     }
 
