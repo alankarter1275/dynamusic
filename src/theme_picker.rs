@@ -42,6 +42,7 @@ pub struct ThemePickerPanel {
     all_themes: Rc<RefCell<Vec<Theme>>>,
     visible_themes: Rc<RefCell<Vec<Theme>>>,
     card_buttons: Rc<RefCell<Vec<Button>>>,
+    card_css: gtk4::CssProvider,
     selected_idx: Rc<Cell<usize>>,
     active_id: Rc<RefCell<String>>,
     on_apply: Rc<dyn Fn(Theme)>,
@@ -123,6 +124,15 @@ impl ThemePickerPanel {
             (SchemeFilter::Light, f_light),
         ];
 
+        let card_css = gtk4::CssProvider::new();
+        if let Some(display) = gtk4::gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &card_css,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+
         let panel = Self {
             container,
             top_slot,
@@ -135,6 +145,7 @@ impl ThemePickerPanel {
             all_themes: Rc::new(RefCell::new(list)),
             visible_themes: Rc::new(RefCell::new(Vec::new())),
             card_buttons: Rc::new(RefCell::new(Vec::new())),
+            card_css,
             selected_idx: Rc::new(Cell::new(0)),
             active_id,
             on_apply,
@@ -360,9 +371,19 @@ impl ThemePickerPanel {
         }
 
         let active = self.active_id.borrow().clone();
+        let mut css_buf = String::with_capacity(filtered.len() * 240);
         for (i, th) in filtered.iter().enumerate() {
+            let cls = format!("tp-card-{i}");
+            css_buf.push_str(&format!(
+                "button.iv2-theme-card.{cls} {{ background-color: {}; border-color: {}; }}\n\
+                 button.iv2-theme-card.{cls}:hover {{ background-color: {}; }}\n\
+                 button.iv2-theme-card.{cls}.selected {{ border-color: @accent; }}\n\
+                 button.iv2-theme-card.{cls} .iv2-theme-name {{ color: {}; }}\n",
+                th.bg_surface, th.border, th.bg_elevated, th.fg_main
+            ));
             let btn = Button::new();
             btn.add_css_class("iv2-theme-card");
+            btn.add_css_class(&cls);
             if i == 0 {
                 btn.add_css_class("selected");
             }
@@ -378,13 +399,11 @@ impl ThemePickerPanel {
             col.set_halign(Align::Center);
             col.set_valign(Align::Center);
 
-            // Live mini palette pill (bg_surface + 5 swatch dots) drawn in Cairo
+            // 5 swatch dots floating directly on the theme-colored card
             let dots = DrawingArea::new();
-            dots.set_content_width(92);
-            dots.set_content_height(26);
+            dots.set_content_width(94);
+            dots.set_content_height(22);
             dots.set_halign(Align::Center);
-            let bg_col = hex_to_rgb(&th.bg_surface);
-            let border_col = hex_to_rgb(&th.border);
             let sw_colors: [(f64, f64, f64); 5] = [
                 hex_to_rgb(&th.swatches[0]),
                 hex_to_rgb(&th.swatches[1]),
@@ -395,34 +414,13 @@ impl ThemePickerPanel {
             dots.set_draw_func(move |_, cr, w, h| {
                 let wf = w as f64;
                 let hf = h as f64;
-                let r = hf / 2.0;
-                cr.new_sub_path();
-                cr.arc(
-                    wf - r,
-                    r,
-                    r - 0.5,
-                    -std::f64::consts::FRAC_PI_2,
-                    std::f64::consts::FRAC_PI_2,
-                );
-                cr.arc(
-                    r,
-                    r,
-                    r - 0.5,
-                    std::f64::consts::FRAC_PI_2,
-                    3.0 * std::f64::consts::FRAC_PI_2,
-                );
-                cr.close_path();
-                cr.set_source_rgb(bg_col.0, bg_col.1, bg_col.2);
-                let _ = cr.fill_preserve();
-                cr.set_source_rgb(border_col.0, border_col.1, border_col.2);
-                cr.set_line_width(1.0);
-                let _ = cr.stroke();
-
                 let cy = hf / 2.0;
+                let step = 18.0;
+                let start_x = (wf - step * 4.0) / 2.0;
                 for (idx, &(cr_r, cr_g, cr_b)) in sw_colors.iter().enumerate() {
-                    let cx = 14.0 + idx as f64 * 16.0;
+                    let cx = start_x + idx as f64 * step;
                     cr.set_source_rgb(cr_r, cr_g, cr_b);
-                    cr.arc(cx, cy, 5.2, 0.0, std::f64::consts::TAU);
+                    cr.arc(cx, cy, 6.0, 0.0, std::f64::consts::TAU);
                     let _ = cr.fill();
                 }
             });
@@ -460,6 +458,7 @@ impl ThemePickerPanel {
             self.card_buttons.borrow_mut().push(btn);
         }
 
+        self.card_css.load_from_data(&css_buf);
         self.set_selected(0);
     }
 }
