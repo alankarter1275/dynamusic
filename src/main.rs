@@ -410,7 +410,7 @@ fn launcher_subpage_size(sub: &str) -> (i32, i32) {
         "battery" | "battery-card-mode" => (430, 188),
         "timer" | "timer-card-mode" => (430, 256),
         "weather" | "weather-card-mode" => (430, 346),
-        _ => (430, 410),
+        _ => (430, 367),
     }
 }
 
@@ -1648,11 +1648,16 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
     };
     launcher_panel.set_on_subpage_change({
         let wc_lp = win_ctrl.clone();
+        let lp_sz = launcher_panel.clone();
         move |mode_cls| {
             if wc_lp.active_room() != Room::Launcher {
                 return;
             }
-            let (w, h) = launcher_subpage_size(mode_cls);
+            let (w, h) = if mode_cls == "launcher-card-mode" {
+                (430, lp_sz.preferred_search_height())
+            } else {
+                launcher_subpage_size(mode_cls)
+            };
             wc_lp.morph_card_size(w, h);
         }
     });

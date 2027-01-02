@@ -1688,16 +1688,62 @@ scrollbar, scrollbar contents, scrollbar slider {
     min-height: 54px;
 }
 
+/* --- MINIMAL APP LAUNCHER LAYOUT --- */
+.iv2-launcher-panel {
+    padding: 4px 8px 8px 8px;
+}
+
+.iv2-launcher-search-row {
+    min-height: 44px;
+    padding: 0px 8px 0px 10px;
+}
+
+.iv2-launcher-search-ico {
+    color: @text_dim;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 16px;
+}
+
+entry.iv2-launcher-search,
+entry.iv2-launcher-search:focus,
+entry.iv2-launcher-search:focus-within {
+    background: transparent;
+    border: none;
+    outline: none;
+    outline-width: 0px;
+    box-shadow: none;
+    min-height: 44px;
+    padding: 0px 4px;
+    color: @text;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 15px;
+    font-weight: 500;
+}
+entry.iv2-launcher-search > text,
+entry.iv2-launcher-search > text:focus {
+    outline: none;
+    outline-width: 0px;
+    box-shadow: none;
+    border: none;
+    background: transparent;
+}
+
+.iv2-launcher-divider {
+    min-height: 1px;
+    background-color: alpha(@fg_main, 0.10);
+    margin: 0px 0px 6px 0px;
+}
+
 button.iv2-list-row {
     background: transparent;
     border: none;
     box-shadow: none;
-    border-radius: 20px;
-    padding: 8px 10px 8px 7px;
+    border-radius: 10px;
+    padding: 6px 10px 6px 0px;
     transition: background-color 120ms ease;
 }
 button.iv2-list-row:hover {
-    background-color: alpha(@surface, 0.75);
+    background-color: alpha(@surface, 0.72);
 }
 button.iv2-list-row.selected {
     background-color: @selected;
@@ -1708,14 +1754,13 @@ button.iv2-list-row.selected {
     min-height: 0px;
     border-radius: 999px;
     background-color: transparent;
-    transition: min-height 140ms ease, background-color 140ms ease;
+    margin: 5px 0px 5px 0px;
+    transition: background-color 120ms ease;
 }
 button.iv2-list-row:hover .iv2-row-pill {
-    min-height: 16px;
     background-color: alpha(@accent, 0.72);
 }
 button.iv2-list-row.selected .iv2-row-pill {
-    min-height: 22px;
     background-color: @accent;
 }
 

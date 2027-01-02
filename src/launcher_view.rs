@@ -87,6 +87,7 @@ pub struct LauncherPanel {
     apps_reordered: Rc<Cell<bool>>,
     current_results: Rc<RefCell<Vec<LauncherResult>>>,
     selected_idx: Rc<Cell<usize>>,
+    last_result_count: Rc<Cell<usize>>,
     row_widgets: Rc<RefCell<Vec<Button>>>,
     terminal_cmd: String,
 
@@ -129,34 +130,42 @@ impl LauncherPanel {
         container.append(&stack);
 
         // ====================================================================
-        // Page 1: Search / App Launcher / Command list (12 & 18)
+        // Page 1: Search / App Launcher / Command list (minimal Raycast layout)
         // ====================================================================
-        let search_page = GtkBox::new(Orientation::Vertical, 12);
-        search_page.add_css_class("iv2-panel");
+        let search_page = GtkBox::new(Orientation::Vertical, 0);
+        search_page.add_css_class("iv2-launcher-panel");
 
         let search_row = GtkBox::new(Orientation::Horizontal, 8);
+        search_row.add_css_class("iv2-launcher-search-row");
         search_row.set_valign(Align::Center);
         let calc_back_btn = crate::island_widgets::round_btn("‹", "Back (Alt+Esc)");
         calc_back_btn.set_visible(false);
+        let search_ico = Label::new(Some("󰍉"));
+        search_ico.add_css_class("iv2-launcher-search-ico");
+        search_ico.set_valign(Align::Center);
         let entry = Entry::new();
-        entry.add_css_class("iv2-search-field");
+        entry.add_css_class("iv2-launcher-search");
         entry.set_placeholder_text(Some("Search apps, math, or > for commands…"));
         entry.set_hexpand(true);
         search_row.append(&calc_back_btn);
+        search_row.append(&search_ico);
         search_row.append(&entry);
+
+        let search_divider = GtkBox::new(Orientation::Horizontal, 0);
+        search_divider.add_css_class("iv2-launcher-divider");
 
         let results_box = GtkBox::new(Orientation::Vertical, 0);
         results_box.set_valign(Align::Start);
-        let app_results_box = GtkBox::new(Orientation::Vertical, 4);
+        let app_results_box = GtkBox::new(Orientation::Vertical, 2);
         app_results_box.set_valign(Align::Start);
-        let dynamic_results_box = GtkBox::new(Orientation::Vertical, 4);
+        let dynamic_results_box = GtkBox::new(Orientation::Vertical, 2);
         dynamic_results_box.set_valign(Align::Start);
         dynamic_results_box.set_visible(false);
         results_box.append(&app_results_box);
         results_box.append(&dynamic_results_box);
         let scroll = ScrolledWindow::new();
         scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        scroll.set_max_content_height(312);
+        scroll.set_max_content_height(302);
         scroll.set_propagate_natural_height(true);
         scroll.set_child(Some(&results_box));
         let smooth_scroll = crate::island_widgets::SmoothScroll::new(&scroll, scroll.vadjustment());
@@ -195,6 +204,7 @@ impl LauncherPanel {
         conv_card.append(&conv_hint);
 
         search_page.append(&search_row);
+        search_page.append(&search_divider);
         search_page.append(&calc_card);
         search_page.append(&conv_card);
         search_page.append(&scroll);
@@ -702,6 +712,7 @@ impl LauncherPanel {
             apps_reordered: Rc::new(Cell::new(false)),
             current_results: Rc::new(RefCell::new(Vec::new())),
             selected_idx: Rc::new(Cell::new(0)),
+            last_result_count: Rc::new(Cell::new(6)),
             row_widgets: Rc::new(RefCell::new(Vec::new())),
             terminal_cmd: commands.terminal,
             on_subpage_change: Rc::new(RefCell::new(None)),
@@ -1005,6 +1016,16 @@ impl LauncherPanel {
         if let Some(cb) = self.on_subpage_change.borrow().as_ref() {
             cb(cls);
         }
+    }
+
+    /// Snug launcher height based on current visible result count (clamped to 6 rows).
+    pub fn preferred_search_height(&self) -> i32 {
+        let count = self.last_result_count.get();
+        if count == 0 {
+            return 192;
+        }
+        let rows = count.min(6) as i32;
+        69 + rows * 48 + (rows - 1) * 2
     }
 
     pub fn open_mode(&self, mode: &str) {
@@ -1323,7 +1344,8 @@ impl LauncherPanel {
         h.set_valign(Align::Center);
         let pill = GtkBox::new(Orientation::Vertical, 0);
         pill.add_css_class("iv2-row-pill");
-        pill.set_valign(Align::Center);
+        pill.set_valign(Align::Fill);
+        pill.set_vexpand(true);
         let col = GtkBox::new(Orientation::Vertical, 1);
         col.set_hexpand(true);
         col.set_valign(Align::Center);
@@ -1405,6 +1427,7 @@ impl LauncherPanel {
             && visible.iter().all(|item| matches!(item, LauncherResult::App(_)));
 
         *self.current_results.borrow_mut() = visible.clone();
+        self.last_result_count.set(visible.len());
         self.selected_idx.set(0);
         self.smooth_scroll.snap(0.0);
 
