@@ -209,18 +209,90 @@ fn write_file(path: &Path, contents: &str) -> std::io::Result<()> {
     fs::write(path, contents)
 }
 
+fn hex_to_rgb_u8(hex: &str) -> Option<(u8, u8, u8)> {
+    let clean = strip_hash(hex);
+    if clean.len() < 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+fn srgb_channel_to_lin(c: u8) -> f64 {
+    let s = c as f64 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(hex: &str) -> f64 {
+    let Some((r, g, b)) = hex_to_rgb_u8(hex) else {
+        return 0.0;
+    };
+    0.2126 * srgb_channel_to_lin(r)
+        + 0.7152 * srgb_channel_to_lin(g)
+        + 0.0722 * srgb_channel_to_lin(b)
+}
+
+fn contrast_ratio(fg_hex: &str, bg_hex: &str) -> f64 {
+    let l1 = relative_luminance(fg_hex);
+    let l2 = relative_luminance(bg_hex);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Darkens a foreground color (preserving hue) on light backgrounds until it
+/// meets `min_ratio` WCAG contrast against `bg_hex`. Leaves dark themes intact.
+fn ensure_fg_contrast(fg_hex: &str, bg_hex: &str, scheme: ThemeScheme, min_ratio: f64) -> String {
+    if scheme != ThemeScheme::Light {
+        return fg_hex.to_string();
+    }
+    if contrast_ratio(fg_hex, bg_hex) >= min_ratio {
+        return fg_hex.to_string();
+    }
+    let Some((r0, g0, b0)) = hex_to_rgb_u8(fg_hex) else {
+        return fg_hex.to_string();
+    };
+    let mut factor = 0.94_f64;
+    for _ in 0..24 {
+        let r = (r0 as f64 * factor).round().clamp(0.0, 255.0) as u8;
+        let g = (g0 as f64 * factor).round().clamp(0.0, 255.0) as u8;
+        let b = (b0 as f64 * factor).round().clamp(0.0, 255.0) as u8;
+        let cand = format!("#{r:02x}{g:02x}{b:02x}");
+        if contrast_ratio(&cand, bg_hex) >= min_ratio {
+            return cand;
+        }
+        factor *= 0.88;
+    }
+    "#282828".to_string()
+}
+
 fn render_foot_palette_lines(t: &Theme) -> String {
+    let fg_s = ensure_fg_contrast(&t.fg_main, &t.bg_base, t.scheme, 7.0);
+    let red_s = ensure_fg_contrast(&t.danger, &t.bg_base, t.scheme, 4.8);
+    let grn_s = ensure_fg_contrast(&t.ok, &t.bg_base, t.scheme, 4.8);
+    let ylw_s = ensure_fg_contrast(&t.warn, &t.bg_base, t.scheme, 4.8);
+    let blu_s = ensure_fg_contrast(&t.accent, &t.bg_base, t.scheme, 4.8);
+    let mag_s = ensure_fg_contrast(&t.warm, &t.bg_base, t.scheme, 4.8);
+    let cyn_s = ensure_fg_contrast(&t.accent_text, &t.bg_base, t.scheme, 4.8);
+    let wht_s = ensure_fg_contrast(&t.fg_muted, &t.bg_base, t.scheme, 4.8);
+    let br_blk_s = ensure_fg_contrast(&t.fg_faint, &t.bg_base, t.scheme, 4.5);
+
     let bg = strip_hash(&t.bg_base);
-    let fg = strip_hash(&t.fg_main);
+    let fg = strip_hash(&fg_s);
     let blk = strip_hash(&t.bg_elevated);
-    let red = strip_hash(&t.danger);
-    let grn = strip_hash(&t.ok);
-    let ylw = strip_hash(&t.warn);
-    let blu = strip_hash(&t.accent);
-    let mag = strip_hash(&t.warm);
-    let cyn = strip_hash(&t.accent_text);
-    let wht = strip_hash(&t.fg_muted);
-    let br_blk = strip_hash(&t.fg_faint);
+    let red = strip_hash(&red_s);
+    let grn = strip_hash(&grn_s);
+    let ylw = strip_hash(&ylw_s);
+    let blu = strip_hash(&blu_s);
+    let mag = strip_hash(&mag_s);
+    let cyn = strip_hash(&cyn_s);
+    let wht = strip_hash(&wht_s);
+    let br_blk = strip_hash(&br_blk_s);
     let sel_bg = strip_hash(&t.selected);
     format!(
         "background={bg}\nforeground={fg}\n\
@@ -253,37 +325,66 @@ fn render_foot_popup_theme(t: &Theme) -> String {
 }
 
 fn build_osc_sequence(t: &Theme) -> String {
+    let fg = ensure_fg_contrast(&t.fg_main, &t.bg_base, t.scheme, 7.0);
+    let red = ensure_fg_contrast(&t.danger, &t.bg_base, t.scheme, 4.8);
+    let grn = ensure_fg_contrast(&t.ok, &t.bg_base, t.scheme, 4.8);
+    let ylw = ensure_fg_contrast(&t.warn, &t.bg_base, t.scheme, 4.8);
+    let blu = ensure_fg_contrast(&t.accent, &t.bg_base, t.scheme, 4.8);
+    let mag = ensure_fg_contrast(&t.warm, &t.bg_base, t.scheme, 4.8);
+    let cyn = ensure_fg_contrast(&t.accent_text, &t.bg_base, t.scheme, 4.8);
+    let wht = ensure_fg_contrast(&t.fg_muted, &t.bg_base, t.scheme, 4.8);
+    let br_blk = ensure_fg_contrast(&t.fg_faint, &t.bg_base, t.scheme, 4.5);
     format!(
         "\x1b]10;{}\x07\x1b]11;{}\x07\
 \x1b]4;0;{}\x07\x1b]4;1;{}\x07\x1b]4;2;{}\x07\x1b]4;3;{}\x07\
 \x1b]4;4;{}\x07\x1b]4;5;{}\x07\x1b]4;6;{}\x07\x1b]4;7;{}\x07\
 \x1b]4;8;{}\x07\x1b]4;9;{}\x07\x1b]4;10;{}\x07\x1b]4;11;{}\x07\
 \x1b]4;12;{}\x07\x1b]4;13;{}\x07\x1b]4;14;{}\x07\x1b]4;15;{}\x07",
-        t.fg_main,
+        fg,
         t.bg_base,
         t.bg_elevated,
-        t.danger,
-        t.ok,
-        t.warn,
-        t.accent,
-        t.warm,
-        t.accent_text,
-        t.fg_muted,
-        t.fg_faint,
-        t.danger,
-        t.ok,
-        t.warn,
-        t.accent,
-        t.warm,
-        t.accent_text,
-        t.fg_main
+        red,
+        grn,
+        ylw,
+        blu,
+        mag,
+        cyn,
+        wht,
+        br_blk,
+        red,
+        grn,
+        ylw,
+        blu,
+        mag,
+        cyn,
+        fg
     )
 }
 
 /// Sends OSC 10/11/4 color updates to open pseudo-terminals owned by the user
-/// so already-open `foot` windows recolor immediately.
+/// (and any attached `tmux` client TTYs) so already-open `foot` windows recolor
+/// immediately.
 fn push_live_osc_to_pts(t: &Theme) {
     let seq = build_osc_sequence(t);
+    let mut written = Vec::new();
+    if let Ok(out) = Command::new("tmux")
+        .args(["list-clients", "-F", "#{client_tty}"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        if out.status.success() {
+            for tty in String::from_utf8_lossy(&out.stdout).lines() {
+                let path = tty.trim();
+                if path.starts_with("/dev/pts/") {
+                    if let Ok(mut f) = fs::OpenOptions::new().write(true).open(path) {
+                        let _ = f.write_all(seq.as_bytes());
+                        written.push(path.to_string());
+                    }
+                }
+            }
+        }
+    }
     let Ok(entries) = fs::read_dir("/dev/pts") else {
         return;
     };
@@ -291,6 +392,10 @@ fn push_live_osc_to_pts(t: &Theme) {
         let name = entry.file_name();
         let Some(s) = name.to_str() else { continue };
         if !s.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let path_s = entry.path().to_string_lossy().into_owned();
+        if written.contains(&path_s) {
             continue;
         }
         if let Ok(mut f) = fs::OpenOptions::new().write(true).open(entry.path()) {
@@ -679,6 +784,11 @@ fn set_gtk_color_scheme(scheme: ThemeScheme) {
 }
 
 fn render_tmux_theme(t: &Theme) -> String {
+    let fg_muted = ensure_fg_contrast(&t.fg_muted, &t.bg_base, t.scheme, 4.8);
+    let accent = ensure_fg_contrast(&t.accent, &t.bg_base, t.scheme, 4.8);
+    let warn = ensure_fg_contrast(&t.warn, &t.bg_base, t.scheme, 4.8);
+    let ok = ensure_fg_contrast(&t.ok, &t.bg_base, t.scheme, 4.8);
+    let fg_faint = ensure_fg_contrast(&t.fg_faint, &t.bg_base, t.scheme, 4.5);
     format!(
         "# Generated by dynamusic ({})\n\
 set -g status-style bg=default,fg='{}'\n\
@@ -691,17 +801,17 @@ set -g pane-border-style fg='{}'\n\
 set -g pane-active-border-style fg='{}'\n\
 set -g tree-mode-border-style \"bg=default,fg={}\"\n",
         t.name,
-        t.fg_muted,
-        t.accent,
-        t.warn,
+        fg_muted,
+        accent,
+        warn,
         t.border,
-        t.accent,
-        t.ok,
-        t.fg_faint,
+        accent,
+        ok,
+        fg_faint,
         t.border,
         t.border,
-        t.accent,
-        t.fg_faint,
+        accent,
+        fg_faint,
     )
 }
 
@@ -790,7 +900,23 @@ mod tests {
         let t = &crate::theme::builtin_themes()[0];
         let ini = render_foot_theme(t);
         assert!(ini.contains("[colors-dark]"));
+        assert!(ini.contains("[colors-light]"));
         assert!(ini.contains("initial-color-theme=dark"));
         assert!(ini.contains("background=0B100E"));
+    }
+
+    #[test]
+    fn test_ensure_fg_contrast_light_theme() {
+        let dark_gold = ensure_fg_contrast("#D79921", "#FBF1C7", ThemeScheme::Light, 4.8);
+        assert!(
+            contrast_ratio(&dark_gold, "#FBF1C7") >= 4.8,
+            "got {dark_gold} contrast={}",
+            contrast_ratio(&dark_gold, "#FBF1C7")
+        );
+        // Dark theme colors are untouched.
+        assert_eq!(
+            ensure_fg_contrast("#FABD2F", "#141617", ThemeScheme::Dark, 4.8),
+            "#FABD2F"
+        );
     }
 }
