@@ -134,6 +134,7 @@ impl LauncherPanel {
         // ====================================================================
         let search_page = GtkBox::new(Orientation::Vertical, 0);
         search_page.add_css_class("iv2-launcher-panel");
+        search_page.set_vexpand(true);
 
         let search_row = GtkBox::new(Orientation::Horizontal, 8);
         search_row.add_css_class("iv2-launcher-search-row");
@@ -165,8 +166,8 @@ impl LauncherPanel {
         results_box.append(&dynamic_results_box);
         let scroll = ScrolledWindow::new();
         scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-        scroll.set_max_content_height(302);
-        scroll.set_propagate_natural_height(true);
+        scroll.set_vexpand(true);
+        scroll.set_propagate_natural_height(false);
         scroll.set_child(Some(&results_box));
         let smooth_scroll = crate::island_widgets::SmoothScroll::new(&scroll, scroll.vadjustment());
 
@@ -1300,6 +1301,7 @@ impl LauncherPanel {
                 {
                     let q = p.entry.text().to_string();
                     p.update_results(&q);
+                    p.emit_subpage_mode();
                 }
             }
         });
