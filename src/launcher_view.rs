@@ -1026,7 +1026,7 @@ impl LauncherPanel {
             return 192;
         }
         let rows = count.min(6) as i32;
-        69 + rows * 48 + (rows - 1) * 2
+        75 + rows * 48 + (rows - 1) * 2
     }
 
     pub fn open_mode(&self, mode: &str) {

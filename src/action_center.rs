@@ -469,7 +469,7 @@ impl ActionCenterPanel {
         // Keep Wi-Fi pinned to its target card height so `Open impala` never rides
         // the shrinking card bottom edge when navigating from a taller main page.
         wifi_page.set_valign(Align::Start);
-        wifi_page.set_size_request(-1, 496);
+        wifi_page.set_size_request(-1, 540);
         let st_wb = stack.clone();
         let (w_hdr, w_sw) = panel_header(
             "Wi-Fi",
@@ -560,7 +560,7 @@ impl ActionCenterPanel {
         let bt_page = GtkBox::new(Orientation::Vertical, 12);
         bt_page.add_css_class("iv2-panel");
         bt_page.set_valign(Align::Start);
-        bt_page.set_size_request(-1, 496);
+        bt_page.set_size_request(-1, 540);
         let st_bb = stack.clone();
         let (b_hdr, b_sw) = panel_header(
             "Bluetooth",
@@ -1553,6 +1553,8 @@ impl ActionCenterPanel {
                 "display" => self.refresh_display(),
                 _ => {}
             }
+            self.emit_subpage_mode();
+        } else if instant {
             self.emit_subpage_mode();
         }
     }

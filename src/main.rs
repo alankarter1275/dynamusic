@@ -410,7 +410,7 @@ fn launcher_subpage_size(sub: &str) -> (i32, i32) {
         "battery" | "battery-card-mode" => (430, 188),
         "timer" | "timer-card-mode" => (430, 256),
         "weather" | "weather-card-mode" => (430, 346),
-        _ => (430, 367),
+        _ => (430, 373),
     }
 }
 
@@ -1379,7 +1379,7 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
             let (w, h) = match mode_cls {
                 "coffee-active-card-mode" => (430, 258),
                 "coffee-card-mode" => (430, 212),
-                "list-card-mode" => (430, 496),
+                "list-card-mode" => (430, 540),
                 "wifi-pw-card-mode" => (430, 230),
                 "main-card-mode" => (430, ac_sz.main_height()),
                 _ => (430, 540),
