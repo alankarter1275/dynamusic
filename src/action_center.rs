@@ -2208,13 +2208,20 @@ fn spawn_tui(terminal: &str, tool: &str) -> Result<(), String> {
     for arg in parts {
         cmd.arg(arg);
     }
-    cmd.args(["-e", tool])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Failed to launch {tool}: {e}"))
+    cmd.args([
+        "-e",
+        "sh",
+        "-c",
+        "cat \"$HOME/.config/foot/colors.osc\" 2>/dev/null; exec \"$1\"",
+        "_",
+        tool,
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .map(|_| ())
+    .map_err(|e| format!("Failed to launch {tool}: {e}"))
 }
 
 fn format_notif_date_bucket(epoch_secs: u64, today: Option<&glib::DateTime>) -> String {

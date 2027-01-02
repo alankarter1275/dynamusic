@@ -18,8 +18,8 @@ use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::glib::{self, Propagation};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, DrawingArea, EventControllerKey, Label, Orientation,
-    Overlay, Picture, PolicyType, PropagationPhase, ScrolledWindow, Stack,
+    Align, Box as GtkBox, Button, DrawingArea, EventControllerKey, Label, Orientation, Overlay,
+    PolicyType, PropagationPhase, ScrolledWindow, Stack,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -264,7 +264,8 @@ pub struct WallpaperPickerPanel {
     count_label: Label,
     sync_btn: Button,
     rebuild_btn: Button,
-    preview_pic: Picture,
+    preview_area: DrawingArea,
+    preview_pixbuf: Rc<RefCell<Option<Pixbuf>>>,
     preview_title: Label,
     preview_open: Rc<Cell<bool>>,
     syncing: Rc<Cell<bool>>,
@@ -349,11 +350,44 @@ impl WallpaperPickerPanel {
         let ql_box = GtkBox::new(Orientation::Vertical, 8);
         ql_box.set_hexpand(true);
         ql_box.set_valign(Align::Center);
-        let preview_pic = Picture::new();
-        preview_pic.set_content_fit(ContentFit::Contain);
-        preview_pic.set_can_shrink(true);
-        preview_pic.set_size_request(-1, 300);
-        preview_pic.add_css_class("iv2-wp-preview");
+        let preview_pixbuf: Rc<RefCell<Option<Pixbuf>>> = Rc::new(RefCell::new(None));
+        let preview_area = DrawingArea::new();
+        preview_area.set_content_width(820);
+        preview_area.set_content_height(300);
+        preview_area.set_halign(Align::Center);
+        preview_area.set_valign(Align::Center);
+        {
+            let pb_ref = preview_pixbuf.clone();
+            preview_area.set_draw_func(move |_, cr, w, h| {
+                let Some(pb) = pb_ref.borrow().clone() else {
+                    return;
+                };
+                let wf = w as f64;
+                let hf = h as f64;
+                let pw = pb.width() as f64;
+                let ph = pb.height() as f64;
+                if pw <= 0.0 || ph <= 0.0 {
+                    return;
+                }
+                let scale = (wf / pw).min(hf / ph);
+                let dw = pw * scale;
+                let dh = ph * scale;
+                let ox = (wf - dw) / 2.0;
+                let oy = (hf - dh) / 2.0;
+                let r = 14.0_f64;
+                cr.new_sub_path();
+                cr.arc(ox + dw - r, oy + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+                cr.arc(ox + dw - r, oy + dh - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+                cr.arc(ox + r, oy + dh - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+                cr.arc(ox + r, oy + r, r, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
+                cr.close_path();
+                cr.clip();
+                cr.translate(ox, oy);
+                cr.scale(scale, scale);
+                let _ = cr.set_source_pixbuf(&pb, 0.0, 0.0);
+                let _ = cr.paint();
+            });
+        }
         let preview_foot = GtkBox::new(Orientation::Horizontal, 8);
         preview_foot.set_halign(Align::Center);
         let preview_title = Label::new(Some(""));
@@ -362,7 +396,7 @@ impl WallpaperPickerPanel {
         preview_hint.add_css_class("iv2-meta");
         preview_foot.append(&preview_title);
         preview_foot.append(&preview_hint);
-        ql_box.append(&preview_pic);
+        ql_box.append(&preview_area);
         ql_box.append(&preview_foot);
         view_stack.add_named(&ql_box, Some("preview"));
         view_stack.set_visible_child_name("strip");
@@ -380,7 +414,8 @@ impl WallpaperPickerPanel {
             count_label,
             sync_btn: sync_btn.clone(),
             rebuild_btn: rebuild_btn.clone(),
-            preview_pic,
+            preview_area,
+            preview_pixbuf,
             preview_title,
             preview_open: Rc::new(Cell::new(false)),
             syncing: Rc::new(Cell::new(false)),
@@ -716,7 +751,8 @@ impl WallpaperPickerPanel {
             self.view_stack.set_visible_child_name("preview");
         } else {
             self.view_stack.set_visible_child_name("strip");
-            self.preview_pic.set_filename(None::<&Path>);
+            *self.preview_pixbuf.borrow_mut() = None;
+            self.preview_area.queue_draw();
         }
         if changed {
             if let Some(cb) = self.on_preview_toggle.borrow().as_ref() {
@@ -727,7 +763,9 @@ impl WallpaperPickerPanel {
 
     fn update_preview_image(&self) {
         if let Some(entry) = self.visible_entries.borrow().get(self.selected_idx.get()) {
-            self.preview_pic.set_filename(Some(&entry.path));
+            let pb = Pixbuf::from_file_at_scale(&entry.path, 960, 540, true).ok();
+            *self.preview_pixbuf.borrow_mut() = pb;
+            self.preview_area.queue_draw();
             self.preview_title.set_label(&entry.name);
         }
     }
@@ -795,8 +833,15 @@ impl WallpaperPickerPanel {
                 dir = sub;
             }
         }
-        let _ = Command::new("foot")
-            .args(["-e", "yazi", &dir.to_string_lossy()])
+        let _ = Command::new("footclient")
+            .args([
+                "-e",
+                "sh",
+                "-c",
+                "cat \"$HOME/.config/foot/colors.osc\" 2>/dev/null; exec yazi \"$1\"",
+                "_",
+                &dir.to_string_lossy(),
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

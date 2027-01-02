@@ -83,7 +83,8 @@ pub struct ClipboardPanel {
     dock_del_btn: Button,
 
     // Quick look
-    ql_picture: Picture,
+    ql_area: DrawingArea,
+    ql_pixbuf: Rc<RefCell<Option<Pixbuf>>>,
     ql_meta_lbl: Label,
     ql_count_lbl: Label,
 
@@ -291,16 +292,49 @@ impl ClipboardPanel {
         ql_stage.set_vexpand(true);
         ql_stage.set_hexpand(true);
         ql_stage.set_overflow(Overflow::Hidden);
-        let ql_picture = Picture::new();
-        ql_picture.set_content_fit(ContentFit::Contain);
-        ql_picture.set_can_shrink(true);
-        ql_picture.set_hexpand(true);
-        ql_picture.set_vexpand(true);
+        let ql_pixbuf: Rc<RefCell<Option<Pixbuf>>> = Rc::new(RefCell::new(None));
+        let ql_area = DrawingArea::new();
+        ql_area.set_content_width(640);
+        ql_area.set_content_height(340);
+        ql_area.set_hexpand(true);
+        ql_area.set_vexpand(true);
+        {
+            let pb_ref = ql_pixbuf.clone();
+            ql_area.set_draw_func(move |_, cr, w, h| {
+                let Some(pb) = pb_ref.borrow().clone() else {
+                    return;
+                };
+                let wf = w as f64;
+                let hf = h as f64;
+                let pw = pb.width() as f64;
+                let ph = pb.height() as f64;
+                if pw <= 0.0 || ph <= 0.0 {
+                    return;
+                }
+                let scale = (wf / pw).min(hf / ph);
+                let dw = pw * scale;
+                let dh = ph * scale;
+                let ox = (wf - dw) / 2.0;
+                let oy = (hf - dh) / 2.0;
+                let r = 12.0_f64;
+                cr.new_sub_path();
+                cr.arc(ox + dw - r, oy + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+                cr.arc(ox + dw - r, oy + dh - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+                cr.arc(ox + r, oy + dh - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+                cr.arc(ox + r, oy + r, r, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
+                cr.close_path();
+                cr.clip();
+                cr.translate(ox, oy);
+                cr.scale(scale, scale);
+                let _ = cr.set_source_pixbuf(&pb, 0.0, 0.0);
+                let _ = cr.paint();
+            });
+        }
         let ql_count_lbl = Label::new(Some("1/1"));
         ql_count_lbl.add_css_class("iv2-ql-badge");
         ql_count_lbl.set_halign(Align::End);
         ql_count_lbl.set_valign(Align::Start);
-        ql_stage.set_child(Some(&ql_picture));
+        ql_stage.set_child(Some(&ql_area));
         ql_stage.add_overlay(&ql_count_lbl);
 
         let ql_footer = GtkBox::new(Orientation::Horizontal, 10);
@@ -423,7 +457,8 @@ impl ClipboardPanel {
             dock_pin_btn,
             dock_save_btn,
             dock_del_btn,
-            ql_picture,
+            ql_area,
+            ql_pixbuf,
             ql_meta_lbl,
             ql_count_lbl,
             editor_view,
@@ -670,7 +705,8 @@ impl ClipboardPanel {
         self.smooth_scroll.cancel();
         self.ql_gen.set(self.ql_gen.get().wrapping_add(1));
         self.list_gen.set(self.list_gen.get().wrapping_add(1));
-        self.ql_picture.set_paintable(None::<&Texture>);
+        *self.ql_pixbuf.borrow_mut() = None;
+        self.ql_area.queue_draw();
         // Keep the previous cards and thumbnails so reopening is instant with no empty flash.
     }
 
@@ -1505,7 +1541,8 @@ impl ClipboardPanel {
             return;
         }
         self.ql_gen.set(self.ql_gen.get().wrapping_add(1));
-        self.ql_picture.set_paintable(None::<&Texture>);
+        *self.ql_pixbuf.borrow_mut() = None;
+        self.ql_area.queue_draw();
         self.root_stack.set_visible_child_name("browse");
     }
 
@@ -1536,8 +1573,8 @@ impl ClipboardPanel {
                     return;
                 }
                 if let Some(img) = maybe_img {
-                    let pb = img.into_pixbuf();
-                    p.ql_picture.set_paintable(Some(&Texture::for_pixbuf(&pb)));
+                    *p.ql_pixbuf.borrow_mut() = Some(img.into_pixbuf());
+                    p.ql_area.queue_draw();
                 }
             },
         );
