@@ -129,7 +129,7 @@ impl ThemePickerPanel {
             gtk4::style_context_add_provider_for_display(
                 &display,
                 &card_css,
-                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+                gtk4::STYLE_PROVIDER_PRIORITY_USER + 106,
             );
         }
 
