@@ -217,7 +217,7 @@ pub fn launch_app(app: &DesktopApp, terminal_cmd: &str) -> Result<(), String> {
     let full_args = if app.terminal {
         let mut term = parse_exec_args(terminal_cmd);
         if term.is_empty() {
-            term.push("footclient".to_string());
+            term.push("footclient-themed".to_string());
         }
         term.push("-e".to_string());
         term.extend(app_args);

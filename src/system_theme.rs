@@ -361,12 +361,13 @@ fn build_osc_sequence(t: &Theme) -> String {
     )
 }
 
-/// Sends OSC 10/11/4 color updates to open pseudo-terminals owned by the user
-/// (and any attached `tmux` client TTYs) so already-open `foot` windows recolor
-/// immediately.
+/// Sends OSC 10/11/4 color updates to open outer pseudo-terminals owned by the
+/// user (attached `tmux` client TTYs and non-tmux `footclient` windows) so
+/// already-open `foot` windows recolor immediately without setting inner tmux
+/// pane-level overrides.
 fn push_live_osc_to_pts(t: &Theme) {
     let seq = build_osc_sequence(t);
-    let mut written = Vec::new();
+    let mut skip = std::collections::HashSet::new();
     if let Ok(out) = Command::new("tmux")
         .args(["list-clients", "-F", "#{client_tty}"])
         .stdin(Stdio::null())
@@ -379,8 +380,25 @@ fn push_live_osc_to_pts(t: &Theme) {
                 if path.starts_with("/dev/pts/") {
                     if let Ok(mut f) = fs::OpenOptions::new().write(true).open(path) {
                         let _ = f.write_all(seq.as_bytes());
-                        written.push(path.to_string());
+                        skip.insert(path.to_string());
                     }
+                }
+            }
+        }
+    }
+    // Skip tmux inner pane PTYs so we never set pane-level OSC overrides
+    // that drift out of sync with the outer terminal and tmux status bar.
+    if let Ok(out) = Command::new("tmux")
+        .args(["list-panes", "-a", "-F", "#{pane_tty}"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        if out.status.success() {
+            for tty in String::from_utf8_lossy(&out.stdout).lines() {
+                let path = tty.trim();
+                if path.starts_with("/dev/pts/") {
+                    skip.insert(path.to_string());
                 }
             }
         }
@@ -395,7 +413,7 @@ fn push_live_osc_to_pts(t: &Theme) {
             continue;
         }
         let path_s = entry.path().to_string_lossy().into_owned();
-        if written.contains(&path_s) {
+        if skip.contains(&path_s) {
             continue;
         }
         if let Ok(mut f) = fs::OpenOptions::new().write(true).open(entry.path()) {

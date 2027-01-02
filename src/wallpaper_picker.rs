@@ -833,15 +833,8 @@ impl WallpaperPickerPanel {
                 dir = sub;
             }
         }
-        let _ = Command::new("footclient")
-            .args([
-                "-e",
-                "sh",
-                "-c",
-                "cat \"$HOME/.config/foot/colors.osc\" 2>/dev/null; exec yazi \"$1\"",
-                "_",
-                &dir.to_string_lossy(),
-            ])
+        let _ = Command::new("footclient-themed")
+            .args(["-e", "yazi", &dir.to_string_lossy()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

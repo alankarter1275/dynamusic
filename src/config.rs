@@ -11,12 +11,12 @@ const DEFAULT_CONFIG_TOML: &str = r#"# dynamusic configuration
 # music_dir = "~/Music"
 
 [commands]
-music_client = "footclient -e rmpc"
-terminal = "footclient"
-wifi_tui = "footclient -e impala"
-bt_tui = "footclient -e bluetui"
-audio_tui = "footclient -e wiremix"
-power_tui = "footclient -e jolt"
+music_client = "footclient-themed -e rmpc"
+terminal = "footclient-themed"
+wifi_tui = "footclient-themed -e impala"
+bt_tui = "footclient-themed -e bluetui"
+audio_tui = "footclient-themed -e wiremix"
+power_tui = "footclient-themed -e jolt"
 
 [visualizer]
 # source = "auto" | "fifo" | "parec"
@@ -75,12 +75,12 @@ pub struct CommandsConfig {
 impl Default for CommandsConfig {
     fn default() -> Self {
         Self {
-            music_client: "footclient -e rmpc".to_string(),
-            terminal: "footclient".to_string(),
-            wifi_tui: "footclient -e impala".to_string(),
-            bt_tui: "footclient -e bluetui".to_string(),
-            audio_tui: "footclient -e wiremix".to_string(),
-            power_tui: "footclient -e jolt".to_string(),
+            music_client: "footclient-themed -e rmpc".to_string(),
+            terminal: "footclient-themed".to_string(),
+            wifi_tui: "footclient-themed -e impala".to_string(),
+            bt_tui: "footclient-themed -e bluetui".to_string(),
+            audio_tui: "footclient-themed -e wiremix".to_string(),
+            power_tui: "footclient-themed -e jolt".to_string(),
         }
     }
 }
