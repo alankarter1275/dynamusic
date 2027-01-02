@@ -1319,7 +1319,11 @@ impl LauncherPanel {
         let row_btn = Button::new();
         row_btn.add_css_class("iv2-list-row");
         row_btn.set_can_focus(false);
-        let h = GtkBox::new(Orientation::Horizontal, 12);
+        let h = GtkBox::new(Orientation::Horizontal, 10);
+        h.set_valign(Align::Center);
+        let pill = GtkBox::new(Orientation::Vertical, 0);
+        pill.add_css_class("iv2-row-pill");
+        pill.set_valign(Align::Center);
         let col = GtkBox::new(Orientation::Vertical, 1);
         col.set_hexpand(true);
         col.set_valign(Align::Center);
@@ -1335,6 +1339,7 @@ impl LauncherPanel {
             s.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             col.append(&s);
         }
+        h.append(&pill);
         h.append(&icon_widget);
         h.append(&col);
         row_btn.set_child(Some(&h));
@@ -1347,9 +1352,12 @@ impl LauncherPanel {
                 let frame = GtkBox::new(Orientation::Vertical, 0);
                 frame.add_css_class("iv2-app-icon-frame");
                 frame.set_size_request(36, 36);
+                frame.set_halign(Align::Center);
                 frame.set_valign(Align::Center);
                 let img = Image::from_file(icon_name);
                 img.set_pixel_size(28);
+                img.set_hexpand(true);
+                img.set_vexpand(true);
                 img.set_halign(Align::Center);
                 img.set_valign(Align::Center);
                 frame.append(&img);
@@ -1359,9 +1367,12 @@ impl LauncherPanel {
                 let frame = GtkBox::new(Orientation::Vertical, 0);
                 frame.add_css_class("iv2-app-icon-frame");
                 frame.set_size_request(36, 36);
+                frame.set_halign(Align::Center);
                 frame.set_valign(Align::Center);
                 let img = Image::from_icon_name(icon_name);
                 img.set_pixel_size(28);
+                img.set_hexpand(true);
+                img.set_vexpand(true);
                 img.set_halign(Align::Center);
                 img.set_valign(Align::Center);
                 frame.append(&img);
@@ -1378,6 +1389,7 @@ impl LauncherPanel {
         let ico = Label::new(Some(&ch));
         ico.add_css_class("iv2-list-badge");
         ico.set_size_request(36, 36);
+        ico.set_valign(Align::Center);
         ico.upcast()
     }
 
