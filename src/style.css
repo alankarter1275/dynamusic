@@ -1940,7 +1940,7 @@ button.iv2-cat-chip {
 /* --- STAGE 5A: FULL-WIDTH THEME PICKER (28-theme-picker.png) --- */
 
 .iv2-theme-panel {
-    padding: 16px 22px;
+    padding: 12px 22px;
 }
 
 entry.iv2-theme-search {
@@ -1963,17 +1963,23 @@ entry.iv2-theme-search:focus-visible {
 
 button.iv2-theme-card {
     background-color: @surface;
-    border: 2px solid transparent;
+    border: 1.5px solid transparent;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
     box-shadow: none;
     border-radius: 24px;
+    margin: 4px;
     padding: 10px 8px;
-    transition: background-color 140ms ease, border-color 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease, outline-color 140ms ease, opacity 140ms ease;
 }
 button.iv2-theme-card:hover {
     background-color: @surface_high;
+    opacity: 1.0;
 }
 button.iv2-theme-card.selected {
-    border-color: @accent;
+    border-color: transparent;
+    outline-color: @accent;
+    opacity: 1.0;
 }
 
 .iv2-theme-check {

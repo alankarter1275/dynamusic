@@ -374,12 +374,17 @@ impl ThemePickerPanel {
         let mut css_buf = String::with_capacity(filtered.len() * 240);
         for (i, th) in filtered.iter().enumerate() {
             let cls = format!("tp-card-{i}");
+            let unsel_border = if th.scheme == ThemeScheme::Light {
+                "transparent"
+            } else {
+                th.border.as_str()
+            };
             css_buf.push_str(&format!(
-                "button.iv2-theme-card.{cls} {{ background-color: {}; border-color: {}; }}\n\
-                 button.iv2-theme-card.{cls}:hover {{ background-color: {}; }}\n\
-                 button.iv2-theme-card.{cls}.selected {{ border-color: @accent; }}\n\
+                "button.iv2-theme-card.{cls} {{ background-color: {}; border-color: {unsel_border}; opacity: 0.82; }}\n\
+                 button.iv2-theme-card.{cls}:hover {{ background-color: {}; opacity: 1.0; }}\n\
+                 button.iv2-theme-card.{cls}.selected {{ border-color: transparent; outline: 2px solid @accent; outline-offset: 2px; opacity: 1.0; }}\n\
                  button.iv2-theme-card.{cls} .iv2-theme-name {{ color: {}; }}\n",
-                th.bg_surface, th.border, th.bg_elevated, th.fg_main
+                th.bg_surface, th.bg_elevated, th.fg_main
             ));
             let btn = Button::new();
             btn.add_css_class("iv2-theme-card");
