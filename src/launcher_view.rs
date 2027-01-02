@@ -1352,11 +1352,11 @@ impl LauncherPanel {
                 let frame = GtkBox::new(Orientation::Vertical, 0);
                 frame.add_css_class("iv2-app-icon-frame");
                 frame.set_size_request(36, 36);
+                frame.set_hexpand(false);
                 frame.set_halign(Align::Center);
                 frame.set_valign(Align::Center);
                 let img = Image::from_file(icon_name);
                 img.set_pixel_size(28);
-                img.set_hexpand(true);
                 img.set_vexpand(true);
                 img.set_halign(Align::Center);
                 img.set_valign(Align::Center);
@@ -1367,11 +1367,11 @@ impl LauncherPanel {
                 let frame = GtkBox::new(Orientation::Vertical, 0);
                 frame.add_css_class("iv2-app-icon-frame");
                 frame.set_size_request(36, 36);
+                frame.set_hexpand(false);
                 frame.set_halign(Align::Center);
                 frame.set_valign(Align::Center);
                 let img = Image::from_icon_name(icon_name);
                 img.set_pixel_size(28);
-                img.set_hexpand(true);
                 img.set_vexpand(true);
                 img.set_halign(Align::Center);
                 img.set_valign(Align::Center);
