@@ -93,6 +93,8 @@ entry:focus-visible {
 #morph_box.expanded.calc-card-mode,
 #morph_box.expanded.convert-app-mode,
 #morph_box.expanded.theme-picker-mode,
+#morph_box.expanded.wallpaper-picker-mode,
+#morph_box.expanded.wallpaper-preview-mode,
 #morph_box.expanded.power-card-mode,
 #morph_box.expanded.power-confirm-mode,
 #morph_box.expanded.battery-card-mode,
@@ -1197,6 +1199,8 @@ button.island-drop-badge:hover {
 #main_container.calc-card-mode { min-width: 430px; min-height: 216px; }
 #main_container.convert-app-mode { min-width: 446px; min-height: 353px; }
 #main_container.theme-picker-mode { min-width: 920px; min-height: 170px; }
+#main_container.wallpaper-picker-mode { min-width: 920px; min-height: 204px; }
+#main_container.wallpaper-preview-mode { min-width: 920px; min-height: 420px; }
 #main_container.power-card-mode { min-width: 468px; min-height: 120px; }
 #main_container.power-confirm-mode { min-width: 430px; min-height: 156px; }
 #main_container.battery-card-mode { min-width: 430px; min-height: 188px; }
@@ -3114,4 +3118,52 @@ tooltip label {
     font-size: 12px;
     font-weight: 500;
     padding: 2px 4px;
+}
+
+/* --- WALLPAPER PICKER (HORIZONTAL STRIP + QUICK LOOK) --- */
+
+button.iv2-wp-card {
+    background-color: @surface;
+    border: 2px solid transparent;
+    box-shadow: none;
+    border-radius: 20px;
+    padding: 4px;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+button.iv2-wp-card:hover {
+    background-color: @surface_high;
+}
+button.iv2-wp-card.selected {
+    border-color: @accent;
+}
+.iv2-wp-thumb {
+    border-radius: 14px;
+}
+.iv2-wp-caption {
+    background-color: rgba(11, 16, 14, 0.72);
+    color: #f4f7f5;
+    border-radius: 8px;
+    padding: 2px 7px;
+    margin: 4px;
+    font-family: 'Roboto Flex', 'Adwaita Sans', sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+}
+button.iv2-wp-tool-btn {
+    background-color: @surface;
+    color: @text;
+    border: none;
+    border-radius: 14px;
+    min-width: 30px;
+    min-height: 28px;
+    padding: 0px 8px;
+    font-family: 'JetBrainsMono Nerd Font Propo', sans-serif;
+    font-size: 14px;
+}
+button.iv2-wp-tool-btn:hover {
+    background-color: @surface_high;
+    color: @accent;
+}
+.iv2-wp-preview {
+    border-radius: 16px;
 }

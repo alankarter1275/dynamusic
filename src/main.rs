@@ -36,6 +36,7 @@ mod theme;
 mod theme_picker;
 mod toast;
 mod ui;
+mod wallpaper_picker;
 
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib::{self, Propagation};
@@ -402,6 +403,8 @@ fn launcher_subpage_size(sub: &str) -> (i32, i32) {
         "calc" | "calc-card-mode" => (430, 216),
         "convert" | "convert-app-mode" => (446, 353),
         "theme" | "theme-picker-mode" => (920, 170),
+        "wallpaper" | "wallpaper-picker-mode" => (920, 204),
+        "wallpaper-preview-mode" => (920, 420),
         "power" | "power-card-mode" => (468, 120),
         "power-confirm-mode" => (430, 134),
         "battery" | "battery-card-mode" => (430, 188),
@@ -607,7 +610,8 @@ fn handle_ipc_command(ctx: &RuntimeCtx, cmd: IpcCommand) -> IpcResponse {
             let launcher_submode = (target == Room::Launcher
                 && matches!(
                     room.as_str(),
-                    "power" | "timer" | "weather" | "battery" | "theme" | "calc" | "convert"
+                    "power" | "timer" | "weather" | "battery" | "theme" | "wallpaper" | "calc"
+                    | "convert"
                 ))
             .then_some(room.as_str());
             let was_in_launcher =
@@ -2685,6 +2689,26 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                         }
                         Key::Return | Key::KP_Enter if !entry_focused => {
                             lp_key.activate_theme_selected();
+                            return Propagation::Stop;
+                        }
+                        _ => {}
+                    }
+                } else if lp_key.active_subpage().as_deref() == Some("wallpaper") {
+                    match keyval {
+                        Key::Left => {
+                            lp_key.move_wallpaper_selection(-1);
+                            return Propagation::Stop;
+                        }
+                        Key::Right => {
+                            lp_key.move_wallpaper_selection(1);
+                            return Propagation::Stop;
+                        }
+                        Key::space => {
+                            lp_key.toggle_wallpaper_preview();
+                            return Propagation::Stop;
+                        }
+                        Key::Return | Key::KP_Enter => {
+                            lp_key.activate_wallpaper_selected();
                             return Propagation::Stop;
                         }
                         _ => {}

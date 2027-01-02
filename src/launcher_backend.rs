@@ -243,6 +243,7 @@ pub fn launch_app(app: &DesktopApp, terminal_cmd: &str) -> Result<(), String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandAction {
     ThemePicker,
+    WallpaperPicker,
     ClipboardText,
     ClipboardImage,
     DropTray,
@@ -282,7 +283,15 @@ pub const COMMANDS: &[CommandEntry] = &[
         title: "Theme Picker",
         subtitle: "Switch color palette",
         icon: "󰏘",
-        keywords: &["color", "palette", "skin", "dark", "ariadne", "catppuccin"],
+        keywords: &["color", "palette", "skin", "dark", "light", "ariadne", "catppuccin"],
+    },
+    CommandEntry {
+        action: CommandAction::WallpaperPicker,
+        slug: "wallpaper",
+        title: "Wallpaper Picker",
+        subtitle: "Browse ~/Pictures/Wallpaper",
+        icon: "󰋩",
+        keywords: &["wallpaper", "bg", "background", "image", "matugen"],
     },
     CommandEntry {
         action: CommandAction::ClipboardText,

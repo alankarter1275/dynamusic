@@ -52,7 +52,7 @@ impl Room {
             "clipboard_text" | "clip-text" => Some(Self::ClipboardText),
             "clipboard_image" | "clip-image" => Some(Self::ClipboardImage),
             "launcher" | "command" | "power" | "timer" | "weather" | "battery" | "theme"
-            | "calc" | "convert" => Some(Self::Launcher),
+            | "wallpaper" | "calc" | "convert" => Some(Self::Launcher),
             "notifications" => Some(Self::Notifications),
             "extras" | "calendar" => Some(Self::Extras),
             "polkit" => Some(Self::Polkit),

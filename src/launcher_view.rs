@@ -32,6 +32,8 @@ pub const LAUNCHER_MODE_CLASSES: &[&str] = &[
     "calc-card-mode",
     "convert-app-mode",
     "theme-picker-mode",
+    "wallpaper-picker-mode",
+    "wallpaper-preview-mode",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,6 +79,7 @@ pub struct LauncherPanel {
     weather_content: GtkBox,
     weather_loaded: Rc<Cell<bool>>,
     theme_picker: crate::theme_picker::ThemePickerPanel,
+    wallpaper_picker: crate::wallpaper_picker::WallpaperPickerPanel,
 
     apps: Rc<RefCell<Vec<DesktopApp>>>,
     apps_loaded: Rc<Cell<bool>>,
@@ -628,7 +631,7 @@ impl LauncherPanel {
         // Page 8: Full-width Theme Picker (28-theme-picker.png)
         // ====================================================================
         let theme_picker = crate::theme_picker::ThemePickerPanel::new(
-            on_apply_theme,
+            on_apply_theme.clone(),
             on_toast.clone(),
             on_close.clone(),
         );
@@ -637,6 +640,20 @@ impl LauncherPanel {
             "theme",
             Some(theme_picker.top_slot.clone()),
             theme_picker.cards_box.clone(),
+            None,
+            || true,
+        );
+
+        let wallpaper_picker = crate::wallpaper_picker::WallpaperPickerPanel::new(
+            on_apply_theme,
+            on_toast.clone(),
+            on_close.clone(),
+        );
+        stack.add_named(&wallpaper_picker.container, "wallpaper", 1);
+        stack.register_cascade_opt(
+            "wallpaper",
+            Some(wallpaper_picker.top_slot.clone()),
+            wallpaper_picker.cards_box.clone(),
             None,
             || true,
         );
@@ -678,6 +695,7 @@ impl LauncherPanel {
             weather_content,
             weather_loaded: Rc::new(Cell::new(false)),
             theme_picker,
+            wallpaper_picker,
             apps: Rc::new(RefCell::new(Vec::new())),
             apps_loaded: Rc::new(Cell::new(false)),
             app_rows_cache: Rc::new(RefCell::new(HashMap::new())),
@@ -700,6 +718,12 @@ impl LauncherPanel {
         };
 
         // Update outer card size whenever the active launcher subpage changes.
+        {
+            let p = panel.clone();
+            panel.wallpaper_picker.set_on_preview_toggle(move |_| {
+                p.emit_subpage_mode();
+            });
+        }
         {
             let p = panel.clone();
             panel.stack.set_on_change(move |page, _dir, _instant| {
@@ -919,7 +943,7 @@ impl LauncherPanel {
                 true
             }
             Some("power") | Some("battery") | Some("timer") | Some("weather")
-            | Some("converter") | Some("theme") => {
+            | Some("converter") | Some("theme") | Some("wallpaper") => {
                 self.search_mode.set(SearchMode::Normal);
                 self.calc_back_btn.set_visible(false);
                 self.calc_card.set_visible(false);
@@ -967,6 +991,10 @@ impl LauncherPanel {
             Some("weather") => "weather-card-mode",
             Some("converter") => "convert-app-mode",
             Some("theme") => "theme-picker-mode",
+            Some("wallpaper") if self.wallpaper_picker.is_preview_open() => {
+                "wallpaper-preview-mode"
+            }
+            Some("wallpaper") => "wallpaper-picker-mode",
             _ if self.calc_card.is_visible() || self.conv_card.is_visible() => "calc-card-mode",
             _ => "launcher-card-mode",
         }
@@ -1017,6 +1045,10 @@ impl LauncherPanel {
             "theme" => {
                 self.theme_picker.open();
                 set_page("theme");
+            }
+            "wallpaper" => {
+                self.wallpaper_picker.open();
+                set_page("wallpaper");
             }
             "calc" => {
                 set_page("search");
@@ -1202,6 +1234,18 @@ impl LauncherPanel {
 
     pub fn activate_theme_selected(&self) {
         self.theme_picker.activate_selected();
+    }
+
+    pub fn move_wallpaper_selection(&self, delta: isize) {
+        self.wallpaper_picker.move_selection(delta);
+    }
+
+    pub fn toggle_wallpaper_preview(&self) {
+        self.wallpaper_picker.toggle_preview();
+    }
+
+    pub fn activate_wallpaper_selected(&self) {
+        self.wallpaper_picker.activate_selected();
     }
 
     fn set_power_selected(&self, idx: usize) {
@@ -1577,6 +1621,10 @@ impl LauncherPanel {
                 CommandAction::ThemePicker => {
                     self.theme_picker.open();
                     self.stack.set_visible_child_name("theme");
+                }
+                CommandAction::WallpaperPicker => {
+                    self.wallpaper_picker.open();
+                    self.stack.set_visible_child_name("wallpaper");
                 }
             },
         }
