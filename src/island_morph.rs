@@ -353,7 +353,27 @@ mod imp {
             let rounded = gsk::RoundedRect::from_rect(rect, r);
 
             let pal = crate::theme::active_palette();
-            let bg = gdk::RGBA::new(pal.island.0 as f32, pal.island.1 as f32, pal.island.2 as f32, 1.0);
+            // Subtle elevation shift so the shell separates cleanly from a terminal
+            // sharing `bg_base`: gently lifted in dark mode, crisper in light mode.
+            let luma = 0.2126 * pal.island.0 + 0.7152 * pal.island.1 + 0.0722 * pal.island.2;
+            let is_light = luma >= 0.5;
+            let bg = if is_light {
+                let k = 0.38_f64;
+                gdk::RGBA::new(
+                    (pal.island.0 + (1.0 - pal.island.0) * k) as f32,
+                    (pal.island.1 + (1.0 - pal.island.1) * k) as f32,
+                    (pal.island.2 + (1.0 - pal.island.2) * k) as f32,
+                    1.0,
+                )
+            } else {
+                let k = 0.24_f64;
+                gdk::RGBA::new(
+                    (pal.island.0 + (pal.surface_high.0 - pal.island.0) * k) as f32,
+                    (pal.island.1 + (pal.surface_high.1 - pal.island.1) * k) as f32,
+                    (pal.island.2 + (pal.surface_high.2 - pal.island.2) * k) as f32,
+                    1.0,
+                )
+            };
 
             snapshot.push_rounded_clip(&rounded);
             snapshot.append_color(&bg, &rect);
@@ -409,7 +429,8 @@ mod imp {
 
             snapshot.pop();
 
-            // Subtle accent outline when dragging files over the island.
+            // Accent outline while dragging files over the island; otherwise a
+            // crisp 1px hairline rim so the shell stands out over matching terminals.
             if obj.has_css_class("drag-over") {
                 let acc = gdk::RGBA::new(
                     pal.accent.0 as f32,
@@ -418,6 +439,14 @@ mod imp {
                     1.0,
                 );
                 snapshot.append_border(&rounded, &[2.0; 4], &[acc; 4]);
+            } else {
+                let rim = gdk::RGBA::new(
+                    pal.text.0 as f32,
+                    pal.text.1 as f32,
+                    pal.text.2 as f32,
+                    if is_light { 0.12 } else { 0.14 },
+                );
+                snapshot.append_border(&rounded, &[1.0; 4], &[rim; 4]);
             }
         }
     }
