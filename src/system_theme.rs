@@ -519,27 +519,43 @@ gradient_color_4 = '{}'\n",
     )
 }
 
-fn signal_process(name: &str, sig: &str) {
-    for (pid, args) in crate::system::iter_proc_cmdlines() {
-        let Some(bin) = args.first() else { continue };
-        let base = bin.rsplit('/').next().unwrap_or(bin.as_str());
-        if base == name {
-            let _ = Command::new("kill")
-                .args([sig, &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
+fn find_process_pids(name: &str) -> Vec<u32> {
+    crate::system::iter_proc_cmdlines()
+        .into_iter()
+        .filter_map(|(pid, args)| {
+            let bin = args.first()?;
+            let base = bin.rsplit('/').next().unwrap_or(bin.as_str());
+            (base == name).then_some(pid)
+        })
+        .collect()
+}
+
+fn send_signal_to_pids(pids: &[u32], sig: &str) {
+    for pid in pids {
+        let _ = Command::new("kill")
+            .args([sig, &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
 fn signal_cava_reload() {
-    signal_process("cava", "-USR1");
+    let pids = find_process_pids("cava");
+    send_signal_to_pids(&pids, "-USR1");
 }
 
 fn signal_btop_reload() {
-    signal_process("btop", "-USR2");
+    let pids = find_process_pids("btop");
+    if pids.is_empty() {
+        return;
+    }
+    send_signal_to_pids(&pids, "-USR2");
+    // Give btop a moment to reload island.theme, then trigger a full resize
+    // redraw so cached graph/battery background cells are cleared too.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    send_signal_to_pids(&pids, "-WINCH");
 }
 
 fn render_zathura_theme(t: &Theme) -> String {
