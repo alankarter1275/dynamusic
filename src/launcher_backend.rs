@@ -360,7 +360,7 @@ pub const COMMANDS: &[CommandEntry] = &[
     CommandEntry {
         action: CommandAction::CoffeeToggle,
         slug: "coffee",
-        title: "Toggle Coffee Mode",
+        title: "Toggle Caffeine",
         subtitle: "Keep screen awake",
         icon: "󰅶",
         keywords: &["awake", "caffeine", "idle", "sleep"],

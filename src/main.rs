@@ -462,7 +462,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
                         &c.rec_secs,
                         &c.countdown,
                         "󰅶",
-                        "Coffee mode ended",
+                        "Caffeine ended",
                         None,
                         false,
                     );
@@ -481,7 +481,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
             &ctx.rec_secs,
             &ctx.countdown,
             "󰅶",
-            "Coffee mode on",
+            "Caffeine on",
             extra.as_deref().or(Some("∞")),
             false,
         );
@@ -495,7 +495,7 @@ fn set_coffee_state(ctx: &RuntimeCtx, enable: bool, duration: Option<u64>) -> Re
             &ctx.rec_secs,
             &ctx.countdown,
             "󰅶",
-            "Coffee mode off",
+            "Caffeine off",
             None,
             false,
         );
@@ -1377,8 +1377,9 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
                 return;
             }
             let (w, h) = match mode_cls {
-                "coffee-active-card-mode" => (430, 274),
-                "coffee-card-mode" => (430, 222),
+                "coffee-active-card-mode" => (430, 258),
+                "coffee-card-mode" => (430, 212),
+                "list-card-mode" => (430, 496),
                 "wifi-pw-card-mode" => (430, 230),
                 "main-card-mode" => (430, ac_sz.main_height()),
                 _ => (430, 540),
@@ -1714,10 +1715,32 @@ fn start_runtime(app: &Application, listener: UnixListener, cfg: &config::Config
         let store_ev = notif_store.clone();
         let ac_ev = action_center.clone();
         let w_ev = widgets.clone();
+        let srv_exp_root = notif_server.clone();
+        let ns_exp_root = notif_store.clone();
         match notifications::NotificationServer::start(notif_store.clone(), move |ev| {
             let items: Vec<_> = store_ev.borrow().history().to_vec();
             ac_ev.update_notifications(&items);
             if let notifications::NotificationEvent::Added { item, show_popup } = ev {
+                // Reap `--wait` / `-A` clients (foot, screenshot.sh) by emitting
+                // NotificationClosed(EXPIRED) while keeping the card in history.
+                let has_custom_action = item.actions.iter().any(|a| a.key != "default");
+                let expire_secs = if has_custom_action { 60 } else { 15 };
+                let nid = item.id;
+                let created = item.created_epoch_secs;
+                let srv_exp = srv_exp_root.clone();
+                let ns_exp = ns_exp_root.clone();
+                glib::timeout_add_seconds_local_once(expire_secs, move || {
+                    let still_same = ns_exp
+                        .borrow()
+                        .history()
+                        .iter()
+                        .any(|n| n.id == nid && n.created_epoch_secs == created);
+                    if still_same {
+                        if let Some(s) = srv_exp.borrow().as_ref() {
+                            s.emit_closed(nid, notifications::CLOSE_REASON_EXPIRED);
+                        }
+                    }
+                });
                 if show_popup {
                     let crit = item.urgency == notifications::Urgency::Critical;
                     w_ev.notif_banner.show(

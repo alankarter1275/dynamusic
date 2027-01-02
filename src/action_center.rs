@@ -276,7 +276,7 @@ impl ActionCenterPanel {
         let coffee_cb = on_toggle_coffee.clone();
         let (coffee_w, coffee_tile) = Tile::new(
             "󰅶",
-            "Coffee",
+            "Caffeine",
             "Off",
             move |enable| coffee_cb(enable),
             Some(Rc::new(move || st_cf.set_visible_child_name("coffee"))),
@@ -469,7 +469,7 @@ impl ActionCenterPanel {
         // Keep Wi-Fi pinned to its target card height so `Open impala` never rides
         // the shrinking card bottom edge when navigating from a taller main page.
         wifi_page.set_valign(Align::Start);
-        wifi_page.set_size_request(-1, 540);
+        wifi_page.set_size_request(-1, 496);
         let st_wb = stack.clone();
         let (w_hdr, w_sw) = panel_header(
             "Wi-Fi",
@@ -560,7 +560,7 @@ impl ActionCenterPanel {
         let bt_page = GtkBox::new(Orientation::Vertical, 12);
         bt_page.add_css_class("iv2-panel");
         bt_page.set_valign(Align::Start);
-        bt_page.set_size_request(-1, 540);
+        bt_page.set_size_request(-1, 496);
         let st_bb = stack.clone();
         let (b_hdr, b_sw) = panel_header(
             "Bluetooth",
@@ -660,7 +660,7 @@ impl ActionCenterPanel {
         coffee_page.add_css_class("iv2-panel");
         let st_cb = stack.clone();
         let (c_hdr, _) = panel_header(
-            "Coffee mode",
+            "Caffeine",
             move || st_cb.set_visible_child_name("main"),
             false,
         );
@@ -717,7 +717,7 @@ impl ActionCenterPanel {
         custom_row.append(&custom_entry);
         custom_row.append(&custom_go);
 
-        let coffee_off_btn = action_btn("Turn off coffee mode", ActionStyle::Danger);
+        let coffee_off_btn = action_btn("Turn off Caffeine", ActionStyle::Danger);
         coffee_off_btn.set_hexpand(true);
         coffee_off_btn.set_visible(false);
         {
@@ -1207,6 +1207,7 @@ impl ActionCenterPanel {
         match self.stack.visible_child_name().as_deref() {
             Some("coffee") if self.coffee_active.get() => "coffee-active-card-mode",
             Some("coffee") => "coffee-card-mode",
+            Some("wifi") | Some("bt") => "list-card-mode",
             Some("wifi_pw") => "wifi-pw-card-mode",
             Some("main") => "main-card-mode",
             _ => "compact-card-mode",
